@@ -2,6 +2,8 @@
 
 独立 CLI 和可选的 Orca 管理面板。ACM 按工作区和任务装配技能与指令，把生成物放进每次启动独有的目录；不安装上游资产、不编辑项目配置。需要 Node.js 22+，无 npm 依赖；不需要先安装 Orca。
 
+**已有 Codex / Pi 环境？** 见 [本机按需装配试点](docs/native-pilot.md)：保留原生状态、技能发现和安全设置，先预览再显式启动；不兼容时继续用原入口。以下是独立的**隔离**示例。
+
 ## 五分钟上手：只用合成数据，不启动模型
 
 ```sh
@@ -33,9 +35,9 @@ acm rollback --session "$session"
 
 ## 配置职责
 
-- **共享策略（ACM profile）**：`examples/policy.json` 是业务选择的唯一来源。选择是平台、Bot 策略、项目、任务角色的组合；不再维护 `Skills/profiles/` 或各引擎的业务 profile。模式从 `defaults → platforms → bots → projects → device.overrides[project]` 逐项覆盖；`projects`/`platforms`/`engines` 硬限制最终生效。依赖不会偷偷启用，通用项不能依赖仅显式项；缺依赖、冲突和循环报错。
+- **共享策略（ACM profile）**：`examples/policy.json` 是业务选择的唯一来源。选择是平台、Bot 策略、项目、任务角色的组合；不再维护 `Skills/profiles/` 或各引擎的业务 profile。模式从 `defaults → platforms → bots → projects → workspaceSkills → roleSkills → device.overrides[project]` 逐项覆盖；`projects`/`platforms`/`engines` 硬限制最终生效。依赖不会偷偷启用，通用项不能依赖仅显式项；缺依赖、冲突和循环报错。
 - **本机设备**：存放在 Git 外，用 `*.device.local.json`；只记录 `platform`（可选 `id`）、资产源的本机绝对路径、项目允许的真实工作区路径、可选工作区别名 `aliases`、引擎入口、局部覆盖、逐内容指令批准和 Orca 绑定。不共享凭据。Windows 用常规本机盘符；不接受 UNC、WSL 路径、`.cmd` / `.bat` shell 包装器。Pi 若检测到会碰全局配置的 shell 安装包装器，须登记真实 Node CLI 文件。例如 `"pi": {"executable":"/absolute/path/to/node", "nodeEntry":"/absolute/path/to/pi/dist/bundle/cli.js"}`，也可用直接可执行的 Node shebang 入口。其他 Node 引擎同样支持 `nodeEntry`。
-- **引擎原生 profile**：是引擎自己的配置/启动概念，不代表业务 profile。ACM 从同一套策略生成隔离的原生参数和载体，例如 Codex 的临时 `config.toml`、dsh 的 `headless` + 临时 overlay。不要把这类临时文件复制进引擎用户配置。
+- **引擎原生 profile**：是引擎自己的配置/启动概念，不代表业务 profile。没有 `device.native[project][engine]` 时，ACM 生成隔离的原生参数和载体，例如 Codex 的临时 `config.toml`、dsh 的 `headless` + 临时 overlay；已有环境使用独立的保留式入口。不要把这类临时文件复制进引擎用户配置。
 - **外部资产**：可把 note-gen 的 `07_AI-Assets` 作为 `roots` 的值。正式技能路径是 `Skills/personal/<id>/SKILL.md` 与 `Skills/third-party/<id>/SKILL.md`；旧 `Skills/active/<id>/SKILL.md` 只是可登记的过渡输入。外部源同样靠逻辑根和明确相对路径登记。`source.kind` 描述来源，不决定可见性或平台。稳定 ID 重复、同一路径重复登记、多个逻辑根指向同一个选中原件都会报错。没有自动扫描或复制厂商目录；第三方原件保持只读。选定资产的 `SKILL.md` 正文及显式列出的 UTF-8 支持文件才进入会话，不带入上游 frontmatter、`agents/openai.yaml` 等许可配置。复制前仍应审查资产；密钥文件名和常见密钥样式检查不是保密扫描保证。
 
 `microbeam` 工作区用项目 ID `mcbeam`；`gameplay-e2e-testing` 只在这里可选，即使其他项目在设备覆盖里强行选中也保持禁用。`notebook` 演示过渡来源；`film` 演示独立第三方来源和平台约束。模拟其他平台不触碰真实路径：

@@ -43,7 +43,7 @@ function indexed(objectValue, where, predicate, visit) {
   }
 }
 export function validatePolicy(policy) {
-  object(policy, 'policy', ['version', 'registry', 'defaults', 'platforms', 'bots', 'projects', 'hooks', 'instructions', 'roles']);
+  object(policy, 'policy', ['version', 'registry', 'defaults', 'platforms', 'bots', 'projects', 'hooks', 'instructions', 'roles', 'roleSkills', 'workspaceSkills']);
   schema(policy.version === 1, 'policy.version');
   const modeMap = (map) => indexed(map, '选择规则', (id) => own(policy.registry, id), (mode) => schema(modes.includes(mode), '模式'));
   const registeredLocations = new Set();
@@ -67,12 +67,14 @@ export function validatePolicy(policy) {
   indexed(values(policy.platforms), 'platforms', (key) => platforms.includes(key), modeMap);
   indexed(values(policy.bots), 'bots', isId, modeMap);
   indexed(policy.projects, 'projects', isId, modeMap);
+  indexed(values(policy.workspaceSkills), 'workspaceSkills', isId, modeMap);
+  indexed(values(policy.roleSkills), 'roleSkills', (key) => key === 'default' || (Array.isArray(policy.roles) && policy.roles.includes(key)), modeMap);
   validateHooks(policy);
   validateInstructions(policy);
   return policy;
 }
 export function validateDevice(device, policy, { platform = device?.platform } = {}) {
-  object(device, 'device', ['version', 'id', 'platform', 'roots', 'workspaces', 'aliases', 'engines', 'overrides', 'orca', 'hookDependencies', 'instructionApprovals']);
+  object(device, 'device', ['version', 'id', 'platform', 'roots', 'workspaces', 'aliases', 'engines', 'overrides', 'orca', 'hookDependencies', 'instructionApprovals', 'native']);
   schema(device.version === 1 && platforms.includes(device.platform) && device.platform === platform, 'device.version/platform 与当前设备不符');
   const localPath = (p) => isLocalPath(p, platform);
   if (own(device, 'id')) schema(isId(device.id), 'device.id');
@@ -90,6 +92,15 @@ export function validateDevice(device, policy, { platform = device?.platform } =
     if (own(entry, 'executable')) schema(localPath(entry.executable), 'engine.executable 需要本机绝对路径');
     if (own(entry, 'nodeEntry')) schema(localPath(entry.nodeEntry) && /\.[cm]?js$/i.test(entry.nodeEntry) &&
       /^node(?:\.exe)?$/i.test(pathFor(platform).basename(entry.executable ?? '')), 'nodeEntry 需要绝对路径和显式 Node 可执行文件');
+  });
+  // Presence of a workspace binding is an opt-in, never a fallback from a failed native plan.
+  indexed(values(device.native), 'native', (project) => own(device.workspaces, project), (bindings) => {
+    object(bindings, 'native engines', ['codex', 'pi']);
+    for (const [engine, binding] of Object.entries(bindings)) {
+      object(binding, 'native binding', engine === 'codex' ? ['root', 'profile'] : ['root']);
+      schema(localPath(binding.root), 'native.root 需要本机绝对路径');
+      if (own(binding, 'profile')) schema(isId(binding.profile), 'native.profile');
+    }
   });
   indexed(values(device.overrides), 'overrides', (project) => own(policy.projects, project), (map) =>
     indexed(map, 'overrides mode', (id) => own(policy.registry, id), (mode) => schema(modes.includes(mode), 'overrides 模式')));
@@ -172,7 +183,8 @@ export function resolveSelection(policy, device, { project, bot, engine, role = 
     (alias === null || own(device.aliases, alias)), '未知 project、bot、engine、role 或 workspace alias');
   const scopes = [
     ['defaults', policy.defaults], ['platform', policy.platforms?.[platform]], ['bot', policy.bots[bot]],
-    ['project', policy.projects[project]], ['device', device.overrides?.[project]],
+    ['project', policy.projects[project]], ['workspace', alias && policy.workspaceSkills?.[alias]],
+    ['role', policy.roleSkills?.[role]], ['device', device.overrides?.[project]],
   ];
   const items = Object.entries(policy.registry).sort(([a], [b]) => a.localeCompare(b, 'en')).map(([id, entry]) => {
     let mode = 'disabled', origin = 'default-off';

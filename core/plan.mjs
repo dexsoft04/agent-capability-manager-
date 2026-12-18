@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { TextDecoder } from 'node:util';
 import { AcmError, isLocalPath, own, requireThat, resolveSelection } from './config.mjs';
 import { adapters, adapterInfo, codexBundled, contamination, generatedConfig, instructionPreview, instructionTargets, probeVersion } from './adapters.mjs';
+import { nativePlan } from './native.mjs';
 
 export const hash = (data) => createHash('sha256').update(data).digest('hex');
 const maxFile = 1024 * 1024;
@@ -71,24 +72,31 @@ function readAsset(base, relative) {
   } finally { fs.closeSync(fd); }
 }
 
-function safeBody(bytes) {
+function safeBody(bytes, nativeItem = null) {
   const content = new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/\r\n/g, '\n');
   const metadata = /^---[ \t]*\n[\s\S]*?\n---[ \t]*(?:\n|$)/.exec(content);
   requireThat(metadata, 'SKILL.md 需要完整的 YAML frontmatter');
   requireThat(!secretText.test(content) && !content.includes('\0'), '检测到疑似密钥或二进制内容');
+  if (nativeItem?.mode === 'universal') {
+    const controls = metadata[0].match(/^.*disable-model-invocation.*$/gmi) ?? [];
+    requireThat(controls.length === 0 || (controls.length === 1 && /^disable-model-invocation: false[ \t]*$/.test(controls[0])),
+      'Pi 原件限制隐式调用或元数据不明确，不能改成自动调用');
+  }
   return content.slice(metadata[0].length);
 }
 
 // This is an allowlisted export, not a recursive package copy. Rebuild invocation metadata per engine.
-function filesFor(policy, device, selection) {
+function filesFor(policy, device, selection, native) {
   const engine = selection.context.engine;
   const adapter = adapters[engine];
-  const contents = new Map(Object.entries(generatedConfig(engine)).map(([p, s]) => [p, Buffer.from(s)]));
+  const contents = new Map(Object.entries(native ? {} : generatedConfig(engine)).map(([p, s]) => [p, Buffer.from(s)]));
   const roots = new Set();
   const locations = new Map();
   const reserved = (id) => engine === 'codex' && codexBundled.includes(id);
   const issues = selection.items.filter(({ id }) => reserved(id)).map(({ id }) => `${id}：能力稳定 ID 与实测 Codex 内置官方技能同名；ACM 不遮蔽或重新解释原生禁用规则`);
   let totalBytes = 0;
+  // Codex has no verified extra skill root. It only reuses exact already-installed personal sources.
+  if (native && engine === 'codex') return { contents, roots: [], issues };
   for (const item of selection.items.filter((x) => x.mode !== 'disabled' && !reserved(x.id))) {
     const { source, files } = policy.registry[item.id];
     try {
@@ -97,7 +105,16 @@ function filesFor(policy, device, selection) {
       roots.add(base);
       const folder = `${adapter.skills}/${item.id}`;
       const localContents = new Map();
-      const body = safeBody(readAsset(base, `${source.path}/SKILL.md`));
+      const sourceDirectory = path.join(base, source.path);
+      if (native) {
+        const containsSource = Object.values(device.workspaces).flat().some((dir) => {
+          let registered;
+          try { registered = canonicalDirectory(dir, '已登记工作区'); } catch { return false; }
+          return overlaps(registered, sourceDirectory);
+        });
+        requireThat(!containsSource, 'Pi 追加技能原件不能来自登记的业务工作区；不绕过原生项目信任');
+      }
+      const body = safeBody(readAsset(base, `${source.path}/SKILL.md`), native ? item : null);
       const asset = fs.realpathSync(path.join(base, source.path, 'SKILL.md'));
       const key = process.platform === 'linux' ? asset : asset.toLowerCase();
       requireThat(!locations.has(key), `来源冲突：${item.id} 和 ${locations.get(key)} 指向同一原件`, 'SOURCE_CONFLICT');
@@ -156,7 +173,7 @@ function nativeCatalog(engine, workspace, combinedSize) {
   return size <= 30 * 1024;
 }
 
-function composeInstructions(selection, device, workspace) {
+function composeInstructions(selection, device, workspace, native) {
   const result = { fragments: [], issues: [], limitations: [], roots: [], target: null, bytes: null };
   if (!selection.instructions.length) return result;
   const nativeTarget = instructionTargets[selection.context.engine];
@@ -187,7 +204,7 @@ function composeInstructions(selection, device, workspace) {
   const reasons = [];
   if (nativeTarget === instructionPreview) reasons.push('当前引擎没有保留原生发现的可靠注入方式');
   if (result.fragments.some((f) => !f.approved)) reasons.push('有片段未获本设备逐内容批准');
-  if (!nativeCatalog(selection.context.engine, workspace, size)) reasons.push('无法保证 Codex 原生指令预算');
+  if (!native && !nativeCatalog(selection.context.engine, workspace, size)) reasons.push('无法保证 Codex 原生指令预算');
   if (reasons.length) {
     const message = `合成指令仅供预览：${reasons.join('；')}`;
     result.limitations.push(message);
@@ -203,13 +220,28 @@ export function prepare(policy, device, context, { ambient, home } = {}) {
   resolveSelection(policy, device, { ...context, alias: null, platform: process.platform });
   const workspace = bindWorkspace(device, context.project, context.workspace);
   const selection = resolveSelection(policy, device, { ...context, alias: workspaceAlias(device, workspace), platform: process.platform });
-  const { contents, roots, issues } = filesFor(policy, device, selection);
-  const instruction = composeInstructions(selection, device, workspace);
+  const binding = device.native?.[context.project]?.[context.engine];
+  const { contents, roots, issues } = filesFor(policy, device, selection, binding);
+  const instruction = composeInstructions(selection, device, workspace, binding);
   if (instruction.bytes) contents.set(instruction.target, instruction.bytes);
-  const pollution = contamination(context.engine, workspace, ambient, home);
+  const sourceOf = (id, enabled) => {
+    const { source } = policy.registry[id];
+    if (!['personal', 'legacy'].includes(source.kind) || !own(device.roots, source.root)) {
+      requireThat(!enabled, `Codex ${id} 未登记可复用的个人来源`);
+      return null;
+    }
+    const base = canonicalDirectory(device.roots[source.root], '资产根');
+    const file = `${source.path}/SKILL.md`;
+    try { readAsset(base, file); } catch (error) { if (!enabled && error.code === 'ENOENT') return null; throw error; }
+    return path.join(base, file);
+  };
+  const native = binding ? nativePlan(context.engine, binding, workspace, selection.items, sourceOf,
+    instruction.target && instruction.target !== instructionPreview, ambient, home) : null;
+  const pollution = native ? [] : contamination(context.engine, workspace, ambient, home);
   const { version, explicit, limitations } = adapterInfo(context.engine);
   const files = [...contents].map(([name, bytes]) => ({ name, sha256: hash(bytes), bytes: bytes.length })).sort((a, b) => a.name.localeCompare(b.name, 'en'));
-  const blocks = [...selection.issues, ...issues, ...instruction.issues];
+  const blocks = [...selection.issues, ...issues, ...instruction.issues, ...(native?.issues ?? [])];
+  if (native && instruction.target === instructionPreview) blocks.push('原生候选要求所有选中指令可装配；不把仅预览视为切换成功');
   if (pollution.some((item) => item.blocked)) blocks.push('发现项目/系统/个人引擎配置、安全门禁或未隔离技能；拒绝装配和运行，不会修改这些目录');
   const hookSourceStatus = (hook) => {
     const root = device.roots[hook.source.root];
@@ -228,17 +260,18 @@ export function prepare(policy, device, context, { ambient, home } = {}) {
     }) }));
   const instructions = { fragments: instruction.fragments, target: instruction.target,
     activation: !instruction.target ? 'none' : instruction.target === instructionPreview ? 'preview-only' : 'native-target-planned' };
-  const official = {
+  const official = native ? { mode: 'preserve-native-discovery', liveAccountEquivalence: 'not-tested' } : {
     codex: { bundled: 'observed-in-clean-linux-profile', names: codexBundled, officialPlugins: 'not-loaded', installed: 'not-migrated' },
     pi: { bundled: 'not-verified', extensionSkills: 'extension-discovery-off', installed: 'not-migrated' },
     claude: { bundled: 'not-verified', officialPlugins: 'managed-policy-may-apply', installed: 'not-migrated' },
     dsh: { bundled: 'not-verified', upstream: 'disabled-in-island-profile', installed: 'not-migrated' },
   }[context.engine];
-  const snapshot = { ...selection, hooks, instructions, workspace, files, issues: blocks, pollution, official,
+  const snapshot = { ...selection, hooks, instructions, workspace, files, issues: blocks, pollution, official, ...(native ? { native: { ...native.view, status: blocks.length ? 'blocked' : native.view.status } } : {}),
     limitations: [...limitations, ...instruction.limitations], version, explicit };
   // Digest binds generated bytes and effective selections; pollution is checked afresh separately.
-  const digest = hash(JSON.stringify({ context: selection.context, workspace, items: selection.items, hooks, instructions, files, version }));
-  return { view: { ...snapshot, digest }, contents, roots: [...new Set([...roots, ...instruction.roots])] };
+  const digest = hash(JSON.stringify({ context: selection.context, workspace, items: selection.items, hooks, instructions, files, version, native: snapshot.native }));
+  const nativeRoots = native?.envOverrides ? [native.view.root, canonicalDirectory(native.home, '原生 HOME')] : [];
+  return { view: { ...snapshot, digest }, contents, native, roots: [...new Set([...roots, ...instruction.roots, ...nativeRoots])] };
 }
 
 export function doctor(policy, device, context, options) {
@@ -252,6 +285,7 @@ export function doctor(policy, device, context, options) {
     engine = { compatible: false, code: error instanceof AcmError ? error.code : 'ENGINE_PROBE' };
     view.issues.push(error instanceof AcmError ? error.message : '隔离探测失败');
   }
+  if (view.native && view.issues.length) view.native.status = 'blocked';
   return { ...view, engine };
 }
 

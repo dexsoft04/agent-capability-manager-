@@ -83,7 +83,7 @@ export function executable(device, engine, ambient = process.env) {
   const windows = process.platform === 'win32';
   const directories = (ambient.PATH ?? ambient.Path ?? '').split(path.delimiter).filter((d) => path.isAbsolute(d));
   const paths = options.executable ? [options.executable] : directories.map((p) => path.join(p, windows ? `${engine}.exe` : engine));
-  let refusedPiWrapper = false;
+  let refusedWrapper = false;
   for (const file of paths) {
     try {
       if (windows && !/\.exe$/i.test(file)) continue;
@@ -92,16 +92,18 @@ export function executable(device, engine, ambient = process.env) {
       const real = fs.realpathSync(file);
       const entry = prefix.map((p) => fs.realpathSync(p));
       if (![real, ...entry].every((p) => isLocalPath(p, process.platform))) continue;
-      if (engine === 'pi' && !windows && !prefix.length) {
+      if ((engine === 'pi' || engine === 'codex') && !windows && !prefix.length) {
         const buffer = Buffer.alloc(160), fd = fs.openSync(real, 'r');
         try { fs.readSync(fd, buffer); } finally { fs.closeSync(fd); }
         const first = buffer.toString('utf8').split('\n')[0];
-        if (first.startsWith('#!') && !/(?:\/|\s)node(?:\s|$)/.test(first)) { refusedPiWrapper = true; continue; }
+        const directNode = /^#![ \t]*\/(?:[^/\s]+\/)*(?:node|env[ \t]+node)[ \t]*\r?$/.test(first);
+        const nativeBinary = /^(?:7f454c46|feedface|feedfacf|cefaedfe|cffaedfe|cafebabe|cafebabf|bebafeca|bfbafeca)$/.test(buffer.subarray(0, 4).toString('hex'));
+        if (!directNode && !nativeBinary) { refusedWrapper = true; continue; }
       }
       return { file: real, prefix: entry };
     } catch { /* Try the next trusted absolute PATH location. */ }
   }
-  if (refusedPiWrapper) throw new AcmError('ENGINE_WRAPPER', '拒绝 Pi shell 安装包装器：可能修改真实配置。请登记直接 Node CLI 入口');
+  if (refusedWrapper) throw new AcmError('ENGINE_WRAPPER', `拒绝 ${engine} shell 包装器：可能修改真实配置或重新路由状态根。请登记直接入口`);
   throw new AcmError('ENGINE_MISSING', `找不到 ${engine} 的可执行文件；Windows 不通过 shell 启动 .cmd/.bat`);
 }
 

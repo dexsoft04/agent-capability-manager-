@@ -6,12 +6,24 @@ import { mockHost, mountWorker, test } from 'orca/testing'
 import * as worker from './worker.mjs'
 import { demo } from '../scripts/demo.mjs'
 
-async function scenario(fn: (f: any) => Promise<void>, { enabled = true, hostId = 'local', truncated = false } = {}) {
+async function scenario(fn: (f: any) => Promise<void>, { enabled = true, hostId = 'local', truncated = false, native = false } = {}) {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'acm-orca-hooks-'))
   try {
     const f = demo(temp)
     const workspace = f.workspaces.mcbeam[0]
     f.config.orca.example = { workspace, project: 'mcbeam', bot: 'orca-reviewer', engines: ['pi', 'dsh'], role: 'reviewer' }
+    if (native) {
+      const stub = path.join(temp, 'version-stub.mjs')
+      const root = path.join(temp, 'native-pi')
+      fs.mkdirSync(root)
+      fs.writeFileSync(stub, `console.log('1.10.0')`)
+      f.config.engines.pi = { executable: process.execPath, nodeEntry: stub }
+      f.config.native = { mcbeam: { pi: { root } } }
+      fs.writeFileSync(f.policyPath, JSON.stringify({ version: 1, registry: {}, projects: { mcbeam: {}, notebook: {}, film: {} },
+        bots: { 'orca-reviewer': {} }, roles: ['reviewer'] }))
+      // The narrowed synthetic policy does not register the demo's instruction approvals.
+      delete f.config.instructionApprovals
+    }
     fs.writeFileSync(f.devicePath, JSON.stringify(f.config))
     const settings = { policyPath: f.policyPath, devicePath: f.devicePath, nodePath: process.execPath, launchEnabled: enabled }
     const row = { id: 'example', kind: 'worktree', name: 'fixture', path: workspace, hostId, branch: 'test' }
@@ -75,3 +87,13 @@ void test('actual worker request returns registry, binding and role-specific pre
   assert.equal(plan.view.context.role, 'reviewer')
   assert.ok(plan.view.instructions.fragments.some((f: any) => f.id === 'reviewer'))
 }))
+
+void test('native overlay is explicit in the local panel, never an automatic launch rewrite', () => scenario(async ({ child, event, fire }) => {
+  assert.deepEqual(await fire(), { kind: 'continue', event })
+  if (process.platform !== 'linux' || process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP) return
+  const result = await child.request('acm.inspect', { action: 'local-command', engine: 'pi' }) as any
+  assert.equal(result.view.native.status, 'candidate')
+  assert.deepEqual(result.view.issues, [])
+  assert.match(result.localCommand, /'--native' '--expect' '[a-f0-9]{64}'$/)
+  assert.doesNotMatch(result.localCommand, /NODE_OPTIONS|--auth/)
+}, { native: true }))

@@ -44,7 +44,7 @@ export default function Panel() {
   const busy = read(working)
   return <Stack gap="md">
     <Row justify="between"><Heading>Agent 能力管理</Heading><Badge>{data?.launchEnabled ? '接管已开启' : '只读预览'}</Badge></Row>
-    <Text muted>只接管明确登记的本机 Codex / Pi 无参数启动；对 SSH、WSL、Windows、未确认来源及恢复会话不注入路径。声明的 Hook 不会执行。</Text>
+    <Text muted>已有环境只生成明确的本机终端命令，不改写 Orca 的模型/启动选项。隔离入口接管仍限已登记的无参数启动；远端、WSL、Windows 和恢复会话不接入。</Text>
     {data?.error ? <Text tone="danger">{data.error}</Text> : null}
     {data?.notice ? <Text muted>{data.notice}</Text> : null}
     {data?.workspaceId ? <Text>工作区 ID：{data.workspaceId}{data.binding ? '（已绑定）' : '（未绑定）'}</Text> : null}
@@ -68,13 +68,15 @@ export default function Panel() {
         <Button disabled={busy} onPress={() => inspect('preview')}>预览</Button>
         <Button disabled={busy} onPress={() => inspect('doctor')}>诊断</Button>
         <Button disabled={busy} onPress={() => inspect('diff')}>对比空会话</Button>
+        <Button disabled={busy} onPress={() => inspect('local-command')}>本机启动命令</Button>
       </Row>
     </Stack> : null}
+    {data?.localCommand ? <CodeView label="审阅后在当前本机 Orca 终端执行（不会自动启动）" code={data.localCommand} wrap /> : null}
     {current ? <Stack gap="sm">
       <Heading level={2}>会话计划 · {current.context.project} / {current.context.bot} / {current.context.engine}</Heading>
       {current.items.slice(0, 40).map((item: any) => <Text key={item.id}>{item.id} · {labels[item.mode]} · {item.origin}</Text>)}
       <CodeView label="诊断、发现源、Hook 和计划摘要" code={code({ digest: current.digest, issues: current.issues,
-        limitations: current.limitations, discovery: current.pollution, engine: current.engine, official: current.official, instructions: current.instructions, hooks: current.hooks, diff: data.diff })} wrap />
+        native: current.native, limitations: current.limitations, discovery: current.pollution, engine: current.engine, official: current.official, instructions: current.instructions, hooks: current.hooks, diff: data.diff })} wrap />
     </Stack> : null}
     {busy ? <Text muted>正在读取本机状态…</Text> : null}
   </Stack>

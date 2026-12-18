@@ -11,15 +11,15 @@ const usage = `Agent Capability Manager
   acm preview|doctor|diff|apply|run --policy FILE --device FILE --project ID --bot ID --engine ID [--workspace DIR]
   acm diff [selection flags] [--against SESSION]
   acm apply [selection flags] [--expect SHA256]
-  acm run [selection flags] [--expect SHA256] [--auth] [--allow-limited] [-- 'single prompt']
+  acm run [selection flags] [--expect SHA256] [--native | --auth] [--allow-limited] [-- 'single prompt']
   acm rollback --session SESSION
 
 输出为 JSON（run 转交引擎终端输入/输出）。--simulate 只解析策略，不访问工作区或资产。
 `;
 const contextFlags = ['policy', 'device', 'project', 'bot', 'engine', 'workspace', 'role'];
 const flags = Object.freeze({ registry: ['policy'], resolve: [...contextFlags, 'simulate', 'alias'], doctor: contextFlags, preview: contextFlags,
-  diff: [...contextFlags, 'against'], apply: [...contextFlags, 'expect'], run: [...contextFlags, 'expect', 'auth', 'allow-limited'], rollback: ['session'] });
-const booleans = new Set(['simulate', 'auth', 'allow-limited']);
+  diff: [...contextFlags, 'against'], apply: [...contextFlags, 'expect'], run: [...contextFlags, 'expect', 'auth', 'native', 'allow-limited'], rollback: ['session'] });
+const booleans = new Set(['simulate', 'auth', 'native', 'allow-limited']);
 function parse([action, ...args]) {
   if (!action || action === '--help' || action === 'help' || action === '-h') return { action: 'help' };
   requireThat(Object.hasOwn(flags, action), '未知命令，请运行 acm --help');
@@ -64,7 +64,7 @@ async function main() {
     return;
   }
   if (action === 'run') {
-    process.exitCode = await run(policy, device, context, { auth: opts.auth, expect: opts.expect, allowLimited: opts['allow-limited'], prompt });
+    process.exitCode = await run(policy, device, context, { auth: opts.auth, native: opts.native, expect: opts.expect, allowLimited: opts['allow-limited'], prompt });
     return;
   }
   if (action === 'doctor') {

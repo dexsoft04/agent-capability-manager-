@@ -42,16 +42,16 @@ function bindingFor(device, row, engine, kind = row.kind) {
   requireThat(path.relative(registered, actual) === '', 'Orca 工作区真实路径和绑定不一致；未接管');
   return { project: binding.project, bot: binding.bot, engine, role: binding.role ?? 'default', workspace: actual };
 }
-export function launchCommand(event, node, paths, selection, { auth = false } = {}) {
+export function launchCommand(event, node, paths, selection, { auth = false, native = false, expect } = {}) {
   requireThat(event.command === selection.engine && selection.engine === event.agent, '只接受与事件引擎一致的无参数原生命令');
   requireThat(event.env && typeof event.env === 'object' && !Array.isArray(event.env) && Object.keys(event.env).length === 0,
     '附带启动环境的命令未经过兼容验证');
   const args = [node, cli, 'run', '--policy', paths.policyPath, '--device', paths.devicePath,
     '--project', selection.project, '--bot', selection.bot, '--engine', selection.engine, '--workspace', selection.workspace,
     '--role', selection.role ?? 'default',
-    ...(auth ? ['--auth'] : [])];
+    ...(auth ? ['--auth'] : []), ...(native ? ['--native'] : []), ...(expect ? ['--expect', expect] : [])];
   requireThat(args.every((item) => typeof item === 'string' && !/[\x00-\x1f\x7f]/.test(item)), '控制字符不能出现在启动参数中');
-  return `NODE_OPTIONS= NODE_PATH= ${args.map(quoted).join(' ')}`;
+  return `${native ? '' : 'NODE_OPTIONS= NODE_PATH= '}${args.map(quoted).join(' ')}`;
 }
 
 export default function activate(orca) {
@@ -69,6 +69,8 @@ export default function activate(orca) {
       const config = await withDeadline(configuration(orca), deadline);
       const context = bindingFor(config.device, row, event.agent, event.workspaceKind);
       if (!context) return;
+      // Native overlay is explicit-only: changing an Orca-generated command can drop host session options.
+      if (config.device.native?.[context.project]?.[context.engine]) return;
       requireThat(context.engine === 'codex' || context.engine === 'pi', '当前引擎只能在独立终端显式接受限制，不接入 Orca 启动');
       const [nodePath, auth] = await withDeadline(Promise.all([orca.settings.get('nodePath'), orca.settings.get('inheritAuth')]), deadline);
       const command = launchCommand(event, trustedNode(nodePath), config, context, { auth: auth === true });
@@ -94,11 +96,17 @@ export default function activate(orca) {
       if (!row) return { ...all, notice: '没有可验证的本机工作区（不读取远程路径）' };
       const binding = own(config.device.orca, row.id) ? config.device.orca[row.id] : null;
       if (!input?.action || input.action === 'registry') return { ...all, binding, workspaceId: row.id };
-      requireThat(['preview', 'doctor', 'diff'].includes(input.action) && engines.includes(input.engine), '未知面板操作');
+      requireThat(['preview', 'doctor', 'diff', 'local-command'].includes(input.action) && engines.includes(input.engine), '未知面板操作');
       const context = { project: input.project || binding?.project, bot: input.bot || binding?.bot, engine: input.engine, workspace: row.path,
         role: input.role || binding?.role || 'default' };
-      const view = input.action === 'doctor' ? doctor(config.policy, config.device, context) : prepare(config.policy, config.device, context).view;
-      return { ...all, binding, workspaceId: row.id, view, diff: input.action === 'diff' ? compare(null, view) : null };
+      const view = ['doctor', 'local-command'].includes(input.action) ? doctor(config.policy, config.device, context) : prepare(config.policy, config.device, context).view;
+      let localCommand;
+      if (input.action === 'local-command' && !view.issues.length) {
+        requireThat(view.native?.status === 'candidate', '仅本机原生候选可以生成显式启动命令');
+        const event = { agent: context.engine, command: context.engine, env: {} };
+        localCommand = launchCommand(event, trustedNode(await orca.settings.get('nodePath')), config, context, { native: true, expect: view.digest });
+      }
+      return { ...all, binding, workspaceId: row.id, view, localCommand, diff: input.action === 'diff' ? compare(null, view) : null };
     } catch (error) { return { launchEnabled, error: error instanceof AcmError ? error.message : '无法读取本机工作区或配置' }; }
   });
 }

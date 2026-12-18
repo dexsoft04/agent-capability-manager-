@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { AcmError, requireThat } from './config.mjs';
 import { contamination, engineArgs, engineEnvironment, probeVersion } from './adapters.mjs';
 import { bindWorkspace, prepare } from './plan.mjs';
+import { nativeLaunchArgs } from './native.mjs';
 import { SessionStore } from './store.mjs';
 
 function processExit(spec, args, options) {
@@ -17,10 +18,12 @@ function processExit(spec, args, options) {
   });
 }
 
-export async function run(policy, device, context, { expect, auth = false, allowLimited = false, prompt, store = new SessionStore(), ambient = process.env } = {}) {
+export async function run(policy, device, context, { expect, auth = false, native = false, allowLimited = false, prompt, store = new SessionStore(), ambient = process.env } = {}) {
   const { engine, project } = context;
   const plan = prepare(policy, device, context, { ambient });
   requireThat(!plan.view.issues.length, `运行已拒绝：${plan.view.issues.join('；')}`, 'PLAN_BLOCKED');
+  requireThat(Boolean(plan.native) === native, '已有环境必须显式传 --native；未登记原生绑定不允许使用 --native', 'NATIVE_OPT_IN');
+  requireThat(!plan.native || !auth, '原生入口沿用调用者原生环境/认证；不要传隔离模式的 --auth', 'NATIVE_AUTH');
   if (expect) requireThat(expect === plan.view.digest, '预览已漂移；请重新预览', 'PREVIEW_DRIFT');
   requireThat(allowLimited || !plan.view.limitations.length, `请先阅读 doctor 中的限制，再显式使用 --allow-limited：${plan.view.limitations.join('；')}`, 'LIMITED');
   requireThat(engine !== 'dsh' || prompt !== undefined, 'dsh 首期仅支持 headless，请在 -- 后提供单个 prompt', 'PROMPT_REQUIRED');
@@ -34,8 +37,15 @@ export async function run(policy, device, context, { expect, auth = false, allow
     unlock = store.lock(session.id);
     store.verify(session.id);
     const cwd = bindWorkspace(device, project, context.workspace);
-    requireThat(cwd === plan.view.workspace && !contamination(engine, cwd, ambient).some((p) => p.blocked),
-      '启动前再次检查时发现工作区改变或存在额外发现源', 'DISCOVERY_DRIFT');
+    requireThat(cwd === plan.view.workspace, '启动前工作区改变', 'DISCOVERY_DRIFT');
+    if (verifiedPlan.native) {
+      const final = prepare(policy, device, context, { ambient });
+      requireThat(!final.view.issues.length && final.view.digest === plan.view.digest,
+        '启动前原生计划或发现源已改变；未运行引擎', 'DISCOVERY_DRIFT');
+      return await processExit(spec, nativeLaunchArgs(session.directory, final, prompt), { cwd, env: { ...ambient, ...final.native.envOverrides } });
+    }
+    requireThat(!contamination(engine, cwd, ambient).some((p) => p.blocked),
+      '启动前发现额外发现源', 'DISCOVERY_DRIFT');
     const args = engineArgs(session.directory, engine, plan.view.items, prompt);
     return await processExit(spec, args, { cwd, env: engineEnvironment(session.directory, engine, { ambient, auth }) });
   } finally {

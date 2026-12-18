@@ -44,7 +44,7 @@ export class SessionStore {
       makeRuntime(stage, engine);
       fs.mkdirSync(path.join(stage, dest), { recursive: true, mode: 0o700 });
       for (const [name, bytes] of plan.contents) {
-        requireThat(isRelative(name) && (name.startsWith(`${dest}/`) || Object.hasOwn(generatedConfig(engine), name) ||
+        requireThat(isRelative(name) && (name.startsWith(`${dest}/`) || (!plan.view.native && Object.hasOwn(generatedConfig(engine), name)) ||
           name === instructionPreview || name === instructionTargets[engine]), '非法装配目标');
         const file = path.join(stage, name);
         fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -52,7 +52,7 @@ export class SessionStore {
       }
       const record = { v: 1, id, context: plan.view.context, workspace: plan.view.workspace, digest: plan.view.digest,
         items: plan.view.items.map(({ id: skill, mode }) => ({ id: skill, mode })), hooks: plan.view.hooks,
-        instructions: plan.view.instructions, files: plan.view.files };
+        instructions: plan.view.instructions, files: plan.view.files, ...(plan.view.native ? { native: true } : {}) };
       exclusive(path.join(stage, metadata), `${JSON.stringify(record, null, 2)}\n`);
       this.#check(stage, record);
       failPoint?.();
@@ -87,7 +87,7 @@ export class SessionStore {
   #check(here, record) {
     const engine = record.context.engine;
     const dest = adapters[engine].skills;
-    const staticFiles = Object.keys(generatedConfig(engine));
+    const staticFiles = record.native === true ? [] : Object.keys(generatedConfig(engine));
     const chosen = record.instructions?.target;
     if (chosen) {
       requireThat(chosen === instructionPreview || chosen === instructionTargets[engine], '指令生成目标不安全', 'SESSION_DRIFT');

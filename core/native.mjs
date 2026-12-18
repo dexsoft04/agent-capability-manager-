@@ -1,0 +1,253 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { AcmError, isLocalPath, requireThat, readConfig } from './config.mjs';
+import { codexBundled, instructionTargets } from './adapters.mjs';
+
+const off = '；请保留原生入口';
+const absolute = (value) => isLocalPath(value, 'linux') && path.resolve(value) === value;
+const stop = (condition, message) => requireThat(condition, `${message}${off}`, 'NATIVE_UNSUPPORTED');
+function stat(file, follow = true) {
+  try { return follow ? fs.statSync(file) : fs.lstatSync(file); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+}
+function real(file) { return stat(file) ? fs.realpathSync(file) : null; }
+function parentDirs(cwd) {
+  const dirs = [cwd];
+  while (dirs.at(-1) !== '/') dirs.push(path.dirname(dirs.at(-1)));
+  return dirs;
+}
+function findSkills() {
+  const list = new Map();
+  let budget = 24000;
+  const names = (file) => {
+    // Do not read bodies, support files, or settings while inventorying a skill's name.
+    const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+    try {
+      const buffer = Buffer.alloc(8192);
+      stop(fs.fstatSync(fd).isFile(), '原生 Skill 不是普通文件');
+      const text = buffer.subarray(0, fs.readSync(fd, buffer)).toString('utf8').replace(/^\uFEFF/, '').replaceAll('\r\n', '\n');
+      const front = /^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/.exec(text)?.[1];
+      const rows = front?.match(/^(?:name|["']name["'])[ \t]*:.*$/gm) ?? [];
+      const name = /^(?:name|["']name["'])[ \t]*:\s*(?:"([\w.-]+)"|'([\w.-]+)'|([\w.-]+))[ \t]*(?:#.*)?$/.exec(rows[0] ?? '');
+      stop(rows.length === 1 && name, '有原生 Skill 的名称不能安全核对');
+      return name[1] ?? name[2] ?? name[3];
+    } finally { fs.closeSync(fd); }
+  };
+  function scan(root, scope, markdown = false, seen = new Set()) {
+    stop(--budget >= 0, '原生技能清单超出检查预算');
+    const s = stat(root);
+    if (!s) {
+      stop(!stat(root, false), '原生技能位置有失效链接');
+      return;
+    }
+    const canonical = fs.realpathSync(root);
+    if (s.isDirectory()) {
+      stop(!seen.has(canonical), '原生技能位置有循环链接');
+      const next = new Set([...seen, canonical]);
+      for (const p of fs.readdirSync(root)) {
+        if (p.startsWith('.') || p === 'node_modules') continue;
+        const child = path.join(root, p);
+        scan(child, scope, markdown && !stat(child)?.isDirectory(), next);
+      }
+    } else if (path.basename(root) === 'SKILL.md' || (markdown && root.endsWith('.md'))) {
+      stop(s.isFile(), '原生技能位置含特殊文件');
+      if (!list.has(root)) list.set(root, { file: root, canonical, name: names(root), scope });
+    }
+  }
+  return { list, scan };
+}
+const metadataScript = fileURLToPath(new URL('./codex-metadata.py', import.meta.url));
+const emptyToml = { skills: [], hasSkillConfig: false, hasDeveloperInstructions: false, legacyProfiles: false };
+function codexConfig(file, required = false) {
+  const st = stat(file);
+  if (!st && !required && !stat(file, false)) return emptyToml;
+  stop(st?.isFile() && st.size <= 512 * 1024, '缺少或无法读取 Codex 配置/命名 profile');
+  const result = spawnSync('/usr/bin/python3', ['-IBS', metadataScript, file], { cwd: '/', env: { PATH: '/usr/bin:/bin' },
+    encoding: 'utf8', timeout: 1500, maxBuffer: 512 * 1024 });
+  stop(result.status === 0, 'Codex 配置仅支持可验证的 TOML 技能路径/状态（需要 Python 3.11+）');
+  const parsed = JSON.parse(result.stdout);
+  stop(!parsed.legacyProfiles && parsed.skills.every((row) => absolute(row.path) && row.path.endsWith('/SKILL.md')) &&
+    new Set(parsed.skills.map((row) => row.path)).size === parsed.skills.length, 'Codex 技能状态含旧 profile 或不明确路径');
+  return parsed;
+}
+function explicitCodex(skill) {
+  const file = path.join(path.dirname(skill.file), 'agents/openai.yaml');
+  const s = stat(file);
+  if (!s && !stat(file, false)) return false;
+  stop(s?.isFile() && s.size <= 8192, '无法核对 Codex Skill 的显式调用元数据');
+  // The installed personal assets commonly use presentation metadata. Accept that simple
+  // subset plus one Boolean policy; refuse flow YAML, merges, aliases and unknown layouts.
+  const keys = new Set();
+  const invalid = 'Codex Skill 的 agents/openai.yaml 不是已验证的简单策略';
+  let section, explicit = false;
+  for (const line of fs.readFileSync(file, 'utf8').replaceAll('\r\n', '\n').split('\n')) {
+    if (/^\s*(?:#.*)?$/.test(line)) continue;
+    const heading = /^(interface|policy): *$/.exec(line);
+    const version = /^version: +[0-9]+ *$/.test(line);
+    const entry = /^  ([a-z_]+): +(.+?) *$/.exec(line);
+    if (heading || version) {
+      section = heading?.[1] ?? 'version';
+      stop(!keys.has(section), invalid);
+      keys.add(section);
+    } else if (entry && section === 'interface') {
+      stop(!keys.has(`interface.${entry[1]}`) && /^(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^"'|>&*!\[{][^:]*?)$/.test(entry[2]), invalid);
+      keys.add(`interface.${entry[1]}`);
+    } else {
+      stop(section === 'policy' && entry?.[1] === 'allow_implicit_invocation' && /^(?:true|false)$/.test(entry[2]) && !keys.has(entry[1]), invalid);
+      keys.add(entry[1]);
+      explicit = entry[2] === 'false';
+    }
+  }
+  return explicit;
+}
+function codex(root, home, dirs, binding, items, sourceOf, guidance, addStamp) {
+  stop(!stat('/etc/codex', false) && dirs.every((dir) => !stat(path.join(dir, '.codex/config.toml'), false)),
+    'Codex 具有项目或系统配置层，不能安全重写 skills.config');
+  const config = path.join(root, 'config.toml');
+  const named = binding.profile ? path.join(root, `${binding.profile}.config.toml`) : null;
+  const base = codexConfig(config), overlay = named ? codexConfig(named, true) : emptyToml;
+  stop(!overlay.hasSkillConfig, 'Codex 命名 profile 自带技能状态，尚未验证其合并');
+  stop(!guidance || !(base.hasDeveloperInstructions || overlay.hasDeveloperInstructions), 'Codex 已有 developer_instructions，不能安全追加角色指令');
+  [config, ...(named ? [named] : [])].forEach(addStamp);
+  const { list, scan } = findSkills();
+  scan(path.join(home, '.agents/skills'), 'personal');
+  scan(path.join(root, 'skills'), 'personal');
+  scan(path.join(root, 'skills/.system'), 'system');
+  // Include extra local roots for collision checks, not as candidates ACM is allowed to disable.
+  dirs.forEach((dir) => scan(path.join(dir, '.agents/skills'), 'project'));
+  scan(path.join(root, 'plugins/cache'), 'plugin');
+  const facts = [...list.values()];
+  const rules = [...base.skills];
+  const matches = [];
+  let changed = false;
+  for (const item of items) {
+    const enabled = item.mode !== 'disabled';
+    const source = sourceOf(item.id, enabled);
+    const candidates = facts.filter((f) => f.name.toLowerCase() === item.id);
+    const owned = candidates.filter((f) => f.scope === 'personal' && f.canonical === source);
+    if (!enabled && !owned.length) continue;
+    stop(!codexBundled.includes(item.id) && candidates.length === 1 && owned.length === 1 && owned[0].name === item.id,
+      `Codex ${item.id} 必须是唯一、同名、已安装的个人原件；缺失或同名来源不明`);
+    const f = owned[0];
+    stop(f.file === path.join(home, '.agents/skills', item.id, 'SKILL.md') || f.file === path.join(root, 'skills', item.id, 'SKILL.md'),
+      `Codex ${item.id} 不在已验证的一级原生位置`);
+    addStamp(f.file);
+    const matching = rules.filter((row) => row.path === f.file || row.path === f.canonical || real(row.path) === f.canonical);
+    if (enabled) {
+      stop(!matching.some((r) => !r.enabled), `Codex ${item.id} 已被原生禁用，不重新启用`);
+      stop(explicitCodex(f) === (item.mode === 'explicit'), `Codex ${item.id} 的原生显式/自动模式与选择不同`);
+      addStamp(path.join(path.dirname(f.file), 'agents/openai.yaml'));
+    } else {
+      stop(!matching.some((r) => r.enabled), `Codex ${item.id} 有原生启用规则，不能安全覆盖其路径优先级`);
+      if (!matching.some((r) => r.path === f.file)) {
+        rules.push({ path: f.file, enabled: false });
+        changed = true;
+      }
+    }
+    matches.push({ id: item.id, action: enabled ? 'native-reuse' : 'native-disabled' });
+  }
+  // A path-only delta cannot enable a user-disabled entry or rewrite any plugin, approval, hook, or model setting.
+  const args = ['--no-daemon', ...(binding.profile ? ['-p', binding.profile] : [])];
+  if (changed) {
+    const override = `skills.config=[${rules.map(({ path: p, enabled }) => `{path=${JSON.stringify(p)},enabled=${enabled}}`).join(',')}]`;
+    stop(Buffer.byteLength(override) < 100 * 1024, 'Codex 技能状态超过单个启动参数的安全长度');
+    args.push('-c', override);
+  }
+  return { args, matches, inventory: facts.length, retainedRules: base.skills.length };
+}
+function pi(root, home, dirs, items, guidance, addStamp) {
+  const configFiles = [path.join(root, 'settings.json'), ...dirs.map((dir) => path.join(dir, '.pi/settings.json'))];
+  const { list, scan } = findSkills();
+  const chosen = items.filter((item) => item.mode !== 'disabled');
+  const managed = items.length > 0;
+  const cli = [];
+  if (managed) {
+    const extensions = [path.join(root, 'extensions'), ...dirs.map((dir) => path.join(dir, '.pi/extensions'))];
+    stop(extensions.every((dir) => !stat(dir, false) || (!stat(dir, false).isSymbolicLink() && stat(dir).isDirectory() && fs.readdirSync(dir).length === 0)),
+      'Pi 有自定义扩展，可能动态贡献技能；不能证明追加无冲突');
+    scan(path.join(root, 'skills'), 'personal', true);
+    scan(path.join(home, '.agents/skills'), 'personal', true);
+    for (const dir of dirs) {
+      scan(path.join(dir, '.pi/skills'), 'project', true);
+      scan(path.join(dir, '.agents/skills'), 'project', true);
+    }
+    for (const file of configFiles) {
+      addStamp(file);
+      if (!stat(file, false)) continue;
+      stop(stat(file, false).isFile(), 'Pi 设置不是普通文件；不跟读外部配置');
+      const settings = readConfig(file, 'Pi settings');
+      stop(settings && typeof settings === 'object' && !Array.isArray(settings), 'Pi 设置不是资源对象');
+      stop(settings.packages === undefined || (Array.isArray(settings.packages) && settings.packages.length === 0),
+        'Pi 已配置包，不能证明所有技能来源');
+      stop(settings.extensions === undefined || (Array.isArray(settings.extensions) && settings.extensions.every((s) =>
+        typeof s === 'string' && /^[+-]?builtin:(?:mcp|llama\.cpp|codemode|tool-search)$/.test(s))), 'Pi 有未验证的扩展来源');
+      stop(settings.skills === undefined || (Array.isArray(settings.skills) && settings.skills.length <= 256), 'Pi skills 不是可检查列表');
+      for (const rule of settings.skills ?? []) {
+        stop(typeof rule === 'string' && /^[-+]?(?:\/?[\w. /-]+|~\/[\w. /-]+)$/.test(rule) && !rule.startsWith('--'),
+          'Pi 技能资源含无法验证的通配或路径规则');
+        const configured = rule.replace(/^[+-]/, '').replace(/^~\//, `${home}/`);
+        stop(configured && !/^https?:/i.test(configured), 'Pi 技能资源不是本地路径');
+        scan(path.resolve(path.dirname(file), configured), 'configured-including-disabled', true);
+      }
+    }
+    for (const item of items) {
+      stop(![...list.values()].some((f) => f.name.toLowerCase() === item.id), `Pi ${item.id} 与原生（可能已禁用）技能同名，不能覆盖或重新启用`);
+    }
+  }
+  if (guidance) {
+    const projectAppend = path.join(dirs[0], '.pi/APPEND_SYSTEM.md');
+    stop(!stat(projectAppend, false), 'Pi 项目 APPEND_SYSTEM.md 的生效取决于原生信任，不覆盖');
+    const append = path.join(root, 'APPEND_SYSTEM.md');
+    addStamp(append);
+    if (stat(append, false)) {
+      stop(stat(append)?.isFile(), '无法保留 Pi 原生 APPEND_SYSTEM.md');
+      cli.push('--append-system-prompt', append);
+    }
+  }
+  return { args: cli, matches: chosen.map(({ id }) => ({ id, action: 'private-addition' })), inventory: list.size };
+}
+
+export function nativePlan(engine, binding, workspace, items, sourceOf, guidance, ambient = process.env, home = ambient.HOME) {
+  const view = { mode: 'native-overlay', root: binding.root, profile: binding.profile ?? null, status: 'blocked',
+    guarantee: '不迁移状态、不替换原生技能根；实机配置未启动验证' };
+  try {
+    stop(process.platform === 'linux' && !ambient.WSL_DISTRO_NAME && !ambient.WSL_INTEROP && absolute(home), '原生按需装配目前仅验证本机 Linux');
+    stop(!ambient.NODE_OPTIONS && !ambient.NODE_PATH, '自定义 Node 启动环境可能改变原生发现；不清除也不猜测');
+    const root = real(binding.root);
+    stop(root && root === binding.root && absolute(root) && stat(root).isDirectory() && root !== '/', '原生根必须是存在的本机规范目录（使用实体根，不用兼容软链接）');
+    const vars = engine === 'codex' ? ['CODEX_HOME', path.join(home, '.codex')] : ['PI_CODING_AGENT_DIR', path.join(home, '.pi/agent')];
+    // A caller may already be inside another native profile. Require consistency with nondefault ambient routing.
+    const routed = ambient[vars[0]];
+    stop(routed === undefined || (absolute(routed) && real(routed) && [root, real(vars[1])].includes(real(routed))), '当前环境已指向不同的原生状态根');
+    const stamps = [];
+    const addStamp = (file) => {
+      const s = stat(file);
+      stamps.push([file, s && fs.realpathSync(file), s?.ino, s?.size, s?.mtimeMs, s?.ctimeMs]);
+    };
+    const dirs = parentDirs(workspace);
+    const compiled = engine === 'codex' ? codex(root, home, dirs, binding, items, sourceOf, guidance, addStamp) : pi(root, home, dirs, items, guidance, addStamp);
+    const envOverrides = { [vars[0]]: root };
+    const fingerprint = createHash('sha256').update(JSON.stringify([root, home, workspace, stamps, compiled])).digest('hex');
+    const { args, ...inventory } = compiled;
+    return { view: { ...view, ...inventory, root, fingerprint, status: 'candidate' }, args, home, envOverrides, issues: [] };
+  } catch (error) {
+    return { view, issues: [error instanceof AcmError ? error.message : `原生发现源不可读或不能可靠解析${off}`] };
+  }
+}
+
+export function nativeLaunchArgs(session, plan, prompt) {
+  const { view, native } = plan;
+  const { engine } = view.context;
+  const args = [...native.args];
+  const target = view.instructions.target;
+  if (engine === 'codex') {
+    if (target) args.push('-c', `developer_instructions=${JSON.stringify(fs.readFileSync(path.join(session, target), 'utf8'))}`);
+  } else {
+    for (const item of view.items.filter(({ mode }) => mode !== 'disabled')) args.push('--skill', path.join(session, 'bundle/skills', item.id));
+    if (target === instructionTargets.pi) args.push('--append-system-prompt', path.join(session, target));
+  }
+  if (prompt !== undefined) args.push('--', prompt);
+  return args;
+}
