@@ -34,7 +34,11 @@ function declarationHash(event, matcher, row) {
   const handler = { type: 'command', command, timeout, async: row.async ?? false };
   for (const key of ['statusMessage', 'onFailure']) if (own(row, key)) handler[key] = row[key];
   if (row.includeWorkspaceRoots) handler.includeWorkspaceRoots = true;
-  checked(!own(row, 'additionalContextLimit'), 'Hook additionalContextLimit 尚无固定版本的归一化验收');
+  if (own(row, 'additionalContextLimit')) {
+    checked(event === 'SessionStart' && row.additionalContextLimit > 0 && row.additionalContextLimit <= 8000,
+      'Unsupported native hook context limit');
+    handler.additionalContextLimit = row.additionalContextLimit;
+  }
   const ordered = Object.fromEntries(Object.entries(handler).sort(([a], [b]) => a < b ? -1 : 1));
   const identity = { event_name: event.replace(/[A-Z]/g, (letter, index) => (index ? '_' : '') + letter.toLowerCase()),
     hooks: [ordered], ...(matcher === undefined ? {} : { matcher }) };
@@ -54,7 +58,9 @@ export function verifyNativeHooks(sources, states) {
         const matcher = matches.has(event) ? group.matcher : undefined;
         if (matcher !== undefined) {
           // Bound the accepted intersection of Rust and JavaScript regex syntax.
-          checked(/^[\w. *+?^$|()-]{0,160}$/.test(matcher), '必需 Hook 的匹配器超出可核对范围');
+          // Permit literal dots and noncapturing groups, never backreferences or lookaround.
+          const syntax = matcher.replaceAll('\\.', '.').replaceAll('(?:', '(');
+          checked(matcher.length <= 160 && /^[\w. *+?^$|()-]*$/.test(syntax), '必需 Hook 的匹配器超出可核对范围');
           try { if (matcher !== '*') new RegExp(matcher); } catch { checked(false, '原生 Hook 匹配器无效'); }
         }
         for (const [index, row] of group.hooks.entries()) {

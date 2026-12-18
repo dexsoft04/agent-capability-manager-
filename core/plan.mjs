@@ -563,6 +563,7 @@ export function prepare(policy, device, context, { ambient, home, configRoot } =
     return dir;
   };
   const assemblyOptions = selection.assembly ? { assembly: selection.assembly, trust, readReference, locateSkill, sourceRoot,
+    trustDirectory: dir => requireTrustedPath(device, true, dir),
     trustExecutable: file => requireExecutableOutsideWorkspace(device, file, fs.realpathSync(file)) } : undefined;
   const native = preserving ? nativePlan(context.engine, binding, workspace, selection.items, sourceOf,
     instruction.target && instruction.target !== instructionPreview, ambient, home, projectOwns, context.codexProfile, selection.codexContract, contractSourceOf, skillRows, assemblyOptions) : null;

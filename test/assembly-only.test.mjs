@@ -347,3 +347,47 @@ test('skill links reject nested directories, duplicate IDs and reserved names', 
     assert.equal(fs.lstatSync(f.abs('home/.agents/skills/' + id), { throwIfNoEntry: false }), undefined);
   }
 });
+
+test('installed direct role links retain their identity and reject other destinations', linux, t => {
+  const f = fixture(t);
+  const role = f.abs('native/agents/fixture.toml');
+  const source = f.put('library/agents/fixture.toml', fs.readFileSync(role));
+  f.device.roots.subagents = path.dirname(source);
+  f.saveDevice();
+  const args = ['preview', '--engine', 'codex', '--acm-profile', 'sample'];
+  assert.equal(f.invoke(...args).status, 2);
+  fs.unlinkSync(role);
+  fs.symlinkSync(source, role);
+  assert.equal(ok(f.invoke(...args)).native.selection.subagents[0].status, 'native-definition-matched');
+  fs.unlinkSync(role);
+  fs.symlinkSync(f.put('elsewhere/fixture.toml', fs.readFileSync(source)), role);
+  assert.equal(f.invoke(...args).status, 2);
+});
+
+test('plugin collision permits only an already disabled personal skill without an override', linux, t => {
+  const f = fixture(t);
+  f.put('native/plugins/cache/sample/skills/beta/SKILL.md', '---\nname: beta\ndescription: Plugin.\n---\n');
+  const args = ['--profile', 'sample', '--', 'codex'];
+  assert.equal(f.invoke(...args).status, 2);
+  f.native.skills = { config: [{ path: f.abs('home/.agents/skills/beta/SKILL.md'), enabled: false }] };
+  f.saveNative();
+  assert.ok(!ok(f.invoke(...args)).argv.some(arg => arg.startsWith('skills.config=')));
+  assert.equal(f.invoke('--', 'codex').status, 2);
+});
+
+test('native trust includes the entire matcher and SessionStart context limit', linux, async () => {
+  const { verifyNativeHooks } = await import('../core/codex-hooks.mjs');
+  const matcher = '^(?:Agent|collaboration\\.spawn_agent)$';
+  const command = '/usr/bin/true';
+  const row = { type: 'command', command, additionalContextLimit: 8000 };
+  const identity = { event_name: 'session_start', hooks: [{ additionalContextLimit: 8000, async: false, command, timeout: 600, type: 'command' }], matcher };
+  const states = { 'fixture:session_start:0:0': { trusted_hash: 'sha256:' + hash(JSON.stringify(identity)) } };
+  const group = { matcher, hooks: [row] };
+  const verify = () => verifyNativeHooks([{ file: 'fixture', data: { SessionStart: [group] } }], states);
+  assert.equal(verify().length, 1);
+  row.additionalContextLimit = 4000;
+  assert.throws(verify, /信任/);
+  row.additionalContextLimit = 8000;
+  group.matcher = '(?=Agent)';
+  assert.throws(verify, /匹配器/);
+});

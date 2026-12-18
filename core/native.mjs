@@ -162,7 +162,14 @@ function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, c
     const skills = (id, mode) => {
       const asset = assemblyOptions.locateSkill(id, addStamp);
       stop(!asset || nameOf(asset.file) === id, '可信技能库目录名与 SKILL.md 的名称不一致');
-      const candidates = [...list.values()].filter(entry => entry.name.toLowerCase() === id);
+      let candidates = [...list.values()].filter(entry => entry.name.toLowerCase() === id);
+      // A plugin can expose the same short name. Never project a rule onto it.
+      // Accept only a no-op for a unique, already disabled personal path.
+      if (mode === 'disabled' && candidates.some(entry => entry.scope === 'plugin')) {
+        const personal = candidates.filter(entry => entry.scope !== 'plugin');
+        if (personal.length === 1 && rules.some(row => row.path === personal[0].file && !row.enabled))
+          candidates = personal;
+      }
       if (!candidates.length && asset) {
         const error = new AcmError('NATIVE_SKILL_UNDISCOVERED', 'ID 已解析到可信技能库，请检查同名技能入口并重新启动 ACM 会话');
         error.asset = asset.kind;

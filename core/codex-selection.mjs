@@ -46,7 +46,7 @@ function document(file, limit = 1024 * 1024) {
   } finally { fs.closeSync(fd); }
 }
 
-export function inspectCodexSelection(assembly, { root, dirs, config, named, addStamp, trust, readReference, skills, sourceRoot, trustExecutable }) {
+export function inspectCodexSelection(assembly, { root, dirs, config, named, addStamp, trust, readReference, skills, sourceRoot, trustDirectory, trustExecutable }) {
   const results = {}, args = [], issues = [], fingerprints = [];
   function inspect(group, fn) {
     try { return fn(); } catch (error) {
@@ -198,9 +198,17 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
         if (!name.endsWith('.toml') || name.startsWith('.')) continue;
         const file = path.join(folder, name);
         // Native discovery uses the definition name; an arbitrary filename is not an ID.
-        const definition = nativeToml(file, trust, addStamp);
+        let source = file;
+        if (folder === dirsToScan[0] && library && fs.lstatSync(file).isSymbolicLink()) {
+          // Only a direct user link to the exact installed, same-name role may be reused.
+          trustDirectory(folder);
+          source = path.join(library, name);
+          check(fs.readlinkSync(file) === source && fs.realpathSync(file) === source, 'Unverified native role link');
+          addStamp(file);
+        }
+        const definition = nativeToml(source, trust, addStamp);
         check(text(definition.name) && text(definition.description) && text(definition.developer_instructions), '存在不能核对的原生子代理定义');
-        add(definition.name, file, library === folder && !dirsToScan.includes(folder) ? definition : null);
+        add(definition.name, source, library === folder && !dirsToScan.includes(folder) ? definition : null);
       }
     }
     for (const [id, role] of Object.entries(effective.agents ?? {})) {
