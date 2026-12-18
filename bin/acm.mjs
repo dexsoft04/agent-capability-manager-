@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { AcmError, codexProfileOption, defaultDevicePath, defaultPolicyPath, engines, isCodexProfile, isId, loadPolicy, readUserConfig, requireThat, resolveSelection, validateDevice } from '../core/config.mjs';
-import { compare, doctor, prepare, requireTrustedConfiguration, skillDestination, verifyPolicyRoot } from '../core/plan.mjs';
+import { compare, doctor, linkSkill, prepare, requireTrustedConfiguration, skillDestination, verifyPolicyRoot } from '../core/plan.mjs';
 import { run } from '../core/run.mjs';
 import { SessionStore } from '../core/store.mjs';
 import { assembleCodex } from '../core/codex-assembly.mjs';
@@ -19,6 +19,7 @@ const usage = `Agent Capability Manager
   acm apply [selection flags] [--expect SHA256]
   acm run [selection flags] [--expect SHA256] [--native | --auth] [--allow-limited] [-- 'single prompt']
   acm rollback --session SESSION
+  acm link-skill --kind personal|third-party --id ID [--device FILE.toml]
   acm asset-path --kind personal|third-party --id ID [--device FILE.toml]
 
 ACM 默认加载 ~/.agents/acm/config.toml；--policy 或 ACM_CONFIG_DIR 可覆盖。
@@ -33,7 +34,7 @@ ACM 默认加载 ~/.agents/acm/config.toml；--policy 或 ACM_CONFIG_DIR 可覆�
 const contextFlags = ['policy', 'device', 'project', 'acm-profile', 'engine', 'workspace', 'role'];
 const flags = Object.freeze({ registry: ['policy'], resolve: [...contextFlags, 'simulate', 'alias'], doctor: contextFlags, preview: contextFlags,
   diff: [...contextFlags, 'against'], apply: [...contextFlags, 'expect'], run: [...contextFlags, 'expect', 'auth', 'native', 'allow-limited'], rollback: ['session'],
-  'asset-path': ['kind', 'id', 'device'] });
+  'link-skill': ['kind', 'id', 'device'], 'asset-path': ['kind', 'id', 'device'] });
 const booleans = new Set(['simulate', 'auth', 'native', 'allow-limited']);
 function parse([action, ...args]) {
   if (!action || action === '--help' || action === 'help' || action === '-h') return { action: 'help' };
@@ -92,12 +93,12 @@ async function main() {
   const policyPath = opts.policy ? path.resolve(opts.policy) : defaultPolicyPath();
   const devicePath = opts.device ? path.resolve(opts.device) : defaultDevicePath(policyPath, { explicit: Boolean(opts.policy) });
   const hasDevice = Boolean(fs.lstatSync(devicePath, { throwIfNoEntry: false }));
-  if (action === 'asset-path') {
+  if (action === 'asset-path' || action === 'link-skill') {
     requireThat(isId(opts.id), '技能 ID 需要安全的目录名');
     const device = readUserConfig(devicePath, 'device');
     requireThat(device?.version === 1 && device.platform === process.platform, '设备 TOML 版本或平台无效');
     requireTrustedConfiguration(device, devicePath);
-    return output(skillDestination(device, opts.kind, opts.id));
+    return output((action === 'asset-path' ? skillDestination : linkSkill)(device, opts.kind, opts.id));
   }
   const linked = fs.realpathSync(path.dirname(policyPath)) !== path.dirname(policyPath);
   const deviceInput = (linked && hasDevice) || opts.device ? readUserConfig(devicePath, 'device') : undefined;

@@ -12,9 +12,9 @@
 | 子 Agent | 可迁出已有直接子目录 `agents/*.toml` 的可选定义，外置到 `roots.subagents`，只扫描根的直接 `*.toml` 文件，以 `name` 为 ID。带运行或权限覆盖、已有显式 `agents.<id>.config_file` 登记、内置角色及同名歧义保留归原生处理。 |
 | MCP | 可迁出有唯一来源、使用绝对命令且能保留工具限制的可选 stdio 定义，固定来源 `roots.mcp/config.toml`。脱敏基线中的通用 Chrome/命名 CLS 裸 `npx` 和设备绑定的 node_repl 保留原生；实际 launcher 及权限另审。已有原生必需项也保持原样。 |
 | 明确指令 | 从已盘点的原生 `<profile>.config.toml` 精确提取 `developer_instructions`，输出到 `roots.instructions/<profile>.md`。ACM 由人工逐内容批准后投递。模型等其他原生字段保持。知识库可分别提供 `mcbeam.md`、`izhangxin.md`、`zigo2048.md`，按真实旧层名称对照。 |
-| 规则原件 | 两份已生成的 AGENTS.md 原件保留。原生用户级 `AGENTS.override.md` 优先于同层 `AGENTS.md`；`rules.file` 可指定这两种固定文件名之一。指向已生效同一原件时只读复用；指向不同原件则阻断。项目按目录独立遵循其 override 和顺序，ACM 不写入或切换任何覆盖文件。 |
+| 规则原件 | 公共配置引用 `rules/AGENTS.md`，五份命名配置均继承。旧的两份生成物只作基线和回退。原生用户级 `AGENTS.override.md` 优先于同层 `AGENTS.md`；`rules.file` 可指定这两种固定文件名之一。指向已生效同一原件时只读复用；指向不同原件则阻断。项目按目录独立遵循其 override 和顺序，ACM 不写入或切换任何覆盖文件。 |
 | 已原生发现的 Skill | 保留原来的目录和链接。允许核对已发现的来源和受支持的会话禁用规则，保留原生强制禁用。裸启仍按原生规则发现这些既有资产。 |
-| 新增 Skill | 安装时可规划固定的 Codex 发现入口，切换 Profile 时保持入口不变。完成安装和选择后[重新启动 ACM 会话](configuration.md#技能发现与重启)。迁出工具不创建链接。缺少可核验入口时保留原件并报告缺口。 |
+| 新增 Skill | 安装时可以用 `acm link-skill` 建立逐 ID 固定发现入口，切换 Profile 时保持入口不变。完成安装和选择后[重新启动 ACM 会话](configuration.md#技能发现与重启)。迁出工具不创建链接。缺少可核验入口时保留原件并报告缺口。 |
 | 独立 Workflow | 纯参数无法首次装配独立 Markdown Workflow。保留原件和未迁出记录，所需选择阻断。已有同 ID 的原生显式 Skill 可作为 Workflow 入口。 |
 
 Codex 0.178.0 的离线 renderer 已确认，`skills.config` 的绝对路径启用项无法注册新 Skill；独立 `--workflow` 被拒绝；`model_instructions_file` 可改变模型指令，却仍同时保留原生用户和项目规则，因此不能用来切换用户级 AGENTS。同层 override 和项目规则的渲染顺序分别验证。 [固定版本 CLI 源码](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/cli/src/main.rs) · [AGENTS.md](https://learn.chatgpt.com/docs/agent-configuration/agents-md)

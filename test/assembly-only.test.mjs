@@ -305,3 +305,45 @@ test('session sources preserve native approval, required tools and registered Ho
   fs.rmSync(f.abs('library/hooks/hooks.json'));
   denied(f.invoke('--profile', 'sample', '--', 'codex'), /已注册.*不禁用/);
 });
+
+test('explicit skill installation links one trusted package and survives later profile changes', linux, t => {
+  const f = fixture(t);
+  const id = 'new-skill';
+  const source = f.put('library/vendor/new-skill/SKILL.md', '---\nname: new-skill\ndescription: Demo.\n---\n');
+  f.device.roots['skills-third-party'] = f.abs('library/vendor');
+  f.saveDevice();
+  const link = name => f.invoke('link-skill', '--kind', 'third-party', '--id', name);
+  const entry = f.abs('home/.agents/skills/new-skill');
+  assert.equal(ok(link(id)).created, true);
+  assert.equal(fs.realpathSync(entry), path.dirname(source));
+  assert.equal(ok(link(id)).created, false);
+  assert.equal(ok(f.invoke('asset-path', '--kind', 'third-party', '--id', 'more')).exists, false);
+  for (const mode of ['disabled', 'visible']) {
+    f.put('home/.agents/acm/config.toml', encodeToml({ version: 2, skills: { [mode]: [id] } }));
+    const args = ok(f.invoke('--', 'codex')).argv;
+    assert.equal(args.some(arg => arg.includes('skills.config')), mode === 'disabled');
+    assert.equal(fs.realpathSync(entry), path.dirname(source));
+  }
+  f.put('library/vendor/alpha/SKILL.md', '---\nname: alpha\n---\n');
+  denied(link('alpha'), /ASSET_CONFLICT/);
+  f.put('library/vendor/mismatch/SKILL.md', '---\nname: wrong\n---\n');
+  denied(link('mismatch'), /ASSET_CONFLICT/);
+  assert.equal(fs.existsSync(f.abs('home/.agents/skills/mismatch')), false);
+});
+
+test('skill links reject nested directories, duplicate IDs and reserved names', linux, t => {
+  const f = fixture(t);
+  const add = (kind, id) => f.put(`lib/${kind}/${id}/SKILL.md`, `---\nname: ${id}\ndescription: Example.\n---\n`);
+  for (const kind of ['personal', 'third-party']) {
+    add(kind, 'both');
+    f.device.roots['skills-' + kind] = f.abs('lib/' + kind);
+  }
+  f.saveDevice();
+  add('personal', 'imagegen');
+  add('personal', 'nested');
+  fs.symlinkSync(f.abs('work'), f.abs('lib/personal/nested/scripts'));
+  for (const id of ['both', 'imagegen', 'nested']) {
+    denied(f.invoke('link-skill', '--kind', 'personal', '--id', id), /ASSET_CONFLICT|NATIVE_UNSUPPORTED/);
+    assert.equal(fs.lstatSync(f.abs('home/.agents/skills/' + id), { throwIfNoEntry: false }), undefined);
+  }
+});

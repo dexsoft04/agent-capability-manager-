@@ -34,6 +34,22 @@ hooks = "/existing/native-hook-source"
 
 `allowedWorkspaces` 精确授权共享入口。v2 每个命名 Profile 都需要设备 `[acmProfiles]` 精确授权，复制为另一名称不会继承。设备 `version = 1` 独立于装配版本。仅使用规则或独立指令时才需要对应 `[roots]` 条目。只需要本机默认路径时可省略 `policyRoot`。操作者在设备配置中维护现有引擎直接入口、工作区和内容批准。Orca 的 Workspace ID 映射仅负责选择。
 
+## 知识库目录映射
+
+以受信检出中的 `07_AI-Assets/` 为参照，设备使用真实绝对路径。只有 `~/.agents/acm` 可以作为整根配置链接。以下名称是知识库的维护约定，解析器从外置设备文件读取路径，不依赖知识库名称、平台或目录推断。
+
+| 设备字段 | 维护位置或来源 |
+| --- | --- |
+| `policyRoot` | `acm/` 包含 `config.toml` 和 `profiles/<name>.toml` |
+| `roots.rules` | `rules/`，公共 `rules.file = "AGENTS.md"`，工程指南在 `rules/guides/software-engineering.md` |
+| `roots.instructions` | `instructions/` 中的独立 Markdown。批准依据为文件原始字节 |
+| `roots.skills-personal`、`roots.skills-third-party` | `skills/personal/` 和 `skills/third-party/`，按 ID 定位整包 |
+| `roots.subagents` | `agents/codex/` 的直接子文件，按原生 name 核对。含未支持权限的外置角色仍阻断 |
+| `roots.mcp`、`roots.hooks` | 从 `mcp/codex/`、`hooks/codex/` 经知识库的 `agentic-config/codex/bin/materialize-acm-sources` 绑定设备路径，指向生成的两个独立目录。强制 Hook 沿用原生注册和信任 |
+| 工作流 | `workflows/task-execution/` 保存原件和依赖。独立 Markdown 暂无参数装配入口，不能当成已注册 Skill |
+
+旧设备必须核对实际生效的用户规则。原生入口仍指向旧的两份规则时，合并配置的预览无法证明新规则已经实际生效。不得通过会话写入共享覆盖文件解决冲突。已有工作区权限、原生 `-p` 和官方能力保持独立。
+
 ## 维护和命令
 
 共享 TOML 声明 `version = 2`。命名 TOML 只写需要覆盖的能力。同类同 ID 由命名层覆盖，空列表不会清除公共项。同层重复 ID 及坏名称报错。公共层与名为 `default` 的文件需要分别选择。兄弟文件错误不会阻断按单个名称加载。必需 Hook 从公共层继承后不能取消。两层均未声明的能力可继续按原生机制发现。
@@ -54,7 +70,7 @@ hooks = "/existing/native-hook-source"
 | 请求 | 当前适配 |
 | --- | --- |
 | `rules.file` | 以设备 `[roots].rules` 指向的既有根为基准，核对引用的整份 AGENTS.md 与 Codex 原生用户规则入口是同一文件，并检查 override、预算及重复。规则由 Codex 原生加载。引用另一份尚未处于有效入口的 AGENTS.md 时拒绝。|
-| `instructions.file` | 独立 Markdown 以 `[roots].instructions` 为基准。原生 `developer_instructions` 和文件完全一致时复用；无冲突时，逐内容批准后用原生开发者指令通道传递原始文本。本地进程参数中可见该文本，应只引用指令。遇到已有指令冲突、缺文件或与 AGENTS 重复时拒绝。三份尚未从旧原生命名层拆出的私有指令仍缺真实文件。|
+| `instructions.file` | 独立 Markdown 以 `[roots].instructions` 为基准。原生 `developer_instructions` 和文件完全一致时复用；无冲突时，逐内容批准后用原生开发者指令通道传递原始文本。本地进程参数中可见该文本，应只引用指令。遇到已有指令冲突、缺文件或与 AGENTS 重复时拒绝。知识库提供三份独立原件，设备内容审批另行核对。|
 | `skills.visible/explicit/disabled` | 核对唯一、可信、原生已发现的个人入口与原生路径禁用、显式 sidecar 规则。禁用支持安全的会话级路径增量。原生禁用、明确启用冲突、官方或插件同名、来源歧义及调用模式不匹配会阻断。|
 | `mcp.enabled/disabled` | 可复用有效原生定义，也可从设备 `[roots].mcp` 下既有原生 `config.toml` 的 `mcp_servers` 按 ID 装配会话级 stdio 服务。所选启用服务由 Codex 按 `required=true` 做会话启动核对。首次装配支持绝对命令、环境变量名称和工具限制，不接受内联凭据或未验证的传输/策略字段。未原生加载的可选服务可在命名层省略；已有原生启用服务不会被 ACM 压制。|
 | `subagents.enabled/disabled` | 可复用原生 `agents/*.toml` 或 `agents.<id>.config_file` 定义，也可从设备 `[roots].subagents` 的既有原生角色 TOML 按 `name` 投影单次会话引用。外置角色限于模型、描述和指令字段。未原生加载的外置角色可省略；已有原生角色不强制禁用。|
@@ -84,6 +100,15 @@ v2 请求遇到无法证明的系统/项目配置层和链接 Git 工作树会�
 
 ## 第三方技能与隔离验证
 
+先审查上游来源、版本、许可、脚本与依赖。仅入库时不创建发现链接。已经审查并明确要在 Linux 设备安装使用时，先把原件放到查询返回的目录，再执行第二条命令。
+
+```sh
+acm asset-path --kind third-party --id example-skill
+acm link-skill --kind third-party --id example-skill
+```
+
+`link-skill` 只创建用户级同名目录链接。已有相同目标时返回 `created: false`。不同目标、名称不符、跨库重名和内置保留项会阻断。安装会影响其他使用此目录的原生入口。仅一个 Profile 需要时，在公共层明确禁用、目标层按 ID 覆盖。回退只移除本次创建且仍指向原件的链接，保留原件与原有入口。
+
 使用设备授权的 `skills-third-party` 和 `acm asset-path --kind third-party --id example-skill` 核对安装目标。只安装时保持 Profile TOML 原样。需要分配时再修改公共层或指定 Profile。
 
 ### 技能发现与重启
@@ -92,7 +117,7 @@ v2 请求遇到无法证明的系统/项目配置层和链接 Git 工作树会�
 2. **重新启动会话。** 新增 Skill 或修改装配选择后，退出需要更新的会话，用 `acm -- codex` 加载公共配置，或用 `acm --profile foo -- codex` 叠加 `profiles/foo.toml`。ACM 每次启动重新计算选择，无需向运行中的会话热加载。原生目录刷新不会重新计算 ACM 的启动参数。
 3. **核对结果。** 配置可信设备文件后，用 `acm preview --engine codex --acm-profile foo` 核查来源和冲突，再在新会话核对技能是否按预期可见或可显式调用。公共层预览省略 `--acm-profile foo`。两层均未声明的技能可能沿用原生状态，需要禁用时明确列入 `skills.disabled`。
 
-**当前版本限制。** `skills.config` 只作用于已发现的技能。遇到 `nativeDiscovery: "missing"` 时，先检查原生入口及其指向的原件。仅重启或指定 `enabled=true` 无法让 Codex 扫描任意库目录。当前 `asset-path` 只查询目标，仍拒绝与扫描目录或其链接目标重叠的资产库，也不会自动创建发现入口。
+**当前版本限制。** `skills.config` 只作用于已发现的技能。遇到 `nativeDiscovery: "missing"` 时，先检查原生入口及其指向的原件。仅重启或指定 `enabled=true` 无法让 Codex 扫描任意库目录。`asset-path` 只查询目标。扫描目录只接受指向可信库同名技能的已核实固定链接，整库链接、越界和指向库的异名链接仍会被拒绝。
 
 ```sh
 node --test test/assembly-only.test.mjs

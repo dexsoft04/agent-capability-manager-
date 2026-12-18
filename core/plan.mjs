@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { TextDecoder } from 'node:util';
 import { AcmError, isId, isLocalPath, own, requireThat, resolveSelection } from './config.mjs';
 import { adapters, adapterInfo, codexBundled, contamination, generatedConfig, instructionPreview, instructionTargets, probeVersion } from './adapters.mjs';
-import { nativePlan } from './native.mjs';
+import { findSkills, nativePlan } from './native.mjs';
 import { assembleCodex } from './codex-assembly.mjs';
 import { hasAssemblyRequests } from './assembly.mjs';
 
@@ -228,7 +228,21 @@ export function requireTrustedConfiguration(device, ...files) {
   requireTrustedPath(device, false, ...files);
 }
 
-function overlapsDiscovery(root, directories) {
+function approvedSkillLink(device, root, directory, candidate) {
+  const id = path.basename(candidate);
+  if (!directory || path.dirname(candidate) !== directory || !isId(id)) return false;
+  const target = path.join(root, id);
+  if (path.resolve(directory, fs.readlinkSync(candidate)) !== target ||
+      !fs.lstatSync(target, { throwIfNoEntry: false })?.isDirectory()) return false;
+  if (fs.realpathSync(candidate) !== target) return false;
+  requireTrustedPath(device, true, directory, target);
+  const file = path.join(target, 'SKILL.md');
+  if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) return false;
+  requireTrustedConfiguration(device, file);
+  return findSkills().nameOf(file) === id;
+}
+
+function overlapsDiscovery(device, root, directories, directory) {
   const pending = [...directories], seen = new Set(), links = new Set();
   let budget = 24000;
   while (pending.length) {
@@ -237,6 +251,7 @@ function overlapsDiscovery(root, directories) {
     if (overlaps(root, candidate)) return true;
     const entry = fs.lstatSync(candidate, { throwIfNoEntry: false });
     if (entry?.isSymbolicLink() && !links.has(candidate)) {
+      if (approvedSkillLink(device, root, directory, candidate)) continue;
       links.add(candidate);
       const target = path.resolve(path.dirname(candidate), fs.readlinkSync(candidate));
       let parent = target;
@@ -280,7 +295,7 @@ export function skillDestination(device, kind, id, ambient = process.env) {
     }
   }
   requireThat(!/(?:^|\/)(?:\.agents|\.codex|\.claude|\.dsh|\.pi(?:\/agent)?)\/skills(?:\/|$)/i.test(root) &&
-    !overlapsDiscovery(root, new Set(discovered)),
+    !overlapsDiscovery(device, root, new Set(discovered), ambient.HOME && path.join(ambient.HOME, '.agents/skills')),
     '资产库必须独立于引擎自动发现目录', 'ASSET_ROOT');
   const destination = path.join(root, id);
   const collisions = fs.readdirSync(root).filter(name => name.toLowerCase() === id.toLowerCase());
@@ -288,6 +303,38 @@ export function skillDestination(device, kind, id, ambient = process.env) {
   const current = fs.lstatSync(destination, { throwIfNoEntry: false });
   if (current) requireTrustedPath(device, true, destination);
   return { kind, id, root, destination, exists: Boolean(current) };
+}
+
+// Explicit installation only. Resolving or launching a Profile never writes HOME.
+export function linkSkill(device, kind, id, ambient = process.env) {
+  requireThat(process.platform === 'linux' && path.isAbsolute(ambient.HOME ?? ''), 'Expected a Linux home directory', 'ASSET_ROOT');
+  const { destination, exists } = skillDestination(device, kind, id, ambient);
+  requireThat(exists && !codexBundled.includes(id), 'Missing or reserved skill', 'ASSET_CONFLICT');
+  const other = device.roots[kind === 'personal' ? 'skills-third-party' : 'skills-personal'];
+  if (other) {
+    requireTrustedPath(device, true, other);
+    requireThat(!fs.readdirSync(other).some(name => name.toLowerCase() === id), 'Duplicate skill ID', 'ASSET_CONFLICT');
+  }
+  const file = path.join(destination, 'SKILL.md');
+  requireTrustedConfiguration(device, file);
+  const inventory = findSkills();
+  inventory.scan(destination, 'personal', false, new Set(), true);
+  requireThat(inventory.list.size === 1 && inventory.list.get(file)?.name === id, 'Expected one matching SKILL.md', 'ASSET_CONFLICT');
+  const directory = path.join(ambient.HOME, '.agents/skills');
+  requireTrustedPath(device, true, ambient.HOME);
+  for (const dir of [path.dirname(directory), directory]) {
+    if (!fs.lstatSync(dir, { throwIfNoEntry: false })) fs.mkdirSync(dir, { mode: 0o700 });
+    requireTrustedPath(device, true, dir);
+  }
+  const entry = path.join(directory, id);
+  const matches = fs.readdirSync(directory).filter(name => name.toLowerCase() === id);
+  if (matches.length) {
+    requireThat(matches.length === 1 && matches[0] === id && fs.lstatSync(entry).isSymbolicLink() &&
+      fs.realpathSync(entry) === destination, 'Existing discovery entry differs', 'ASSET_CONFLICT');
+    return { entry, destination, created: false };
+  }
+  fs.symlinkSync(destination, entry, 'dir');
+  return { entry, destination, created: true };
 }
 
 export function verifyPolicyRoot(file, devicePath, device) {

@@ -218,7 +218,19 @@ def verify_acm(root, state, cwd, cmd, env, trace):
     for args in ([], ['-c', f'skills.config=[{{path={json.dumps(str(source))},enabled=true}}]']):
         native_index = subprocess.check_output([*cmd, *args, 'debug', 'prompt-input', 'ACM_NO_MODEL'],
                                                cwd=cwd, env=env, text=True, timeout=8)
-        assert 'ACM_THIRD_PARTY_MARKER' not in native_index
+        assert 'acm-unseen-skill/SKILL.md' not in native_index
+
+    linked = json.loads(subprocess.check_output([*prefix, 'link-skill', '--device', str(device), '--kind', 'third-party',
+                                               '--id', 'acm-unseen-skill'], cwd=cwd, env=env, text=True, timeout=8))
+    assert linked['created'] and Path(linked['entry']).resolve() == install
+    selected = json.loads(subprocess.check_output([*prefix, 'preview', *local, '--acm-profile', 'foo', '--engine', 'codex'],
+                                                  cwd=cwd, env=env, text=True, timeout=8))
+    assert selected['native']['selection']['skills'][0]['status'] == 'native-skill-matched'
+    entry = Path(linked['entry']) / 'SKILL.md'
+    for args, visible in (([], True), (['-c', f'skills.config=[{{path={json.dumps(str(entry))},enabled=false}}]'], False)):
+        rendered = subprocess.check_output([*cmd, *args, 'debug', 'prompt-input', 'ACM_NO_MODEL'],
+                                           cwd=cwd, env=env, text=True, timeout=8)
+        assert ('acm-unseen-skill/SKILL.md' in rendered) == visible, (entry, visible)
 
     optional = hooks_source / 'optional_gate.py'
     optional_trace = root / 'optional-events.log'
@@ -390,6 +402,7 @@ def main():
                               **({'namedLayerRetainsJsonHooks': True} if lane == 'json' else {}),
                               'acmLaunchRetainedNativeBlocking': True, 'acmRefusedChangedTrust': True,
                               'acmRenderedUserProjectAndDeveloperOnce': True, 'thirdPartyPathRuleDoesNotRegister': True,
+                              'fixedSkillLinkDiscoveredAndDisabled': True,
                               'selectedHookFirstUseAndExclusion': True, 'externalAgentRenderedOnlyWhenSelected': True,
                               'turnInterruptedAndThreadResumed': True, 'subagentInvocations': 0, 'modelCalls': 0}))
 

@@ -22,7 +22,7 @@ function parentDirs(cwd) {
   while (dirs.at(-1) !== '/') dirs.push(path.dirname(dirs.at(-1)));
   return dirs;
 }
-function findSkills() {
+export function findSkills() {
   const list = new Map();
   let budget = 24000;
   const names = (file) => {
@@ -39,9 +39,12 @@ function findSkills() {
       return name[1] ?? name[2] ?? name[3];
     } finally { fs.closeSync(fd); }
   };
-  function scan(root, scope, markdown = false, seen = new Set()) {
+  function scan(root, scope, markdown = false, seen = new Set(), installing = false) {
     stop(--budget >= 0, '原生技能清单超出检查预算');
     const s = stat(root);
+    if (installing && stat(root, false)?.isSymbolicLink()) {
+      stop(s?.isFile() && path.basename(root) !== 'SKILL.md', 'Unsafe installation link');
+    }
     if (!s) {
       stop(!stat(root, false), '原生技能位置有失效链接');
       return;
@@ -53,7 +56,7 @@ function findSkills() {
       for (const p of fs.readdirSync(root)) {
         if (p.startsWith('.') || p === 'node_modules') continue;
         const child = path.join(root, p);
-        scan(child, scope, markdown && !stat(child)?.isDirectory(), next);
+        scan(child, scope, markdown && !stat(child)?.isDirectory(), next, installing);
       }
     } else if (path.basename(root) === 'SKILL.md' || (markdown && root.endsWith('.md'))) {
       stop(s.isFile(), '原生技能位置含特殊文件');
@@ -150,7 +153,7 @@ function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, c
       stop(!asset || nameOf(asset.file) === id, '可信技能库目录名与 SKILL.md 的名称不一致');
       const candidates = [...list.values()].filter(entry => entry.name.toLowerCase() === id);
       if (!candidates.length && asset) {
-        const error = new AcmError('NATIVE_SKILL_UNDISCOVERED', 'ID 已解析到可信技能库，当前 Codex CLI 无会话级注册入口；需要独立的原生发现配置');
+        const error = new AcmError('NATIVE_SKILL_UNDISCOVERED', 'ID 已解析到可信技能库，请检查同名技能入口并重新启动 ACM 会话');
         error.asset = asset.kind;
         throw error;
       }

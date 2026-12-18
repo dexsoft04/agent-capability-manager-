@@ -2,6 +2,10 @@
 
 ACM 用两层 TOML 为新会话选择既有能力。公共层是 `config.toml`，命名层是同根的 `profiles/<name>.toml`。终端或 Orca 可按名称选择，设备授权单独生效。
 
+## 知识库接入
+
+共享配置在 `07_AI-Assets/acm/`，能力原件位于同级的小写分类目录。见 [设备映射和固定技能入口](docs/configuration.md#知识库目录映射)。配置和启动不修改原生发现目录。新技能完成设备安装后，重新运行 `acm -- codex` 或 `acm --profile NAME -- codex`。
+
 ## 最小使用
 
 在 `~/.agents/acm/config.toml` 写入 `version = 2` 即可预览公共层。也可从[最小示例](examples/minimal/config.toml)及[命名差异](examples/minimal/profiles/foo.toml)开始。
