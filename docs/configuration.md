@@ -135,6 +135,10 @@ node scripts/codex-mcp-contract-probe.mjs
 - 旧 JSON 用 `node scripts/migrate-acm-config.mjs` 显式转换，转换保留旧语义且不替设备授权。同名旧 JSON 会阻断所选 Profile，旧 Bot/作用域输入需要逐项迁移。
 - [专用迁移策略](../policies/codex-entry-parity/config.toml) 由显式 `--policy` 读取独立根。旧合同需要指向登记的审计项目、适用工作区和专用设备授权。不能靠改名、删除必需项或选择公共基线取得迁移通过。
 
+### Codex 角色重名排查
+
+Codex 递归扫描用户和项目的 `agents/` 目录。每个角色名只保留一个原生文件入口。即使顶层和子目录的两个链接指向同一个文件，Codex 也会发出重名警告。用 `acm doctor --engine codex` 核对入口，迁移时把旧链接备份到扫描目录之外。设备资产库仅从顶层选择角色原件。修复后重新启动会话即可。
+
 ### Windows 原生 CLI 复验
 
 在 Windows x64 上使用 Codex CLI 0.177.4。用 `node --test test/distribution.test.mjs` 检查本地安装、目录联接和回退。用 `node scripts/windows-native-probe.mjs C:\` 在指定的可写父目录下创建随机测试目录。可以替换为其他本机目录，祖先路径应无额外 Codex 配置。测试需要本机 Python 3.11+，审计脚本使用的解释器绝对路径不能含空格。

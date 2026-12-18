@@ -364,6 +364,27 @@ test('installed direct role links retain their identity and reject other destina
   assert.equal(f.invoke(...args).status, 2);
 });
 
+test('native nested roles conflict even when two entries point to the same installed file', linux, t => {
+  const f = fixture(t);
+  const role = f.abs('native/agents/fixture.toml');
+  const source = f.put('library/agents/fixture.toml', fs.readFileSync(role));
+  f.device.roots.subagents = path.dirname(source);
+  f.saveDevice();
+  const args = ['doctor', '--engine', 'codex', '--acm-profile', 'sample'];
+  fs.unlinkSync(role);
+  fs.symlinkSync(source, role);
+  const nested = f.abs('native/agents/legacy/fixture.toml');
+  fs.mkdirSync(path.dirname(nested), { mode: 0o700 });
+  fs.symlinkSync(source, nested);
+  const conflict = f.invoke(...args);
+  assert.equal(conflict.status, 2);
+  assert.match(JSON.parse(conflict.stdout).issues.join(' '), /重复角色 fixture_agent/);
+  fs.unlinkSync(role);
+  assert.equal(ok(f.invoke(...args)).native.selection.subagents[0].status, 'native-definition-matched');
+  f.put('native/agents/other.toml', fs.readFileSync(source));
+  assert.equal(f.invoke(...args).status, 2);
+});
+
 test('plugin collision permits only an already disabled personal skill without an override', linux, t => {
   const f = fixture(t);
   f.put('native/plugins/cache/sample/skills/beta/SKILL.md', '---\nname: beta\ndescription: Plugin.\n---\n');

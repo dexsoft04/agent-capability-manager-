@@ -185,21 +185,39 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
       const key = id.toLowerCase();
       if (!assembly.subagents.some(row => row.id.toLowerCase() === key)) return;
       const rows = candidates.get(key) ?? [];
-      if (!rows.some(row => row.id === id && row.file === file)) rows.push({ id, file, external });
+      const match = rows.find(row => row.id === id && row.file === file);
+      if (!match) rows.push({ id, file, external });
+      else if (!external) match.external = null;
       candidates.set(key, rows);
     };
     const dirsToScan = [path.join(root, 'agents'), ...dirs.map(dir => path.join(dir, '.codex/agents'))];
     const library = sourceRoot('subagents');
-    for (const folder of new Set([...dirsToScan, ...(library ? [library] : [])])) {
+    // Codex discovers roles recursively. Two native entries are duplicates
+    // even when they resolve to the same installed definition.
+    const discovered = new Map();
+    const pending = [...new Set([...dirsToScan, ...(library ? [library] : [])])];
+    let budget = 4096;
+    for (const folder of pending) {
       addStamp(folder);
       if (!present(folder)) continue;
-      check(fs.statSync(folder).isDirectory(), '原生 agents 入口不是目录');
+      check(fs.lstatSync(folder).isDirectory(), '原生 agents 入口不是实体目录');
+      const external = folder === library && !dirsToScan.includes(folder);
       for (const name of fs.readdirSync(folder).sort()) {
-        if (!name.endsWith('.toml') || name.startsWith('.')) continue;
+        check(--budget >= 0, '原生角色目录超出核对预算');
+        if (name.startsWith('.')) continue;
         const file = path.join(folder, name);
+        const entry = fs.lstatSync(file);
+        if (!external && entry.isDirectory()) {
+          pending.push(file);
+          continue;
+        }
+        if (!name.endsWith('.toml')) {
+          check(external || !entry.isSymbolicLink(), '无法核对原生角色目录链接');
+          continue;
+        }
         // Native discovery uses the definition name; an arbitrary filename is not an ID.
         let source = file;
-        if (folder === dirsToScan[0] && library && fs.lstatSync(file).isSymbolicLink()) {
+        if (library && entry.isSymbolicLink() && (folder === dirsToScan[0] || folder.startsWith(dirsToScan[0] + path.sep))) {
           // Only a direct user link to the exact installed, same-name role may be reused.
           trustDirectory(folder);
           source = path.join(library, name);
@@ -208,7 +226,12 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
         }
         const definition = nativeToml(source, trust, addStamp);
         check(text(definition.name) && text(definition.description) && text(definition.developer_instructions), '存在不能核对的原生子代理定义');
-        add(definition.name, source, library === folder && !dirsToScan.includes(folder) ? definition : null);
+        if (!external) {
+          const previous = discovered.get(definition.name);
+          check(!previous, `重复角色 ${definition.name}，请保留一个原生入口：${previous}、${file}`);
+          discovered.set(definition.name, file);
+        }
+        add(definition.name, source, external ? definition : null);
       }
     }
     for (const [id, role] of Object.entries(effective.agents ?? {})) {
