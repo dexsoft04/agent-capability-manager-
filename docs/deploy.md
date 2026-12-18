@@ -2,46 +2,46 @@
 
 ## 多端安装与更新
 
-知识库维护一份原件。发布端在审阅完成后用 ACM 打包。每台设备主动拉取同一版本，按 SHA-256 核对，再绑定本机路径。设备不向知识库回写，不需要完整克隆、后台同步进程、旧同步器或旧生成脚本。分发适用于 Linux，使用 Node.js 22+、系统 Python 3.11+。原子更新要求本机 `/usr/bin/mv` 和目标文件系统支持 `--exchange --no-copy`，不支持时保留现有版本。
+每台设备先用原有的知识库版本管理方式更新本地检出。ACM 只从本机实体目录读取资产，支持相对路径或绝对路径。它不会自动拉取 Git、下载文件、读取压缩包或运行旧同步脚本。初次安装和更新均使用默认入口，不设置 `ACM_CONFIG_DIR` 或 `ACM_DEVICE_FILE`。
 
-### 发布端
+### 首次安装
 
-在可信 ACM 程序目录运行。示例变量指向已审阅的知识库根和一个尚不存在的 ZIP 路径。
+将可信 ACM 程序放在固定位置，进入程序目录执行。依赖 Node.js 22+ 和 Python 3.11+。
 
-```sh
-node bin/acm.mjs pack --source "$VAULT/07_AI-Assets" --output "$BUNDLE"
-```
-
-保留输出的 `sha256` 和原始 ZIP。检查 `externalSkills`，其中列出公共层或任一 Profile 引用但包内没有的技能，包括禁用项。需使用的外部项在目标设备另行核验，不能靠重新启动补齐。先审阅内容，再通过获准的私有渠道提供文件，摘要由独立可信渠道确认。ACM 不自动上传，也不把包内文件当作安装命令。打包范围为 `acm/` 的公共与命名 TOML、`rules/`、`instructions/`、`skills/{personal,third-party,references}/`、`agents/`、`hooks/`、`workflows/` 和 `mcp/`。排除旧 Profile 树、同步工具、记忆和设备授权。包内可能含私有规则和脚本，文件名过滤无法识别正文中的密钥。包与解压数据各限 64 MiB，最多 12000 个文件。
-
-### 设备端
-
-首次将可信 ACM 程序放在固定位置，在该目录执行。用本地 ZIP 路径或无凭据、无查询参数的 HTTPS 地址作为 `SOURCE`。HTTPS 每次都要传经核对的摘要，禁止跟随重定向。开发时可直接指定实体资产目录。安装和更新使用默认路径，不设置 `ACM_CONFIG_DIR` 或 `ACM_DEVICE_FILE`。
+Linux 示例
 
 ```sh
-node bin/acm.mjs install --source "$SOURCE" --expect "$SHA256" --dry-run
-node bin/acm.mjs install --source "$SOURCE" --expect "$SHA256"
+node bin/acm.mjs install --source "$HOME/myspace/note-gen/07_AI-Assets" --dry-run
+node bin/acm.mjs install --source "$HOME/myspace/note-gen/07_AI-Assets"
 ~/.local/bin/acm preview
-~/.local/bin/acm preview --acm-profile mcbeam
 ```
 
-需要绑定 MCP 模板时，在预览与正式命令中都追加 `--npx "$APPROVED_NPX"`，使用已审核的绝对可执行路径。缺少路径时跳过该模板。Hook 模板绑定到设备上的脚本，仍须通过原生信任。安装不运行 npx 或 Hook。
+Windows PowerShell 示例
 
-- `~/.local/bin/acm` 连接到当前 ACM 程序。资产更新不升级程序本身。
-- `~/.agents/acm` 固定指向 `~/.local/share/acm/vault/07_AI-Assets/acm`。其同级目录保存设备上的知识库发布副本和本机生成的 `bindings/`。修改原件请回知识库。
-- `${XDG_CONFIG_HOME:-$HOME/.config}/acm/device.toml` 单独保存真实根和授权。首次只写路径与平台，保留既有设备文件。若返回 `unboundRoots`，逐项核对本机绑定。设备的工作区、指令内容审批、原生 Hook 信任及凭据须分别确认。预览成功只证明配置可解析。
-- 安装不批量写原生发现目录。明确需要启用新技能时按设备执行一次 `acm link-skill --kind third-party --id ID` 或使用 `--kind personal`。同路径更新沿用原链接。直接启动引擎也可能发现已链接项。用公共层禁用、命名层开启来限定 ACM 会话。新增或更新后重新启动会话，无需热加载。
+```powershell
+node .\bin\acm.mjs install --source "$HOME\note-gen\07_AI-Assets" --dry-run
+node .\bin\acm.mjs install --source "$HOME\note-gen\07_AI-Assets"
+& "$HOME\.local\bin\acm.cmd" preview
+```
 
-### 切换与恢复
+- 安装仅复制 `acm/` 的公共与命名 TOML、`rules/`、`instructions/`、`skills/{personal,third-party,references}/`、`agents/`、`hooks/`、`workflows/` 和 `mcp/`。排除旧 Profile、同步器、记忆和设备授权。最多 12000 个文件、64 MiB。修改原件请回本机知识库。
+- Linux 使用 `~/.local/bin/acm` 软链，Windows 使用 `~/.local/bin/acm.cmd`。将该目录加入用户 PATH 后可直接运行 `acm`。更新只处理资产，不升级 CLI。
+- `~/.agents/acm` 通过 Linux 软链或 Windows 目录联接固定到 `~/.local/share/acm/vault/07_AI-Assets/acm`。外置 `~/.config/acm/device.toml`（可用 `XDG_CONFIG_HOME` 指定配置基目录）固定真实路径和本机授权。初次只登记平台与根目录，保留既有授权。安装不接管原生 Codex。
+- 查看 `externalSkills` 中未随本机目录提供的技能，包括禁用项。检查 `unboundRoots` 中尚未由本机配置绑定的目录。Linux 可以用 `--npx` 指定已批准的绝对可执行路径。当前 Windows 支持本地安装、更新、回退与配置合并预览。POSIX Hook 和 MCP 模板只保存原件，在 `pendingBindings` 中提示。原生会话装配另行验收。
+- 安装不批量写原生发现目录。Linux 获准使用新技能时执行一次 `acm link-skill --kind third-party --id ID` 或使用 `--kind personal`。同路径更新沿用链接。直接启动引擎也可能发现已链接项。需要限定 ACM 选择时，在公共层禁用并用命名层覆盖。新增或更新后重新启动目标会话，无需热加载。
 
-避开在用会话和并发启动，先预览再更新。省略 `--source` 可复用上次来源。以下示例使用已获准的新包。
+### 更新与恢复
 
 ```sh
-acm update --source "$NEXT_SOURCE" --expect "$NEXT_SHA256" --dry-run
-acm update --source "$NEXT_SOURCE" --expect "$NEXT_SHA256"
+acm update --dry-run
+acm update
+acm preview
+acm preview --acm-profile mcbeam
 ```
 
-对比各设备的 `sha256`。同源同版本且绑定未变返回 `unchanged`。发现本地资产被改写、链接冲突、已有技能入口将失效或校验失败时停止，先保留现场并核对差异。更新在同一文件系统暂存，交换目录后返回旧版路径 `backup` 和摘要 `previous`。需要回退时优先用保留的原始 ZIP 执行 `acm update --source "$OLD_ZIP" --expect "$OLD_SHA256"`。也可将 `"$BACKUP/07_AI-Assets"` 作为来源重新打包并核对原摘要。回退后下次更新显式指定新来源。设备授权和 CLI 版本单独管理。回退前先核对新增的固定链接及其消费者，不自动删除或改写。
+更新默认复用首次安装或上次显式提供的本地目录。换路径时加 `--source`。旧版来源记录为文件或网址时，首次更新须显式指定本地目录。可用 `--expect` 固定本次预览返回的 `sha256`，该摘要对应受管相对路径、文件内容和链接目标，不含设备生成的绑定。更新前检查来源和权限，避免与运行中会话或并发启动交叠。
+
+同源同版本且绑定未变返回 `unchanged`。本机副本被改写、链接冲突、发现入口失效或校验失败时停止。Linux 通过支持 `--exchange --no-copy` 的 `/usr/bin/mv` 和文件系统交换目录。Windows 在同卷先保留旧目录再切入新目录，切入失败会尝试恢复旧目录，切换期间存在短暂间隔。换版返回 `backup` 和 `previous`。回退时先预览，再执行 `acm update --source "<backup>/07_AI-Assets" --expect "<previous>"`。旧版压缩文件摘要不适用于目录校验。回退后下一次更新需重新指定知识库目录。设备授权、原生信任和凭据独立维护。
 
 ## 独立终端
 

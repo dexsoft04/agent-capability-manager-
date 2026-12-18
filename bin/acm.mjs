@@ -12,10 +12,8 @@ const usage = `Agent Capability Manager
   acm [--profile NAME] -- AGENT [原生参数...]
   acm [--policy FILE.toml] [--device FILE.toml] [--workspace DIR] [--profile NAME] -- codex [-p NATIVE_PROFILE]
 
-  acm pack --source ASSET_DIR --output FILE.zip
-  acm install --source DIR_OR_ZIP_OR_HTTPS [--expect SHA256] [--npx FILE] [--dry-run]
-  acm update [--source DIR_OR_ZIP_OR_HTTPS] [--expect SHA256] [--npx FILE] [--dry-run]
-  HTTPS downloads require --expect SHA256.
+  acm install --source LOCAL_DIR [--expect SHA256] [--npx FILE] [--dry-run]
+  acm update [--source LOCAL_DIR] [--expect SHA256] [--npx FILE] [--dry-run]
   acm registry [--policy FILE.toml]
   acm resolve|preview [--policy FILE.toml] [--acm-profile ID] [--engine ID] [--workspace DIR]
   acm doctor|diff|apply|run [--policy FILE.toml] [--device FILE.toml] [--acm-profile ID] --engine ID [--workspace DIR]
@@ -39,7 +37,7 @@ ACM 默认加载 ~/.agents/acm/config.toml；--policy 或 ACM_CONFIG_DIR 可覆�
 const contextFlags = ['policy', 'device', 'project', 'acm-profile', 'engine', 'workspace', 'role'];
 const flags = Object.freeze({ registry: ['policy'], resolve: [...contextFlags, 'simulate', 'alias'], doctor: contextFlags, preview: contextFlags,
   diff: [...contextFlags, 'against'], apply: [...contextFlags, 'expect'], run: [...contextFlags, 'expect', 'auth', 'native', 'allow-limited'], rollback: ['session'],
-  pack: ['source', 'output'], install: ['source', 'expect', 'npx', 'dry-run'], update: ['source', 'expect', 'npx', 'dry-run'],
+  install: ['source', 'expect', 'npx', 'dry-run'], update: ['source', 'expect', 'npx', 'dry-run'],
   'link-skill': ['kind', 'id', 'device'], 'asset-path': ['kind', 'id', 'device'] });
 const booleans = new Set(['dry-run', 'simulate', 'auth', 'native', 'allow-limited']);
 function parse([action, ...args]) {
@@ -95,7 +93,7 @@ async function main() {
   requireThat(Number(process.versions.node.split('.')[0]) >= 22, '需要 Node.js 22 或更新版本');
   const { action, opts, prompt, agentArgv } = parseEntry(process.argv.slice(2));
   if (action === 'help') return console.log(usage.trimEnd());
-  if (['install', 'update', 'pack'].includes(action)) return output(await distribute(action, opts));
+  if (['install', 'update'].includes(action)) return output(distribute(action, opts));
   if (action === 'rollback') return output(new SessionStore().rollback(opts.session));
   const policyPath = opts.policy ? path.resolve(opts.policy) : defaultPolicyPath();
   const devicePath = opts.device ? path.resolve(opts.device) : defaultDevicePath(policyPath, { explicit: Boolean(opts.policy) });

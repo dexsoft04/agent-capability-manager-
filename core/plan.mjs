@@ -343,7 +343,10 @@ export function verifyPolicyRoot(file, devicePath, device) {
   if (root !== target) {
     const stat = fs.lstatSync(root);
     requireThat(stat.isSymbolicLink() && fs.realpathSync(path.dirname(root)) === path.dirname(root) &&
-      process.platform === 'linux' && [process.getuid(), 0].includes(stat.uid) &&
+      ((process.platform === 'linux' && [process.getuid(), 0].includes(stat.uid)) ||
+        (process.platform === 'win32' && isLocalPath(target, 'win32') &&
+          target === path.join(process.env.USERPROFILE, '.local/share/acm/vault/07_AI-Assets/acm') &&
+          root === path.join(process.env.USERPROFILE, '.agents/acm'))) &&
       device?.policyRoot === target && fs.readlinkSync(root) === target,
       'ACM HOME 整体软链必须指向设备 policyRoot 固定的绝对实体目录', 'CONFIG_TRUST');
   }

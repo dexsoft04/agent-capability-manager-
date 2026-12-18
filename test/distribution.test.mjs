@@ -7,7 +7,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const cli = fileURLToPath(new URL('../bin/acm.mjs', import.meta.url));
-const linux = { skip: process.platform !== 'linux' };
+const windows = process.platform === 'win32';
+const supported = { skip: !windows && process.platform !== 'linux' };
 function fixture(t) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'acm-distribute-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -34,7 +35,8 @@ function fixture(t) {
     const home = path.join(tmp, id);
     fs.mkdirSync(home, { mode: 0o700 });
     function invoke(...args) {
-      return spawnSync(process.execPath, [cli, ...args], { cwd: tmp, env: { HOME: home, PATH: process.env.PATH },
+      return spawnSync(process.execPath, [cli, ...args], { cwd: tmp, env: { HOME: home, USERPROFILE: home,
+        PATH: process.env.PATH, ...(windows && { SystemRoot: process.env.SystemRoot, TEMP: tmp, TMP: tmp }) },
         encoding: 'utf8', timeout: 16000 });
     }
     return { home, invoke, run(...args) {
@@ -49,14 +51,12 @@ function fixture(t) {
   return { tmp, source, put, device };
 }
 
-test('one portable bundle installs on two devices without transferring authority', linux, t => {
-  const { tmp, source, device } = fixture(t);
+test('one local directory installs on two devices without transferring authority', supported, t => {
+  const { source, device } = fixture(t);
   const a = device('a'), b = device('b');
-  const file = path.join(tmp, 'assets.zip');
-  const { sha256 } = a.run('pack', '--source', source, '--output', file);
-  const args = ['install', '--source', file, '--expect', sha256, '--npx', '/usr/bin/true'];
-  a.refuse('install', '--source', file, '--expect', '0'.repeat(64));
-  a.refuse('install', '--source', 'https://example.invalid/asset.zip');
+  const { sha256 } = a.run('install', '--source', source, '--dry-run');
+  const args = ['install', '--source', source, '--expect', sha256, ...(windows ? [] : ['--npx', '/usr/bin/true'])];
+  a.refuse('install', '--source', source, '--expect', '0'.repeat(64));
   assert.equal(a.run(...args, '--dry-run').status, 'preview');
   assert.deepEqual(fs.readdirSync(a.home), []);
   for (const d of [a, b]) {
@@ -66,10 +66,16 @@ test('one portable bundle installs on two devices without transferring authority
     assert.equal(result.status, 'installed');
     const installed = path.dirname(result.policyRoot);
     assert.equal(fs.realpathSync(path.join(d.home, '.agents/acm')), result.policyRoot);
-    assert.equal(fs.realpathSync(path.join(d.home, '.local/bin/acm')), cli);
+    if (windows) {
+      assert.ok(fs.readFileSync(path.join(d.home, '.local/bin/acm.cmd'), 'utf8').includes(cli));
+      assert.deepEqual(result.pendingBindings, ['hooks', 'mcp']);
+      assert.ok(!fs.existsSync(path.join(installed, 'bindings')));
+    } else {
+      assert.equal(fs.realpathSync(path.join(d.home, '.local/bin/acm')), cli);
+      assert.ok(fs.readFileSync(path.join(installed, 'bindings/hooks/config.toml'), 'utf8').includes(installed));
+      assert.ok(fs.readFileSync(path.join(installed, 'bindings/mcp/config.toml'), 'utf8').includes('/usr/bin/true'));
+    }
     assert.equal(fs.readFileSync(path.join(installed, 'skills/third-party/sample/gate.md'), 'utf8'), 'Example.\n');
-    assert.ok(fs.readFileSync(path.join(installed, 'bindings/hooks/config.toml'), 'utf8').includes(installed));
-    assert.ok(fs.readFileSync(path.join(installed, 'bindings/mcp/config.toml'), 'utf8').includes('/usr/bin/true'));
     for (const name of ['agentic-config', 'skills/active']) assert.equal(fs.existsSync(path.join(installed, name)), false);
     for (const name of ['.codex', '.agents/skills']) assert.equal(fs.existsSync(path.join(d.home, name)), false);
     assert.equal(d.run('preview', '--acm-profile', 'demo').assembly.instructions.file, 'sample.md');
@@ -78,7 +84,7 @@ test('one portable bundle installs on two devices without transferring authority
   }
 });
 
-test('update validates first, retains the old release, preserves approvals and rejects local drift', linux, t => {
+test('update validates first, retains the old release, preserves approvals and rejects local drift', supported, t => {
   const { source, put, device } = fixture(t);
   const d = device('one'), first = d.run('install', '--source', source);
   fs.appendFileSync(first.deviceFile, '\n# Device note.\n');
@@ -101,7 +107,7 @@ test('update validates first, retains the old release, preserves approvals and r
   assert.ok(fs.readFileSync(doc, 'utf8').endsWith('local'));
 });
 
-test('foreign links and out-of-tree bundle entries fail before activation', linux, t => {
+test('foreign links and out-of-tree entries fail before activation', supported, t => {
   const { source, put, device } = fixture(t);
   const a = device('a');
   fs.mkdirSync(path.join(a.home, '.agents/acm'), { recursive: true });
@@ -111,12 +117,13 @@ test('foreign links and out-of-tree bundle entries fail before activation', linu
   fs.symlinkSync('../../agentic-config/example/device.toml', path.join(source, 'skills/third-party/outside'));
   b.refuse('install', '--source', source);
   assert.deepEqual(fs.readdirSync(b.home), []);
+  fs.unlinkSync(path.join(source, 'skills/third-party/outside'));
   put('acm/device.toml', 'version=1\n');
-  b.refuse('pack', '--source', source, '--output', path.join(b.home, 'out.zip'));
+  b.refuse('install', '--source', source);
   assert.deepEqual(fs.readdirSync(b.home), []);
 });
 
-test('an update preserves installed skill discovery and rejects disappeared or renamed skills', linux, t => {
+test('an update preserves installed skill discovery and rejects disappeared or renamed skills', { skip: process.platform !== 'linux' }, t => {
   const { source, put, device } = fixture(t);
   const d = device('one');
   d.run('install', '--source', source);
@@ -133,21 +140,41 @@ test('an update preserves installed skill discovery and rejects disappeared or r
   assert.match(fs.readFileSync(path.join(link.entry, 'SKILL.md'), 'utf8'), /New/);
 });
 
-test('archives cannot add device settings, alias a path or escape the release', linux, t => {
-  const { tmp, device } = fixture(t);
-  const target = device('recipient');
-  for (const name of ['acm/device.toml', 'rules/../outside', '../outside', 'rules/agents.md', 'mcp/.env']) {
-    const bundle = path.join(tmp, 'untrusted.zip');
-    const result = spawnSync('/usr/bin/python3', ['-IBS', '-c', `
-import sys, zipfile
-with zipfile.ZipFile(sys.argv[1], 'w') as z:
-    for name, data in [('acm/config.toml', 'version=2'), ('rules/AGENTS.md', 'rule'), (sys.argv[2], 'invalid')]:
-        entry = zipfile.ZipInfo(name)
-        entry.external_attr = 0o100600 << 16
-        z.writestr(entry, data)
-`, bundle, name]);
-    assert.equal(result.status, 0);
-    target.refuse('install', '--source', bundle);
-    assert.deepEqual(fs.readdirSync(target.home), []);
+test('local directories only, including the remembered source', supported, t => {
+  const { tmp, source, device } = fixture(t);
+  const d = device('recipient');
+  const file = path.join(tmp, 'assets.zip');
+  fs.writeFileSync(file, 'PK');
+  const url = 'https://example.invalid/assets.zip';
+  d.refuse('pack', '--source', source, '--output', file);
+  d.refuse('install');
+  for (const value of [file, url, 'file://' + source, '//server/share', 'http://localhost/']) {
+    const result = d.invoke('install', '--source', value, '--expect', '0'.repeat(64));
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /local asset directory/);
   }
+  assert.deepEqual(fs.readdirSync(d.home), []);
+  const initial = d.run('install', '--source', 'source');
+  assert.equal(initial.source, source);
+  const receipt = path.join(initial.policyRoot, '../../receipt.json');
+  const record = JSON.parse(fs.readFileSync(receipt));
+  for (const value of [url, file]) {
+    d.refuse('update', '--source', value);
+    fs.writeFileSync(receipt, JSON.stringify({ ...record, source: value }));
+    d.refuse('update');
+  }
+  assert.equal(d.run('update', '--source', source).sha256, initial.sha256);
+});
+
+test('source links, ambiguous paths and sensitive entries are rejected', supported, t => {
+  const { tmp, source, put, device } = fixture(t);
+  const d = device('one');
+  fs.symlinkSync(source, path.join(tmp, 'alias'), windows ? 'junction' : 'dir');
+  d.refuse('install', '--source', 'alias');
+  for (const name of [...(windows ? [] : ['rules/agents.md']), 'mcp/auth.json', 'hooks/private.key']) {
+    const file = put(name, 'test');
+    d.refuse('install', '--source', source);
+    fs.unlinkSync(file);
+  }
+  assert.deepEqual(fs.readdirSync(d.home), []);
 });

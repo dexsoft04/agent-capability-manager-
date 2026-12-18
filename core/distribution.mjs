@@ -4,11 +4,10 @@ import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { defaultDevicePath, encodeToml, loadPolicy, readUserConfig, requireThat, validateDevice } from './config.mjs';
+import { defaultDevicePath, encodeToml, isLocalPath, loadPolicy, readUserConfig, requireThat, validateDevice } from './config.mjs';
 import { findSkills } from './native.mjs';
 import { requireTrustedConfiguration } from './plan.mjs';
 
-const transport = fileURLToPath(new URL('./asset-zip.py', import.meta.url));
 const cli = fileURLToPath(new URL('../bin/acm.mjs', import.meta.url));
 const check = (condition, reason) => requireThat(condition, reason, 'DISTRIBUTION');
 const stat = name => fs.lstatSync(name, { throwIfNoEntry: false });
@@ -16,10 +15,95 @@ const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const sizeLimit = 64 * 1024 * 1024;
 const write = (file, data) => fs.writeFileSync(file, data, { flag: 'wx', mode: 0o600 });
 
-function zip(action, input, output) {
-  const result = spawnSync('/usr/bin/python3', ['-IBS', transport, action, input, output],
-    { cwd: '/', timeout: 60000, env: { PATH: '/usr/bin:/bin' } });
-  check(result.status === 0, 'Invalid asset tree or ZIP. Check the source, file types, links and size limits.');
+const windows = process.platform === 'win32';
+const rootsToCopy = ['acm', 'rules', 'instructions', 'skills/personal', 'skills/third-party',
+  'skills/references', 'agents', 'hooks', 'workflows', 'mcp'];
+const excluded = /^(?:auth\.json|credentials\.json|device\.toml|id_rsa|id_ed25519|cookies|memory\.md|memories)$|\.(?:pem|key|p12|db|sqlite)$/i;
+
+// Only visit explicitly managed roots. Never follow a source directory link.
+function snapshot(source, target) {
+  const files = new Map(), names = new Set();
+  let total = 0, entries = 0;
+  function collect(relative) {
+    const file = path.join(source, relative);
+    const info = stat(file);
+    if (!info) return;
+    check(++entries <= 24000 && !names.has(relative.toLowerCase()), 'Too many entries or conflicting names');
+    names.add(relative.toLowerCase());
+    if (info.isDirectory()) {
+      check(fs.realpathSync(file) === file, 'Unexpected directory redirect');
+      for (const name of fs.readdirSync(file).sort()) {
+        if (name.startsWith('.') || ['node_modules', '__pycache__'].includes(name) || /\.(?:log|pyc)$/.test(name)) continue;
+        check(!excluded.test(name) && !/[\x00-\x1f\x7f\\:]/.test(name), 'Unexpected file in asset directory');
+        collect(relative + '/' + name);
+      }
+      return;
+    }
+    check(!rootsToCopy.includes(relative) && (!relative.startsWith('acm/') ||
+      relative === 'acm/config.toml' || /^acm\/profiles\/[^/]+\.toml$/.test(relative)), 'Invalid asset path');
+    check(files.size < 12000 && (total += info.size) <= sizeLimit, 'Asset directory exceeds limits');
+    if (info.isSymbolicLink()) {
+      const link = fs.readlinkSync(file).split(path.sep).join('/');
+      const dest = path.posix.join(path.posix.dirname(relative), link);
+      check(!/^[\\/]|[:\\]/.test(link) && /^(skills|agents)\//.test(relative) &&
+        relative.split('/')[0] === dest.split('/')[0] && path.posix.relative(path.posix.dirname(relative), dest) === link,
+        'Invalid asset link');
+      files.set(relative, { link, dest });
+    } else {
+      check(info.isFile() && info.nlink === 1, 'Unsupported asset file');
+      files.set(relative, { mode: info.mode & 0o111 ? 0o700 : 0o600, info });
+    }
+  }
+  const skills = stat(path.join(source, 'skills'));
+  check(!skills || skills.isDirectory(), 'Invalid skill directory');
+  for (const name of rootsToCopy) collect(name);
+  check(files.has('acm/config.toml'), 'Missing acm/config.toml');
+  const hash = createHash('sha256');
+  fs.mkdirSync(target, { mode: 0o700 });
+  for (const [name, entry] of files) {
+    const out = path.join(target, name);
+    fs.mkdirSync(path.dirname(out), { recursive: true, mode: 0o700 });
+    if (entry.link) {
+      check(files.get(entry.dest)?.info, 'Asset link must point directly to a selected file');
+      hash.update(JSON.stringify([name, 'link', entry.link]));
+      fs.symlinkSync(entry.link, out, 'file');
+    } else {
+      const file = path.join(source, name);
+      check(fs.realpathSync(file) === file, 'Asset file redirected');
+      const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+      try {
+        const s = fs.fstatSync(fd);
+        check(s.isFile() && s.dev === entry.info.dev && s.ino === entry.info.ino &&
+          s.size === entry.info.size && s.nlink === 1, 'Asset changed during snapshot');
+        const bytes = fs.readFileSync(fd);
+        check(bytes.length === s.size, 'Asset size changed during snapshot');
+        hash.update(JSON.stringify([name, 'file', digest(bytes)]));
+        fs.writeFileSync(out, bytes, { flag: 'wx', mode: entry.mode });
+      } finally { fs.closeSync(fd); }
+    }
+  }
+  return hash.digest('hex');
+}
+
+function localDirectory(value) {
+  check(typeof value === 'string' && value && !/^(?:[a-z][\w+.-]*:\/\/|[\\/]{2})/i.test(value),
+    'Expected a local asset directory');
+  const dir = path.resolve(value);
+  check(isLocalPath(dir, process.platform) && stat(dir)?.isDirectory() && fs.realpathSync(dir) === dir,
+    'Expected a physical local asset directory');
+  return dir;
+}
+
+function commandText() {
+  check(!/[\r\n"%!]/.test(cli + process.execPath), 'Unsafe launcher path');
+  return '@echo off\r\n"' + process.execPath + '" "' + cli + '" %*\r\n';
+}
+
+function checkCommand(file, required) {
+  if (!windows) return assertLink(file, cli, required);
+  const info = stat(file);
+  check((!info && !required) || (info?.isFile() && info.nlink === 1 &&
+    fs.readFileSync(file, 'utf8') === commandText()), 'Conflicting ACM command');
 }
 
 function secureDir(dir, create) {
@@ -27,8 +111,8 @@ function secureDir(dir, create) {
   secureDir(path.dirname(dir), create);
   if (!stat(dir) && create) fs.mkdirSync(dir, { mode: 0o700 });
   const s = stat(dir);
-  check(!s || (s.isDirectory() && [0, process.getuid()].includes(s.uid) &&
-    (!(s.mode & 0o022) || (s.uid === 0 && (s.mode & 0o1000)))), 'Untrusted installation directory');
+  check(!s || (s.isDirectory() && (windows || [0, process.getuid()].includes(s.uid) &&
+    (!(s.mode & 0o022) || (s.uid === 0 && (s.mode & 0o1000))))), 'Untrusted installation directory');
 }
 
 function treeHash(dir) {
@@ -42,35 +126,6 @@ function treeHash(dir) {
   }
   walk('');
   return hash.digest('hex');
-}
-
-async function acquire(source, archive, expect) {
-  if (source.startsWith('https://')) {
-    const url = new URL(source);
-    check(!url.username && !url.password && !url.search && !url.hash && /^[a-f0-9]{64}$/.test(expect ?? ''),
-      'HTTPS requires a pinned SHA-256 and a URL without credentials, query or fragment');
-    const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(60000) });
-    check(response.ok && response.body, 'Download failed');
-    const chunks = [];
-    let size = 0;
-    for await (const chunk of response.body) {
-      size += chunk.length;
-      check(size <= sizeLimit, 'ZIP exceeds size limit');
-      chunks.push(chunk);
-    }
-    write(archive, Buffer.concat(chunks));
-  } else {
-    check(path.isAbsolute(source), 'Expected absolute asset path or HTTPS URL');
-    const info = stat(source);
-    if (info?.isDirectory()) zip('pack', source, archive);
-    else {
-      check(info?.isFile() && info.size <= sizeLimit, 'Missing or invalid archive');
-      fs.copyFileSync(source, archive, fs.constants.COPYFILE_EXCL);
-    }
-  }
-  const actual = digest(fs.readFileSync(archive));
-  check(!expect || expect === actual, 'SHA-256 mismatch');
-  return actual;
 }
 
 function verifyCandidate(root) {
@@ -106,6 +161,8 @@ function prepareBindings(root, installed, npx) {
     ['mcp', '__ABSOLUTE_NPX__', npx],
     ['hooks', '__NATIVE_HOOK_SCRIPT__', path.join(installed, 'hooks/personal/session_start_audit.py')]
   ]) {
+    // Current native command templates are POSIX-only. Keep the sources on Windows.
+    if (windows) continue;
     const file = path.join(root, kind, 'codex/config.toml');
     if (!stat(file)) continue;
     let text = fs.readFileSync(file, 'utf8');
@@ -152,51 +209,41 @@ function assertLink(file, target, required) {
   check((!entry && !required) || (entry?.isSymbolicLink() && fs.readlinkSync(file) === target), 'Conflicting installation link');
 }
 
-export async function distribute(action, opts) {
-  const home = process.env.HOME;
-  check(process.platform === 'linux' && path.isAbsolute(home ?? '') && fs.realpathSync(home) === home, 'Expected Linux and a physical HOME');
+export function distribute(action, opts) {
+  check(['install', 'update'].includes(action), 'Unknown installation action');
+  const home = windows ? process.env.USERPROFILE : process.env.HOME;
+  check((windows || process.platform === 'linux') && isLocalPath(home, process.platform) && fs.realpathSync(home) === home, 'Expected Linux or Windows with a physical home directory');
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'acm-check-'));
   let lock, stage;
   try {
     const store = path.join(home, '.local/share/acm'), current = path.join(store, 'vault');
     const installed = path.join(current, '07_AI-Assets'), policyRoot = path.join(installed, 'acm');
-    const link = path.join(home, '.agents/acm'), bin = path.join(home, '.local/bin/acm');
+    const link = path.join(home, '.agents/acm'), bin = path.join(home, windows ? '.local/bin/acm.cmd' : '.local/bin/acm');
     const deviceFile = defaultDevicePath(path.join(link, 'config.toml'));
-    const update = action === 'update', pack = action === 'pack';
+    const update = action === 'update';
     let before;
-    if (!pack) {
-      check(!process.env.ACM_CONFIG_DIR && !process.env.ACM_DEVICE_FILE, 'Use default installation paths without overrides');
-      for (const dir of [store, path.dirname(deviceFile), path.dirname(link), path.dirname(bin)]) secureDir(dir, false);
-      assertLink(link, policyRoot, update);
-      assertLink(bin, cli, update);
-      if (update) {
-        check(stat(current)?.isDirectory() && stat(path.join(current, 'receipt.json'))?.isFile(), 'Missing installed release');
-        before = JSON.parse(fs.readFileSync(path.join(current, 'receipt.json'), 'utf8'));
-        check(treeHash(installed) === before.tree, 'Local assets changed. Preserve and reconcile them before updating.');
-      } else check(!stat(current), 'Already installed. Use update.');
-    }
-    let source = opts.source ?? before?.source;
-    check(source, 'Missing --source');
-    if (!source.startsWith('https://')) source = path.resolve(source);
-    check(!pack || stat(source)?.isDirectory(), 'Packing requires an asset directory');
-    const archive = path.join(scratch, 'assets.zip');
-    const sha256 = await acquire(source, archive, opts.expect);
+    check(!process.env.ACM_CONFIG_DIR && !process.env.ACM_DEVICE_FILE, 'Use default installation paths without overrides');
+    for (const dir of [store, path.dirname(deviceFile), path.dirname(link), path.dirname(bin)]) secureDir(dir, false);
+    assertLink(link, policyRoot, update);
+    checkCommand(bin, update);
+    if (update) {
+      check(stat(current)?.isDirectory() && stat(path.join(current, 'receipt.json'))?.isFile(), 'Missing installed release');
+      before = JSON.parse(fs.readFileSync(path.join(current, 'receipt.json'), 'utf8'));
+      check(treeHash(installed) === before.tree, 'Local assets changed. Preserve and reconcile them before updating.');
+    } else check(!stat(current), 'Already installed. Use update.');
+    const source = localDirectory(opts.source ?? before?.source);
     const candidate = path.join(scratch, '07_AI-Assets');
-    zip('unpack', archive, candidate);
+    const sha256 = snapshot(source, candidate);
+    check(!opts.expect || sha256 === opts.expect, 'SHA-256 mismatch');
     const { policy, profiles, externalSkills } = verifyCandidate(candidate);
-    if (pack) {
-      check(opts.output, 'Missing --output');
-      write(path.resolve(opts.output), fs.readFileSync(archive));
-      return { sha256, profiles, externalSkills, output: path.resolve(opts.output) };
-    }
     const npx = opts.npx ?? before?.npx;
     const roots = prepareBindings(candidate, installed, npx);
     verifyLinkedSkills(home, installed, candidate);
     const existing = stat(deviceFile);
     check(!existing || existing.isFile(), 'Invalid device file');
-    const device = existing ? readUserConfig(deviceFile, 'device') : { version: 1, platform: 'linux', policyRoot, roots };
+    const device = existing ? readUserConfig(deviceFile, 'device') : { version: 1, platform: process.platform, policyRoot, roots };
     check(device.policyRoot === policyRoot && (!update || existing), 'Missing or differently pinned device configuration');
-    validateDevice(device, policy);
+    validateDevice(device, policy, { platform: process.platform });
     if (existing) requireTrustedConfiguration(device, deviceFile);
     const unboundRoots = Object.keys(roots).filter(key => device.roots?.[key] !== roots[key]);
     for (const [key, dir] of Object.entries(device.roots ?? {})) {
@@ -204,7 +251,8 @@ export async function distribute(action, opts) {
         `Release would remove a configured device root: ${key}`);
     }
     const tree = treeHash(candidate);
-    const result = { sha256, profiles, externalSkills, policyRoot, deviceFile, previous: before?.sha256, unboundRoots, executionAllowed: false };
+    const pendingBindings = windows ? ['hooks', 'mcp'].filter(kind => stat(path.join(candidate, kind, 'codex/config.toml'))) : [];
+    const result = { source, sha256, pendingBindings, profiles, externalSkills, policyRoot, deviceFile, previous: before?.sha256, unboundRoots, executionAllowed: false };
     if (opts['dry-run']) return { ...result, status: 'preview', roots };
     for (const dir of [store, path.dirname(deviceFile), path.dirname(link), path.dirname(bin)]) secureDir(dir, true);
     const guard = path.join(store, 'install.lock');
@@ -212,7 +260,7 @@ export async function distribute(action, opts) {
     lock = guard;
     check(update ? stat(current)?.isDirectory() && treeHash(installed) === before.tree : !stat(current), 'Installation changed during review');
     assertLink(link, policyRoot, update);
-    assertLink(bin, cli, update);
+    checkCommand(bin, update);
     if (update) {
       const receipt = JSON.parse(fs.readFileSync(path.join(current, 'receipt.json'), 'utf8'));
       check(JSON.stringify(before) === JSON.stringify(receipt), 'Release changed during review');
@@ -221,21 +269,37 @@ export async function distribute(action, opts) {
     if (before?.sha256 === sha256 && before.tree === tree && source === before.source) return { ...result, status: 'unchanged' };
     stage = fs.mkdtempSync(path.join(store, 'release-'));
     const stagedAssets = path.join(stage, '07_AI-Assets');
-    zip('unpack', archive, stagedAssets);
+    check(snapshot(source, stagedAssets) === sha256, 'Source changed during installation');
     prepareBindings(stagedAssets, installed, npx);
     check(treeHash(stagedAssets) === tree, 'Staging verification failed');
     write(path.join(stage, 'receipt.json'), JSON.stringify({ source, sha256, tree, npx }));
     const created = [];
     try {
       if (!existing) { write(deviceFile, encodeToml(device)); created.push(deviceFile); }
-      if (!stat(bin)) { fs.symlinkSync(cli, bin); created.push(bin); }
-      if (!stat(link)) { fs.symlinkSync(policyRoot, link); created.push(link); }
-      if (update) {
+      if (!stat(bin)) {
+        if (windows) write(bin, commandText());
+        else fs.symlinkSync(cli, bin);
+        created.push(bin);
+      }
+      if (!stat(link)) { fs.symlinkSync(policyRoot, link, windows ? 'junction' : 'dir'); created.push(link); }
+      if (update && windows) {
+        const saved = stage + '-previous';
+        fs.renameSync(current, saved);
+        try { fs.renameSync(stage, current); }
+        catch (error) {
+          fs.renameSync(saved, current);
+          throw error;
+        }
+        stage = saved;
+      } else if (update) {
         const exchanged = spawnSync('/usr/bin/mv', ['--exchange', '--no-copy', '-T', '--', stage, current]);
         check(exchanged.status === 0, 'Atomic directory exchange unavailable. Previous version retained.');
       } else fs.renameSync(stage, current);
     } catch (error) {
-      for (const file of created.reverse()) fs.unlinkSync(file);
+      for (const file of created.reverse()) {
+        if (windows && file === link) fs.rmdirSync(file);
+        else fs.unlinkSync(file);
+      }
       throw error;
     }
     const backup = update ? stage : undefined;
