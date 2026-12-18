@@ -18,7 +18,6 @@ film = ["C:\\Users\\demo\\AppData\\Local\\Temp\\acm-fixture-win\\film"]
 [orca.example-workspace-id]
 workspace = "C:\\Users\\demo\\AppData\\Local\\Temp\\acm-fixture-win\\microbeam"
 project = "mcbeam"
-bot = "orca-reviewer"
 engines = ["codex", "pi"]
 role = "reviewer"
 

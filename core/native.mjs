@@ -300,17 +300,19 @@ export function nativePlan(engine, binding, workspace, items, sourceOf, guidance
   }
 }
 
-export function nativeLaunchArgs(session, plan, prompt) {
+export function nativeLaunchArgs(session, plan, prompt, agentArgv) {
   const { view, native } = plan;
   const { engine } = view.context;
   const args = [...native.args];
   const target = view.instructions.target;
   if (engine === 'codex') {
+    if (agentArgv !== undefined && view.native.engineOption?.profile) args.splice(args.indexOf('--profile'), 2);
     if (target === instructionTargets.codex) args.push('-c', `developer_instructions=${tomlString(plan.contents.get(target).toString('utf8'))}`);
   } else {
     for (const item of view.items.filter(({ mode }) => mode !== 'disabled')) args.push('--skill', path.join(session, 'bundle/skills', item.id));
     if (target === instructionTargets.pi) args.push('--append-system-prompt', path.join(session, target));
   }
-  if (prompt !== undefined) args.push('--', prompt);
+  if (agentArgv !== undefined) args.push(...agentArgv);
+  else if (prompt !== undefined) args.push('--', prompt);
   return args;
 }

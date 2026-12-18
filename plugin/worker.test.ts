@@ -21,7 +21,7 @@ async function scenario(fn: (f: any) => Promise<void>, { enabled = true, hostId 
       f.config.engines.codex = { executable: process.execPath, nodeEntry: stub }
     }
     const workspace = f.workspaces.mcbeam[0]
-    f.config.orca.example = { workspace, project: 'mcbeam', bot: 'orca-reviewer', engines: ['pi', 'dsh', 'codex'], role: 'reviewer' }
+    f.config.orca.example = { workspace, project: 'mcbeam', engines: ['pi', 'dsh', 'codex'], role: 'reviewer' }
     if (native) {
       const stub = path.join(temp, 'version-stub.mjs')
       const root = path.join(temp, 'native-pi')
@@ -30,7 +30,7 @@ async function scenario(fn: (f: any) => Promise<void>, { enabled = true, hostId 
       f.config.engines.pi = { executable: process.execPath, nodeEntry: stub }
       f.config.native = { mcbeam: { pi: { root } } }
       fs.writeFileSync(f.policyPath, encodeToml({ version: 1, registry: {}, projects: { mcbeam: {}, notebook: {}, film: {} },
-        bots: { 'orca-reviewer': {} }, roles: ['reviewer'] }))
+        roles: ['reviewer'] }))
       // The narrowed synthetic policy does not register the demo's instruction approvals.
       delete f.config.instructionApprovals
     }
@@ -71,7 +71,7 @@ void test('local match rewrites only exact bare argv, preserving the selected ro
   const decision = await fire()
   if (process.platform === 'win32' || process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP) return assert.deepEqual(decision, { kind: 'continue', event })
   assert.equal(decision.kind, 'continue')
-  assert.match(decision.event.command, /'run'.*'--role' 'reviewer'/)
+  assert.match(decision.event.command, /'--role' 'reviewer'.*'--' 'pi'/)
   assert.deepEqual(decision.event.env, {})
   for (const command of ['pi --skill /outside', 'pi; echo outside', 'pi --session previous', ' pi', 'PI', 'bash -c pi']) {
     assert.equal((await fire({ command })).kind, 'deny')
@@ -85,11 +85,11 @@ void test('Codex hook uses the ordinary CLI command and preserves independently 
   if (process.platform === 'win32' || process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP) return
   const ordinary = await fire({ agent: 'codex', command: 'codex' })
   assert.equal(ordinary.kind, 'continue')
-  assert.match(ordinary.event.command, /'--engine' 'codex'.*'--role' 'reviewer'/)
+  assert.match(ordinary.event.command, /'--role' 'reviewer'.*'--' 'codex'/)
   assert.doesNotMatch(ordinary.event.command, /--native|--auth|--profile|NODE_OPTIONS|CODEX_HOME/)
   const named = await fire({ agent: 'codex', command: 'codex -p personal' })
   assert.equal(named.kind, 'continue')
-  assert.equal(named.event.command, `${ordinary.event.command} '--profile' 'personal'`)
+  assert.equal(named.event.command, `${ordinary.event.command} '-p' 'personal'`)
   const custom = { ...event, agent: 'codex', command: 'codex resume --last', env: { CODEX_HOME: 'external-transport' } }
   assert.deepEqual(await fire(custom), { kind: 'continue', event: custom })
 }))
@@ -104,8 +104,8 @@ void test('Orca-produced Codex argv and standalone CLI produce the same selectio
       const result = await fire({ agent: 'codex', command: profile ? `codex -p ${profile}` : 'codex' })
       assert.equal(result.kind, 'continue')
       const integrated = spawnSync('/bin/sh', ['-c', result.event.command], opts)
-      const direct = spawnSync(process.execPath, [cli, 'run', '--policy', policyPath, '--device', devicePath, '--project', 'mcbeam',
-        '--bot', 'orca-reviewer', '--engine', 'codex', '--workspace', work, '--role', 'reviewer', ...(profile ? ['-p', profile] : [])], opts)
+      const direct = spawnSync(process.execPath, [cli, '--policy', policyPath, '--device', devicePath, '--project', 'mcbeam',
+        '--workspace', work, '--role', 'reviewer', '--', 'codex', ...(profile ? ['-p', profile] : [])], opts)
       assert.equal(integrated.status, 0, integrated.stderr)
       assert.equal(direct.status, 0, direct.stderr)
       assert.deepEqual(JSON.parse(integrated.stdout), JSON.parse(direct.stdout))
@@ -117,13 +117,21 @@ void test('Orca-produced Codex argv and standalone CLI produce the same selectio
 
 void test('Orca accepts the same authorized TOML Profile and keeps native -p separate', async () => {
   if (process.platform !== 'linux' || process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP) return
-  await scenario(async ({ child, row, ambient, codex, policyPath, devicePath, config, work }) => {
+  await scenario(async ({ child, row, fire, ambient, codex, policyPath, devicePath, config, work }) => {
     const folder = path.join(path.dirname(policyPath), 'profiles')
     fs.mkdirSync(folder, { mode: 0o700 })
-    fs.writeFileSync(path.join(folder, 'writing.toml'), 'version=1\nproject="mcbeam"\nroles=["reviewer"]\ndefaultRole="reviewer"\n', { mode: 0o600 })
+    fs.writeFileSync(policyPath, 'version=1\n', { mode: 0o600 })
+    fs.writeFileSync(path.join(folder, 'writing.toml'), '', { mode: 0o600 })
     fs.copyFileSync(path.join(folder, 'writing.toml'), path.join(folder, 'denied.toml'))
-    config.acmProfiles = { writing: [work] }
-    fs.writeFileSync(devicePath, encodeToml(config))
+    const plain = { version: 1, platform: 'linux', allowedWorkspaces: [work], acmProfiles: { denied: [config.workspaces.notebook[0]] }, engines: config.engines,
+      orca: { [row.id]: { workspace: work, acmProfile: 'writing', engines: ['codex'] } } }
+    fs.writeFileSync(devicePath, encodeToml(plain))
+    const mapped = await fire({ agent: 'codex', command: 'codex' })
+    assert.match(mapped.event.command, /'--profile' 'writing'.*'--' 'codex'/)
+    assert.doesNotMatch(mapped.event.command, /--bot|--project/)
+    fs.writeFileSync(devicePath, encodeToml({ ...plain, orca: { [row.id]: { workspace: work, acmProfile: 'denied', engines: ['codex'] } } }))
+    assert.equal((await fire({ agent: 'codex', command: 'codex' })).kind, 'deny')
+    fs.writeFileSync(devicePath, encodeToml(plain))
     put(path.join(codex, 'independent.config.toml'), 'model_reasoning_effort="low"\n')
     const registry = await child.request('acm.inspect', { action: 'registry' }) as any
     assert.equal(registry.workspaceId, row.id)
@@ -142,11 +150,11 @@ void test('Orca accepts the same authorized TOML Profile and keeps native -p sep
       for (const [key, value] of Object.entries(former)) if (value === undefined) delete process.env[key]; else process.env[key] = value
     }
     assert.ok(panel.localCommand, JSON.stringify(panel.error || panel.view?.issues))
-    assert.match(panel.localCommand, /'--acm-profile' 'writing'.*'--profile' 'independent'/)
+    assert.match(panel.localCommand, /'--profile' 'writing'.*'--' 'codex' '-p' 'independent'/)
     assert.doesNotMatch(panel.localCommand, /'--project'/)
     const cli = fileURLToPath(new URL('../bin/acm.mjs', import.meta.url))
     const direct = spawnSync(process.execPath, [cli, 'preview', '--policy', tempSpec[0], '--device', tempSpec[1],
-      '--acm-profile', 'writing', '--bot', 'orca-reviewer', '--engine', 'codex', '--workspace', work, '-p', 'independent'],
+      '--acm-profile', 'writing', '--engine', 'codex', '--workspace', work, '-p', 'independent'],
     { env, encoding: 'utf8', timeout: 6000 })
     assert.equal(direct.status, 0, direct.stderr || direct.stdout)
     assert.equal(panel.view.digest, JSON.parse(direct.stdout).digest)
@@ -181,6 +189,6 @@ void test('native overlay is explicit in the local panel, never an automatic lau
   const result = await child.request('acm.inspect', { action: 'local-command', engine: 'pi' }) as any
   assert.equal(result.view.native.status, 'candidate')
   assert.deepEqual(result.view.issues, [])
-  assert.match(result.localCommand, /'--native' '--expect' '[a-f0-9]{64}'$/)
+  assert.match(result.localCommand, /'--native' '--expect' '[a-f0-9]{64}' '--' 'pi'$/)
   assert.doesNotMatch(result.localCommand, /NODE_OPTIONS|--auth/)
 }, { native: true }))

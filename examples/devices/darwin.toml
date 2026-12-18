@@ -18,7 +18,6 @@ film = ["/private/tmp/acm-fixture-mac/film"]
 [orca.example-workspace-id]
 workspace = "/private/tmp/acm-fixture-mac/microbeam"
 project = "mcbeam"
-bot = "orca-reviewer"
 engines = ["codex", "pi"]
 role = "reviewer"
 

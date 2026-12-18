@@ -24,7 +24,7 @@ function fixture(t, engine = 'pi', project = 'mcbeam') {
     ...(process.platform === 'win32' ? { SYSTEMROOT: process.env.SYSTEMROOT, WINDIR: process.env.WINDIR } : {}) };
   const policy = readUserConfig(example.policyPath, 'policy');
   const device = example.config;
-  const context = { engine, project, bot: 'terminal', workspace: example.workspaces[project][0] };
+  const context = { engine, project, workspace: example.workspaces[project][0] };
   const plan = (other = context) => prepare(policy, device, other, { ambient, home });
   return { ...example, temp, home, ambient, policy, device, context, plan, store: new SessionStore(temp) };
 }
@@ -32,7 +32,7 @@ function fixture(t, engine = 'pi', project = 'mcbeam') {
 for (const platform of ['linux', 'darwin', 'win32']) test(`${platform}: 模拟平台作用域、独立来源和 mcbeam 专属技能`, () => {
   const policy = shared();
   const device = readUserConfig(path.join(rootDir, `examples/devices/${platform}.toml`), 'device');
-  const selection = (project) => resolveSelection(policy, device, { project, engine: 'codex', bot: 'terminal' });
+  const selection = (project) => resolveSelection(policy, device, { project, engine: 'codex' });
   assert.equal(modes(selection('mcbeam'))['gameplay-e2e-testing'], 'explicit');
   assert.equal(modes(selection('notebook'))['gameplay-e2e-testing'], 'disabled');
   assert.equal(modes(selection('film'))['gameplay-e2e-testing'], 'disabled');
@@ -40,10 +40,9 @@ for (const platform of ['linux', 'darwin', 'win32']) test(`${platform}: 模拟�
   assert.equal(selection('notebook').hooks[0].status, 'declared-not-executed');
 });
 
-test('优先级和硬约束：设备 > 项目 > Bot > 平台 > 默认，硬限制不可覆盖', (t) => {
+test('优先级和硬约束：设备 > 项目 > 平台 > 默认，硬限制不可覆盖', (t) => {
   const { policy, device, context } = fixture(t);
   policy.platforms[device.platform] = { 'repo-practices': 'explicit' };
-  policy.bots.terminal = { 'repo-practices': 'disabled' };
   policy.projects.mcbeam['repo-practices'] = 'universal';
   assert.equal(resolveSelection(policy, device, context).items.find((s) => s.id === 'repo-practices').origin, 'project');
   device.overrides = { mcbeam: { 'repo-practices': 'explicit' }, notebook: { 'gameplay-e2e-testing': 'universal' } };
@@ -227,7 +226,7 @@ test('预览漂移、diff、失败原子清理、锁与生成物漂移保留现�
 
 function command(f, action, ...rest) {
   const ctx = f.context;
-  return [cli, action, '--policy', f.policyPath, '--device', f.devicePath, '--project', ctx.project, '--bot', ctx.bot,
+  return [cli, action, '--policy', f.policyPath, '--device', f.devicePath, '--project', ctx.project,
     '--engine', ctx.engine, '--workspace', ctx.workspace, ...rest];
 }
 function spawnResult(f, args) {
@@ -265,8 +264,8 @@ test('同一项目不同角色并发：独立 AGENTS.md、层次稳定、仓库�
   assert.doesNotMatch(files[0], /Development role|NATIVE-REPO-FIXTURE/);
   assert.match(files[1], /Development role/);
   assert.doesNotMatch(files[1], /Review role|NATIVE-REPO-FIXTURE/);
-  const fragments = f.plan({ ...f.context, role: 'reviewer', bot: 'orca-reviewer' }).view.instructions.fragments;
-  const expected = ['baseline', ...(process.platform === 'linux' ? ['platform'] : []), 'bot', 'project', 'workspace', 'reviewer', 'engine', 'device'];
+  const fragments = f.plan({ ...f.context, role: 'reviewer' }).view.instructions.fragments;
+  const expected = ['baseline', ...(process.platform === 'linux' ? ['platform'] : []), 'project', 'workspace', 'reviewer', 'engine', 'device'];
   assert.deepEqual(fragments.map((item) => item.id), expected);
   for (const { id } of sessions) f.store.rollback(id);
   assert.equal(fs.readFileSync(path.join(f.context.workspace, 'AGENTS.md'), 'utf8'), 'NATIVE-REPO-FIXTURE\n');

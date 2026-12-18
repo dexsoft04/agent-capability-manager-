@@ -56,7 +56,7 @@ export function nativeFixture(temp = fs.mkdtempSync(path.join(os.tmpdir(), 'acm-
   const ambient = (engine) => ({ HOME: engine === 'pi' ? piHome : home, PATH: process.env.PATH, TMPDIR: temp, XDG_CONFIG_HOME: path.join(temp, 'xdg-config'),
     XDG_DATA_HOME: path.join(temp, 'xdg-data'), XDG_CACHE_HOME: path.join(temp, 'xdg-cache'), XDG_STATE_HOME: path.join(temp, 'xdg-state'),
     PI_OFFLINE: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' });
-  const context = (engine, role = 'reviewer', project = 'mcbeam') => ({ engine, role, project, bot: 'terminal', workspace: f.workspaces[project][0] });
+  const context = (engine, role = 'reviewer', project = 'mcbeam') => ({ engine, role, project, workspace: f.workspaces[project][0] });
   return { ...f, temp, home, piHome, codex, pi, work, notebook, policy, device, ambient, context };
 }
 

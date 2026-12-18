@@ -19,8 +19,7 @@ izhangxin = ["/example/workspaces/izhangxin"]
 
 [orca."workspace:example-mcbeam-review"]
 workspace = "/example/workspaces/mcbeam"
-project = "mcbeam"
-bot = "terminal"
+acmProfile = "mcbeam"
 engines = ["codex"]
 role = "reviewer"
 

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { AcmError, encodeToml, readConfig, requireThat, validatePolicy } from '../core/config.mjs';
+import { AcmError, encodeToml, readConfig, rejectLegacyBot, requireThat, validatePolicy } from '../core/config.mjs';
 
 // One-time conversion only. Native manifests/protocol JSON do not go through this tool.
 const [kind, source, destination] = process.argv.slice(2);
@@ -12,13 +12,13 @@ try {
   const target = path.resolve(destination);
   if (kind === 'device') {
     requireThat(target.endsWith('.toml'), '设备输出须为新 .toml 文件');
+    for (const binding of Object.values(input.orca ?? {})) rejectLegacyBot(binding, '旧 Orca 工作区映射');
     write(target, encodeToml(input));
     console.log(JSON.stringify({ converted: 'device', needsProfileGrants: true }));
   } else {
     const { acmProfiles, ...shared } = validatePolicy(input);
-    const declarations = acmProfiles ?? Object.fromEntries(Object.keys(shared.projects).filter(project => project !== 'default').map(project => [project, { project }]));
+    const declarations = acmProfiles ?? {};
     const files = Object.entries(declarations).map(([id, declaration]) => {
-      requireThat(id !== 'default', '旧 default Profile 不是独立环境，请先为它指定业务名称');
       const { layer, ...selection } = declaration;
       return [`${id}.toml`, encodeToml({ version: 1, ...selection, ...layer })];
     });

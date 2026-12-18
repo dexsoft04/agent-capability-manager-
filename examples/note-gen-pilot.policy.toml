@@ -39,10 +39,6 @@ root = "vault"
 path = "Skills/active/technical-doc-writer"
 kind = "legacy"
 
-[bots]
-
-[bots.terminal]
-
 [defaults]
 project-plan-tracker = "universal"
 

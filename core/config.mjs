@@ -16,7 +16,21 @@ export function requireThat(value, message, code = 'INVALID') {
 }
 export const isCodexProfile = (value) => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(value);
 export const codexProfileOption = (token) => /^(?:--profile(?:=(.*))?|-p(?:(?:=)?(.+))?)$/.exec(token);
-const environmentOverrides = ['defaults', 'platforms', 'bots', 'projects', 'roleSkills', 'workspaceSkills'];
+const profileOverrides = ['defaults', 'platforms'];
+const auditOverrides = [...profileOverrides, 'projects', 'roleSkills', 'workspaceSkills'];
+const scopedProfileKeys = ['project', 'roles', 'defaultRole'];
+const profileKeys = (policy) => own(policy, 'codexContracts') ? auditOverrides : profileOverrides;
+function checkScopedProfile(row, policy) {
+  requireThat(own(policy, 'codexContracts') || ![...scopedProfileKeys, ...auditOverrides.filter(key => !profileOverrides.includes(key))].some(key => own(row, key)),
+    '普通 Profile 只叠加能力；旧项目/角色/工作区限制请在调用方或专用迁移策略中显式迁移，不能自动丢弃', 'ACM_PROFILE_SOURCE');
+}
+
+// Fail closed on both runtime and migration paths. Moving a legacy rule to a
+// project/profile is a policy decision, not a mechanical drop of its selector.
+export function rejectLegacyBot(value, where) {
+  requireThat(!own(value, 'bot') && !own(value, 'bots'),
+    `${where} 含旧 Bot 配置；请先对照旧覆盖和限制，显式迁移到项目/角色/Profile，Orca 仅映射到选定环境。见 docs/configuration.md`, 'BOT_MIGRATION');
+}
 export function defaultPolicyPath(env = process.env) {
   const root = env.ACM_CONFIG_DIR || (env.XDG_CONFIG_HOME && path.join(env.XDG_CONFIG_HOME, 'acm')) ||
     path.join(env.HOME || env.USERPROFILE || '', '.config/acm');
@@ -54,13 +68,14 @@ function indexed(objectValue, where, predicate, visit) {
   }
 }
 export function validatePolicy(policy) {
-  object(policy, 'policy', ['version', 'registry', 'defaults', 'platforms', 'bots', 'projects', 'engines', 'hooks', 'instructions', 'tools', 'roles', 'roleSkills', 'workspaceSkills', 'codexContracts', 'acmProfiles', 'skills']);
+  rejectLegacyBot(policy, '共享配置');
+  object(policy, 'policy', ['version', 'registry', 'defaults', 'platforms', 'projects', 'engines', 'hooks', 'instructions', 'tools', 'roles', 'roleSkills', 'workspaceSkills', 'codexContracts', 'acmProfiles', 'skills']);
   schema(policy.version === 1, 'policy.version');
   list(policy.engines, 'policy.engines', (engine) => engines.includes(engine));
   schema(policy.engines === undefined || policy.engines.length > 0, 'policy.engines 不能为空');
   const modeMap = (map) => indexed(map, '选择规则', (id) => own(policy.registry, id), (mode) => schema(modes.includes(mode), '模式'));
   const registeredLocations = new Set();
-  indexed(policy.registry, 'registry', isId, (entry, id) => {
+  indexed(values(policy.registry), 'registry', isId, (entry, id) => {
     object(entry, `registry.${id}`, ['description', 'source', 'files', 'requires', 'conflicts', 'projects', 'platforms', 'engines']);
     schema(typeof entry.description === 'string' && entry.description.trim() && entry.description.length <= 512 && !/[\x00-\x1f\x7f]/.test(entry.description), `${id}.description`);
     object(entry.source, `${id}.source`, ['root', 'path', 'kind']);
@@ -78,18 +93,23 @@ export function validatePolicy(policy) {
   });
   modeMap(values(policy.defaults));
   indexed(values(policy.platforms), 'platforms', (key) => platforms.includes(key), modeMap);
-  indexed(values(policy.bots), 'bots', isId, modeMap);
-  indexed(policy.projects, 'projects', isId, modeMap);
+  indexed(values(policy.projects), 'projects', isId, modeMap);
   indexed(values(policy.workspaceSkills), 'workspaceSkills', isId, modeMap);
   indexed(values(policy.roleSkills), 'roleSkills', (key) => key === 'default' || (Array.isArray(policy.roles) && policy.roles.includes(key)), modeMap);
   validateHooks(policy);
   validateInstructions(policy);
   validateSkillConfig(policy.skills);
   indexed(values(policy.acmProfiles), 'acmProfiles', isId, (selection) => {
-    object(selection, 'ACM Profile', ['project', 'roles', 'defaultRole', 'skills', 'layer']);
+    rejectLegacyBot(selection, 'ACM Profile');
+    checkScopedProfile(selection, policy);
+    object(selection, 'ACM Profile', [...scopedProfileKeys, 'skills', 'layer']);
     validateSkillConfig(selection.skills);
-    if (own(selection, 'layer')) object(selection.layer, 'ACM Profile 共享选择覆盖', environmentOverrides);
-    schema(own(policy.projects, selection.project), 'ACM Profile 需要已登记项目');
+    if (own(selection, 'layer')) {
+      rejectLegacyBot(selection.layer, 'ACM Profile 覆盖');
+      checkScopedProfile(selection.layer, policy);
+      object(selection.layer, 'ACM Profile 共享选择覆盖', profileKeys(policy));
+    }
+    if (own(policy, 'codexContracts')) schema(own(policy.projects, selection.project), 'Codex 迁移 Profile 需要绑定已登记的审计项目');
     list(selection.roles, 'ACM Profile 角色', (role) => role === 'default' || policy.roles?.includes(role));
     schema(selection.roles === undefined || selection.roles.length > 0, 'ACM Profile 角色不得为空');
     if (own(selection, 'defaultRole')) schema((selection.defaultRole === 'default' || policy.roles?.includes(selection.defaultRole)) &&
@@ -103,16 +123,17 @@ export function validatePolicy(policy) {
   return policy;
 }
 export function validateDevice(device, policy, { platform = device?.platform } = {}) {
-  object(device, 'device', ['version', 'id', 'platform', 'roots', 'workspaces', 'aliases', 'engines', 'overrides', 'orca', 'hookDependencies', 'instructionApprovals', 'native', 'acmProfiles']);
+  object(device, 'device', ['version', 'id', 'platform', 'roots', 'workspaces', 'aliases', 'engines', 'overrides', 'orca', 'hookDependencies', 'instructionApprovals', 'native', 'acmProfiles', 'allowedWorkspaces']);
   schema(device.version === 1 && platforms.includes(device.platform) && device.platform === platform, 'device.version/platform 与当前设备不符');
   const localPath = (p) => isLocalPath(p, platform);
   if (own(device, 'id')) schema(isId(device.id), 'device.id');
   indexed(values(device.aliases), 'aliases', isId, (p) => schema(localPath(p), 'aliases 需要本机绝对路径'));
   indexed(values(device.instructionApprovals), 'instructionApprovals', (id) => own(policy.instructions, id),
     (digest) => schema(typeof digest === 'string' && /^[a-f0-9]{64}$/.test(digest), 'instructionApprovals 内容 SHA-256'));
-  indexed(device.roots, 'roots', isId, (p) => schema(localPath(p), 'roots 需要本机绝对路径'));
+  indexed(values(device.roots), 'roots', isId, (p) => schema(localPath(p), 'roots 需要本机绝对路径'));
   indexed(values(device.hookDependencies), 'hookDependencies', isId, (p) => schema(localPath(p), 'hookDependencies 需要本机绝对路径'));
-  indexed(device.workspaces, 'workspaces', (id) => own(policy.projects, id), (ps) => {
+  list(device.allowedWorkspaces, '普通基线授权需要本机绝对路径', localPath);
+  indexed(values(device.workspaces), 'workspaces', (id) => own(policy.projects, id), (ps) => {
     schema(Array.isArray(ps) && ps.length > 0, 'workspaces 需要非空路径列表');
     list(ps, 'workspaces 本机绝对路径', localPath);
   });
@@ -137,13 +158,7 @@ export function validateDevice(device, policy, { platform = device?.platform } =
   });
   indexed(values(device.overrides), 'overrides', (project) => own(policy.projects, project), (map) =>
     indexed(map, 'overrides mode', (id) => own(policy.registry, id), (mode) => schema(modes.includes(mode), 'overrides 模式')));
-  indexed(values(device.orca), 'orca', (id) => /^[a-zA-Z0-9:._/-]{1,200}$/.test(id), (binding) => {
-    object(binding, 'orca binding', ['workspace', 'project', 'bot', 'engines', 'role']);
-    schema(localPath(binding.workspace) && own(device.workspaces, binding.project) && own(policy.bots, binding.bot), 'orca binding project/bot/workspace');
-    if (own(binding, 'role')) schema(binding.role === 'default' || policy.roles?.includes(binding.role), 'orca binding.role');
-    schema(Array.isArray(binding.engines) && binding.engines.length > 0, 'orca binding.engines');
-    list(binding.engines, 'orca binding.engines', (e) => engines.includes(e));
-  });
+  // `orca` is an adapter-owned optional mapping, not authorization or a core input.
   return device;
 }
 
@@ -175,11 +190,12 @@ function validateHooks(policy) {
     schema(Array.isArray(hook.profiles) && hook.profiles.length >= 1 && hook.profiles.length <= 32, 'hook.profiles');
     const selectors = new Set();
     for (const p of hook.profiles) {
-      object(p, 'hook profile', ['project', 'bot', 'engine', 'platform']);
-      schema(own(policy.projects, p.project) && (!own(p, 'bot') || own(policy.bots, p.bot)) &&
-        (!own(p, 'engine') || engines.includes(p.engine)) && (!own(p, 'platform') || platforms.includes(p.platform)), 'hook profile selector');
+      rejectLegacyBot(p, `Hook ${id} 选择器`);
+      object(p, 'hook profile', ['project', 'engine', 'platform']);
+      schema((!own(p, 'project') || own(policy.projects, p.project)) && (!own(p, 'engine') || engines.includes(p.engine)) &&
+        (!own(p, 'platform') || platforms.includes(p.platform)), 'hook profile selector');
       schema(!engines.includes(hook.surface) || !p.engine || p.engine === hook.surface, 'hook 引擎与 profile 不匹配');
-      const selector = [p.project, p.bot, p.engine, p.platform].join('|');
+      const selector = [p.project, p.engine, p.platform].join('|');
       schema(!selectors.has(selector), 'hook profile 重复');
       selectors.add(selector);
     }
@@ -205,7 +221,7 @@ function mergeProfile(base, overlay) {
 
 function validateCodexContracts(policy) {
   if (!own(policy, 'codexContracts')) return;
-  schema(policy.engines?.length === 1 && policy.engines[0] === 'codex' && !Object.keys(policy.registry).length,
+  schema(policy.engines?.length === 1 && policy.engines[0] === 'codex' && !Object.keys(values(policy.registry)).length,
     'Codex 等价核对仅继承原生技能，不能同时声明增删规则或其他引擎');
   const projects = new Set();
   indexed(policy.codexContracts, 'codexContracts', isId, (entry) => {
@@ -237,10 +253,11 @@ function validateCodexContracts(policy) {
     indexed(values(entry.projectMcp), '项目特定 MCP', (p) => entry.projects.includes(p), (ids) =>
       list(ids, '项目特定 MCP ID', (id) => serverId(id) && !entry.mcp?.includes(id)));
   });
-  schema(Object.keys(policy.projects).length > 0 && projects.size === Object.keys(policy.projects).length, '每个项目须唯一绑定 Codex 等价合同');
+  const count = Object.keys(values(policy.projects)).length;
+  schema(count > 0 && projects.size === count, '每个项目须唯一绑定 Codex 等价合同');
 }
 
-const instructionRanks = { platform: 1, bot: 2, project: 3, workspace: 4, role: 5, engine: 6, device: 7 };
+const instructionRanks = { platform: 1, project: 3, workspace: 4, role: 5, engine: 6, device: 7 };
 function validateInstructions(policy) {
   list(policy.roles, 'roles', isId);
   const paths = new Set();
@@ -256,41 +273,46 @@ function validateInstructions(policy) {
     if (own(fragment, 'order')) schema(Number.isInteger(fragment.order) && fragment.order >= 0 && fragment.order <= 10000, 'instruction.order');
     if (own(fragment, 'requiresNative')) schema(typeof fragment.requiresNative === 'boolean', 'instruction.requiresNative');
     list(fragment.conflicts, 'instruction.conflicts', (other) => other !== id && own(policy.instructions, other));
+    rejectLegacyBot(fragment.when, `指令 ${id} 选择器`);
     object(values(fragment.when), 'instruction.when', Object.keys(instructionRanks));
-    const validators = { project: (p) => own(policy.projects, p), bot: (b) => own(policy.bots, b), workspace: isId, device: isId,
+    const validators = { project: (p) => own(policy.projects, p), workspace: isId, device: isId,
       role: (r) => r === 'default' || policy.roles?.includes(r), engine: (e) => engines.includes(e), platform: (p) => platforms.includes(p) };
     for (const [key, value] of Object.entries(values(fragment.when))) schema(validators[key](value), `instruction.when.${key}`);
   });
 }
 
-export function resolveSelection(policy, device, { project, bot, engine, role, alias = null, platform = device?.platform, acmProfile }) {
+export function resolveSelection(policy, device, selection) {
+  rejectLegacyBot(selection, '选择参数');
+  let { project, engine, role, alias = null, platform = device?.platform, acmProfile } = selection;
   validatePolicy(policy);
-  validateDevice(device, policy, { platform });
+  if (device) validateDevice(device, policy, { platform });
   const sharedSkillConfig = policy.skills?.config ?? [];
   let environmentSkillConfig = [];
   if (acmProfile !== undefined) {
-    requireThat(engine === 'codex' && project === undefined && own(policy.acmProfiles, acmProfile),
-      'ACM Profile 仅接受已登记名称且不能与 --project 并用；Codex 原生 -p 是独立选项', 'ACM_PROFILE');
+    requireThat(project === undefined && own(policy.acmProfiles, acmProfile),
+      'ACM Profile 仅接受存在的文件名且不能与 --project 并用；Codex 原生 -p 是独立选项', 'ACM_PROFILE');
     const profile = policy.acmProfiles[acmProfile];
     environmentSkillConfig = profile.skills?.config ?? [];
     if (profile.layer) {
       policy = validatePolicy(mergeProfile(policy, profile.layer));
-      requireThat(own(policy.projects, profile.project), 'ACM Profile 不能更改自己的共享项目引用', 'ACM_PROFILE');
+      if (profile.project) requireThat(own(policy.projects, profile.project), '迁移 Profile 不能更改自己的审计项目引用', 'ACM_PROFILE');
     }
     project = profile.project;
-    role ??= profile.defaultRole ?? 'default';
+    role ??= profile.defaultRole ?? (profile.roles ? 'default' : undefined);
     requireThat(!profile.roles || profile.roles.includes(role), '所选角色未在此 ACM Profile 获准', 'ACM_PROFILE_ROLE');
   }
-  role ??= 'default';
-  requireThat(own(policy.projects, project) && own(policy.bots, bot) && engines.includes(engine) && (role === 'default' || policy.roles?.includes(role)) &&
-    (alias === null || own(device.aliases, alias)), '未知 project、bot、engine、role 或 workspace alias');
-  requireThat(!policy.engines || policy.engines.includes(engine), '此业务策略未批准所选引擎，不能忽略仅对已批准引擎配置的必需能力', 'POLICY_ENGINE');
+  if (role === undefined && (project !== undefined || policy.roles?.length)) role = 'default';
+  requireThat(!own(policy, 'codexContracts') || (project !== undefined && (engine === undefined || engine === 'codex')),
+    'Codex 专用迁移策略必须选择审计项目或其迁移 Profile；不能回退到普通基线', 'CODEX_AUDIT_SCOPE');
+  requireThat((project === undefined || own(policy.projects, project)) && (engine === undefined || engines.includes(engine)) &&
+    (role === undefined || role === 'default' || policy.roles?.includes(role)) && (alias === null || own(device?.aliases, alias)), '未知 project、engine、role 或 workspace alias');
+  requireThat(!engine || !policy.engines || policy.engines.includes(engine), '此业务策略未批准所选引擎，不能忽略仅对已批准引擎配置的必需能力', 'POLICY_ENGINE');
   const scopes = [
-    ['defaults', policy.defaults], ['platform', policy.platforms?.[platform]], ['bot', policy.bots[bot]],
-    ['project', policy.projects[project]], ['workspace', alias && policy.workspaceSkills?.[alias]],
-    ['role', policy.roleSkills?.[role]], ['device', device.overrides?.[project]],
+    ['defaults', policy.defaults], ['platform', policy.platforms?.[platform]],
+    ['project', project !== undefined && policy.projects?.[project]], ['workspace', alias && policy.workspaceSkills?.[alias]],
+    ['role', policy.roleSkills?.[role]], ['device', project !== undefined && device?.overrides?.[project]],
   ];
-  const items = Object.entries(policy.registry).sort(([a], [b]) => a.localeCompare(b, 'en')).map(([id, entry]) => {
+  const items = Object.entries(values(policy.registry)).sort(([a], [b]) => a.localeCompare(b, 'en')).map(([id, entry]) => {
     let mode = 'disabled', origin = 'default-off';
     for (const [scope, rules] of scopes) if (own(rules, id)) { mode = rules[id]; origin = scope; }
     const restriction = [['projects', project], ['platforms', platform], ['engines', engine]]
@@ -316,7 +338,8 @@ export function resolveSelection(policy, device, { project, bot, engine, role, a
     done.add(id);
   };
   for (const id of selected.keys()) visit(id);
-  const context = { project, bot, engine, platform, role, workspace: alias, device: device.id ?? null,
+  const context = { ...(project === undefined ? {} : { project }), ...(engine === undefined ? {} : { engine }),
+    ...(platform === undefined ? {} : { platform }), ...(role === undefined ? {} : { role }), workspace: alias, device: device?.id ?? null,
     ...(acmProfile ? { acmProfile } : {}) };
   const hooks = Object.entries(values(policy.hooks)).filter(([, hook]) =>
     (!engines.includes(hook.surface) || hook.surface === engine) && hook.profiles.some((p) =>
@@ -368,27 +391,35 @@ function rejectDuplicateKeys(text, label) {
 export function loadPolicy(file, { profile, allProfiles = true } = {}) {
   const raw = validatePolicy(readUserConfig(file, 'policy'));
   requireThat(!own(raw, 'acmProfiles'), '共享 TOML 不再内联 acmProfiles；请使用同目录 profiles/<id>.toml', 'ACM_PROFILE_SOURCE');
+  if (profile === undefined && !allProfiles) return { policy: raw, profileFiles: [] };
   const folder = path.join(path.dirname(file), 'profiles');
   let directory;
   try { directory = fs.lstatSync(folder); } catch (error) { if (error.code !== 'ENOENT') throw error; }
-  if (!directory || (!profile && !allProfiles)) return { policy: raw, profileFiles: [] };
+  if (!directory) {
+    requireThat(profile === undefined, '指定的 ACM Profile 文件不存在，不退回共享层', 'ACM_PROFILE_SOURCE');
+    return { policy: raw, profileFiles: [] };
+  }
   requireThat(directory.isDirectory(), 'profiles/ 必须是实体目录', 'ACM_PROFILE_SOURCE');
   const all = fs.readdirSync(folder);
   requireThat(!all.some((name) => name.endsWith('.json')), 'profiles/ 存在旧 JSON，请先一次性迁移，不能混用旧、新环境文件', 'CONFIG_MIGRATION');
-  if (profile !== undefined) requireThat(isId(profile) && profile !== 'default' && all.includes(`${profile}.toml`), '指定的 ACM Profile 文件不存在，不退回共享层', 'ACM_PROFILE_SOURCE');
+  if (profile !== undefined) requireThat(isId(profile) && all.includes(`${profile}.toml`), '指定的 ACM Profile 文件不存在，不退回共享层', 'ACM_PROFILE_SOURCE');
   const names = (profile ? [`${profile}.toml`] : all.filter((name) => name.endsWith('.toml'))).sort();
-  requireThat(names.length > 0 && names.length <= 64, 'profiles/ 必须包含 1–64 个 TOML 环境文件', 'ACM_PROFILE_SOURCE');
+  requireThat(names.length <= 64, 'profiles/ 最多包含 64 个 TOML 环境文件', 'ACM_PROFILE_SOURCE');
   const profileFiles = names.map((name) => path.join(folder, name));
   const profiles = Object.fromEntries(profileFiles.map((file) => {
     const id = path.basename(file, '.toml'), st = fs.lstatSync(file);
-    requireThat(isId(id) && id !== 'default' && st.isFile() && st.nlink === 1, 'ACM Profile 文件名无效或文件是链接/特殊类型', 'ACM_PROFILE_SOURCE');
+    requireThat(isId(id) && st.isFile() && st.nlink === 1, 'ACM Profile 文件名无效或文件是链接/特殊类型', 'ACM_PROFILE_SOURCE');
     const row = readUserConfig(file, `ACM Profile ${id}`);
-    object(row, `ACM Profile ${id}`, ['version', 'id', 'project', 'roles', 'defaultRole', 'skills', ...environmentOverrides]);
-    requireThat(row.version === 1 && (!own(row, 'id') || row.id === id), `ACM Profile ${id} 版本或内部 ID 与文件名不符`, 'ACM_PROFILE_SOURCE');
-    const { version, id: declared, project, roles, defaultRole, skills, ...layer } = row;
-    const selection = { project, ...(roles === undefined ? {} : { roles }), ...(defaultRole === undefined ? {} : { defaultRole }), ...(skills === undefined ? {} : { skills }),
+    rejectLegacyBot(row, `ACM Profile ${id}`);
+    checkScopedProfile(row, raw);
+    requireThat(!own(row, 'id'), `ACM Profile ${id} 以文件名为唯一逻辑名称；移除重复的内部 id`, 'ACM_PROFILE_SOURCE');
+    object(row, `ACM Profile ${id}`, ['version', ...scopedProfileKeys, 'skills', ...profileKeys(raw)]);
+    requireThat(row.version === undefined || row.version === 1, `ACM Profile ${id} 版本不支持`, 'ACM_PROFILE_SOURCE');
+    const { version, skills, project, roles, defaultRole, ...layer } = row;
+    const selection = { ...(project === undefined ? {} : { project }), ...(roles === undefined ? {} : { roles }),
+      ...(defaultRole === undefined ? {} : { defaultRole }), ...(skills === undefined ? {} : { skills }),
       ...(Object.keys(layer).length ? { layer } : {}) };
-    requireThat(own(raw.projects, selection.project), `ACM Profile ${id} 引用的共享项目不存在`, 'ACM_PROFILE_SOURCE');
+    if (own(raw, 'codexContracts')) requireThat(own(raw.projects, selection.project), `迁移 Profile ${id} 引用的审计项目不存在`, 'ACM_PROFILE_SOURCE');
     return [id, selection];
   }));
   return { policy: validatePolicy({ ...raw, acmProfiles: profiles }), profileFiles };

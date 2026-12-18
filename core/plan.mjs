@@ -47,23 +47,34 @@ export function bindWorkspace(device, project, workspace) {
   return cwd;
 }
 
-export function workspaceForSelection(device, { project, acmProfile, workspace }) {
-  if (acmProfile === undefined) return bindWorkspace(device, project, workspace);
+export function workspaceForSelection(device, { project, acmProfile, workspace }, policy) {
+  if (acmProfile === undefined && project !== undefined) return bindWorkspace(device, project, workspace);
+  requireThat(device.platform === process.platform, '不能在非本机平台使用设备配置', 'PLATFORM');
   const cwd = canonicalDirectory(workspace, '工作区');
   const exact = (candidate) => {
     try { return path.relative(canonicalDirectory(candidate, '已登记工作区'), cwd) === ''; } catch { return false; }
   };
-  const primary = Object.entries(device.workspaces).filter(([, entries]) => entries.some(exact));
-  requireThat(primary.length === 1, 'ACM Profile 需要一个已登记且归属唯一的真实工作区', 'ACM_PROFILE_WORKSPACE');
-  requireThat(own(device.acmProfiles, acmProfile) && device.acmProfiles[acmProfile].some(exact),
-    '当前工作区未获准启动此 ACM Profile', 'ACM_PROFILE_WORKSPACE');
-  return bindWorkspace(device, primary[0][0], cwd);
+  const audit = own(policy, 'codexContracts');
+  if (acmProfile !== undefined && (audit || own(device.acmProfiles, acmProfile))) {
+    requireThat(device.acmProfiles?.[acmProfile]?.some(exact), '当前工作区未获准启动此 ACM Profile', 'ACM_PROFILE_WORKSPACE');
+  } else {
+    requireThat(device.allowedWorkspaces?.some(exact), '当前工作区未获准启动普通共享基线或 Profile', 'WORKSPACE_MISMATCH');
+  }
+  if (audit) {
+    const primary = Object.entries(device.workspaces ?? {}).filter(([, entries]) => entries.some(exact));
+    requireThat(primary.length === 1, '迁移 Profile 需要一个已登记且归属唯一的真实工作区', 'ACM_PROFILE_WORKSPACE');
+    return bindWorkspace(device, primary[0][0], cwd);
+  }
+  requireThat(!inProjects(projectBoundaries({ workspaces: device.workspaces }), cwd),
+    '工作区位于项目专属策略范围，不能使用无项目的设备授权取代', 'WORKSPACE_MISMATCH');
+  return cwd;
 }
 
 export function availableAcmProfiles(policy, device, workspace) {
   return Object.entries(policy.acmProfiles ?? {}).flatMap(([id, profile]) => {
-    try { workspaceForSelection(device, { acmProfile: id, workspace }); } catch { return []; }
-    return [{ id, roles: profile.roles ?? ['default', ...(policy.roles ?? [])], defaultRole: profile.defaultRole ?? 'default' }];
+    try { workspaceForSelection(device, { acmProfile: id, workspace }, policy); } catch { return []; }
+    const roles = profile.roles ?? (policy.roles?.length ? ['default', ...policy.roles] : []);
+    return [{ id, roles, ...(roles.length ? { defaultRole: profile.defaultRole ?? 'default' } : {}) }];
   });
 }
 
@@ -127,7 +138,7 @@ function filesFor(policy, device, selection, native) {
       const localContents = new Map();
       const sourceDirectory = path.join(base, source.path);
       if (native) {
-        const containsSource = Object.values(device.workspaces).flat().some((dir) => {
+        const containsSource = Object.values(device.workspaces ?? {}).flat().some((dir) => {
           let registered;
           try { registered = canonicalDirectory(dir, '已登记工作区'); } catch { return false; }
           return overlaps(registered, sourceDirectory);
@@ -174,7 +185,7 @@ function workspaceAlias(device, cwd) {
 // or project configuration are evaluated. Trust the explicitly supplied files, not the launch cwd.
 function projectBoundaries(device) {
   const roots = new Set();
-  for (const dir of Object.values(device.workspaces).flat()) {
+  for (const dir of [...Object.values(device.workspaces ?? {}).flat(), ...(device.allowedWorkspaces ?? []), ...Object.values(device.acmProfiles ?? {}).flat()]) {
     let local;
     try { local = fs.realpathSync(dir); } catch (error) { if (error.code === 'ENOENT') continue; throw error; }
     roots.add(local);
@@ -208,6 +219,11 @@ export function requireTrustedConfiguration(device, ...files) {
       }
     }
   }
+}
+
+export function requireExecutableOutsideWorkspace(device, ...files) {
+  const roots = projectBoundaries(device);
+  requireThat(files.every(file => !inProjects(roots, file)), '引擎入口不能来自受管工作区；请使用操作者信任的 PATH 或设备入口', 'CONFIG_TRUST');
 }
 
 export function normalizedInstruction(bytes) {
@@ -317,7 +333,8 @@ function skillPaths(config, device, projectOwns, engine, items, acmProfile, conf
 export function prepare(policy, device, context, { ambient, home, configRoot } = {}) {
   // Validate the device before interpreting local path data.
   resolveSelection(policy, device, { ...context, alias: null, platform: process.platform });
-  const workspace = workspaceForSelection(device, context);
+  requireThat(context.engine, '装配需要明确 --engine', 'ENGINE_REQUIRED');
+  const workspace = workspaceForSelection(device, context, policy);
   const selection = resolveSelection(policy, device, { ...context, alias: workspaceAlias(device, workspace), platform: process.platform });
   const binding = device.native?.[selection.context.project]?.[context.engine];
   const isCodex = context.engine === 'codex';
@@ -367,7 +384,7 @@ export function prepare(policy, device, context, { ambient, home, configRoot } =
   if (native && instruction.target === instructionPreview) blocks.push('原生候选要求所有选中指令可装配；不把仅预览视为切换成功');
   if (pollution.some((item) => item.blocked)) blocks.push('发现项目/系统/个人引擎配置、安全门禁或未隔离技能；拒绝装配和运行，不会修改这些目录');
   const hookSourceStatus = (hook) => {
-    const root = device.roots[hook.source.root];
+    const root = device.roots?.[hook.source.root];
     if (!root) return 'unmapped';
     try {
       const base = canonicalDirectory(root, 'Hook 资产根');
@@ -401,7 +418,7 @@ export function doctor(policy, device, context, options) {
   const { view } = prepare(policy, device, context, options);
   let engine;
   try {
-    const { version, expected, compatible } = probeVersion(device, context.engine, options);
+    const { version, expected, compatible } = probeVersion(device, context.engine, { ...options, check: (...files) => requireExecutableOutsideWorkspace(device, ...files) });
     engine = { version, expected, compatible };
     if (!compatible) view.issues.push(`当前版本 ${version} 未验证；预期 ${expected}`);
   } catch (error) {

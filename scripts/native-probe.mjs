@@ -171,7 +171,7 @@ try {
   const withExtension = oneSource.filter((x) => x.source === 'skill').map((x) => x.name).sort();
   assert.deepEqual(withExtension, [...piBaseline, 'skill:pi-extension-skill'].sort());
   assert.match(planOf('pi').view.issues.join(), /可能动态贡献技能/);
-  const guidanceOnly = { ...f.policy, registry: {}, defaults: {}, platforms: {}, bots: { terminal: {}, 'orca-reviewer': {} },
+  const guidanceOnly = { ...f.policy, registry: {}, defaults: {}, platforms: {},
     projects: { mcbeam: {}, notebook: {}, film: {} }, workspaceSkills: {}, roleSkills: {}, hooks: {} };
   const guidance = prepare(guidanceOnly, f.device, f.context('pi'), { ambient: f.ambient('pi') });
   assert.deepEqual(guidance.view.issues, []);

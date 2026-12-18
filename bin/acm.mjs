@@ -1,25 +1,33 @@
 #!/usr/bin/env node
+import fs from 'node:fs';
 import path from 'node:path';
-import { AcmError, codexProfileOption, defaultPolicyPath, isCodexProfile, loadPolicy, readUserConfig, requireThat, resolveSelection, validateDevice } from '../core/config.mjs';
+import { AcmError, codexProfileOption, defaultPolicyPath, engines, isCodexProfile, loadPolicy, readUserConfig, requireThat, resolveSelection, validateDevice } from '../core/config.mjs';
 import { compare, doctor, prepare, requireTrustedConfiguration } from '../core/plan.mjs';
 import { run } from '../core/run.mjs';
 import { SessionStore } from '../core/store.mjs';
 
 const usage = `Agent Capability Manager
+  acm [--profile NAME] -- AGENT [原生参数...]
+  acm [--policy FILE.toml] [--device FILE.toml] [--workspace DIR] [--profile NAME] -- codex [-p NATIVE_PROFILE]
+
   acm registry [--policy FILE.toml]
-  acm resolve [--policy FILE.toml] [--device FILE.toml] --project ID --bot ID --engine ID [--workspace DIR] [--simulate]
-  acm preview|doctor|diff|apply|run [--policy FILE.toml] [--device FILE.toml] (--project ID | --acm-profile ID) --bot ID --engine ID [--workspace DIR] [--role ID]
+  acm resolve|preview [--policy FILE.toml] [--acm-profile ID] [--engine ID] [--workspace DIR]
+  acm doctor|diff|apply|run [--policy FILE.toml] [--device FILE.toml] [--acm-profile ID] --engine ID [--workspace DIR]
+  旧作用域/迁移策略使用 --project ID（不与 --acm-profile 并用）
   acm diff [selection flags] [--against SESSION]
   acm apply [selection flags] [--expect SHA256]
   acm run [selection flags] [--expect SHA256] [--native | --auth] [--allow-limited] [-- 'single prompt']
   acm rollback --session SESSION
 
-ACM 默认加载配置根 config.toml、device.toml；--acm-profile NAME 才加载同目录 profiles/NAME.toml。
-Codex 使用调用者原生设置；显式 -p/--profile NAME 与 ACM Profile 独立。切换仅用于新启动。
+ACM 默认加载配置根 config.toml；--acm-profile NAME 才加载同目录 profiles/NAME.toml。
+没有引擎或 device.toml 时 resolve/preview 仅预览配置，不核对授权、不生成启动计划。
+启动语法在首个 -- 后接引擎及其原生 argv；Codex -p/--profile 在该边界之后属于 Codex。
+保留原生设置；可能变更信任、运行范围或加载器的参数会拒绝。选择仅影响新启动。
+管理命令的 --acm-profile 选择 ACM Profile，-p 选择原生 Codex Profile。
 --native 只用于已登记的 Pi 试点；Codex 沿用调用者认证，不传 --auth。
 输出为 JSON（run 转交引擎终端输入/输出）。--simulate 只解析策略，不访问工作区或资产。
 `;
-const contextFlags = ['policy', 'device', 'project', 'acm-profile', 'bot', 'engine', 'workspace', 'role'];
+const contextFlags = ['policy', 'device', 'project', 'acm-profile', 'engine', 'workspace', 'role'];
 const flags = Object.freeze({ registry: ['policy'], resolve: [...contextFlags, 'simulate', 'alias'], doctor: contextFlags, preview: contextFlags,
   diff: [...contextFlags, 'against'], apply: [...contextFlags, 'expect'], run: [...contextFlags, 'expect', 'auth', 'native', 'allow-limited'], rollback: ['session'] });
 const booleans = new Set(['simulate', 'auth', 'native', 'allow-limited']);
@@ -43,6 +51,7 @@ function parse([action, ...args]) {
       continue;
     }
     const key = token.slice(2);
+    requireThat(!/^--bot(?:=|$)/.test(token), '不再接受 --bot；请审阅旧 Bot 覆盖/限制后改选 --acm-profile 或 --project。见 docs/configuration.md', 'BOT_MIGRATION');
     requireThat(token.startsWith('--') && flags[action].includes(key) && !Object.hasOwn(opts, key), '不支持或重复的命令参数');
     if (booleans.has(key)) opts[key] = true;
     else {
@@ -52,37 +61,60 @@ function parse([action, ...args]) {
   }
   return { action, opts, prompt };
 }
+function parseEntry(args) {
+  if (!args.length || Object.hasOwn(flags, args[0]) || ['help', '--help', '-h'].includes(args[0])) return parse(args);
+  const boundary = args.indexOf('--');
+  const engine = args[boundary + 1];
+  requireThat(boundary >= 0 && engines.includes(engine), '启动语法需要独立 -- 及受支持的 AGENT，如 acm -- codex', 'LAUNCH_SYNTAX');
+  const prefix = args.slice(0, boundary), normalized = [];
+  const options = new Set(['--policy', '--device', '--workspace', '--profile', '--project', '--role', '--expect', '--auth', '--native', '--allow-limited']);
+  while (prefix.length) {
+    const flag = prefix.shift();
+    requireThat(options.has(flag), '首个 -- 之前只能使用 ACM 启动选项；原生参数请放在 AGENT 之后', 'LAUNCH_SYNTAX');
+    normalized.push(flag === '--profile' ? '--acm-profile' : flag);
+    if (!booleans.has(flag.slice(2))) {
+      requireThat(prefix.length && !prefix[0].startsWith('-'), `${flag} 缺少 ACM 参数`, 'LAUNCH_SYNTAX');
+      normalized.push(prefix.shift());
+    }
+  }
+  return { ...parse(['run', ...normalized, '--engine', engine]), agentArgv: args.slice(boundary + 2) };
+}
 const output = (data) => console.log(JSON.stringify(data, null, 2));
 async function main() {
   requireThat(Number(process.versions.node.split('.')[0]) >= 22, '需要 Node.js 22 或更新版本');
-  const { action, opts, prompt } = parse(process.argv.slice(2));
+  const { action, opts, prompt, agentArgv } = parseEntry(process.argv.slice(2));
   if (action === 'help') return console.log(usage.trimEnd());
   if (action === 'rollback') return output(new SessionStore().rollback(opts.session));
   const policyPath = opts.policy ? path.resolve(opts.policy) : defaultPolicyPath();
   const { policy, profileFiles } = loadPolicy(policyPath, { profile: opts['acm-profile'], allProfiles: action === 'registry' });
-  if (action === 'registry') return output({ registry: policy.registry, hooks: policy.hooks ?? {}, tools: policy.tools ?? {}, instructions: policy.instructions ?? {},
-    projects: Object.keys(policy.projects), bots: Object.keys(policy.bots ?? {}), roles: policy.roles ?? [],
+  if (action === 'registry') return output({ registry: policy.registry ?? {}, hooks: policy.hooks ?? {}, tools: policy.tools ?? {}, instructions: policy.instructions ?? {},
+    projects: Object.keys(policy.projects ?? {}), roles: policy.roles ?? [],
     ...(policy.codexContracts ? { codexContracts: Object.keys(policy.codexContracts) } : {}), acmProfiles: Object.keys(policy.acmProfiles ?? {}) });
-  requireThat(opts.bot && opts.engine && Boolean(opts.project) !== Boolean(opts['acm-profile']),
-    '需要 --bot、--engine，并且 --project / --acm-profile 恰选一个', 'ACM_PROFILE');
+  requireThat(!opts.project || !opts['acm-profile'], '--project 和 --acm-profile 不能并用', 'ACM_PROFILE');
   if (opts.expect) requireThat(/^[a-f0-9]{64}$/.test(opts.expect), '--expect 需要预览中的 64 位 SHA-256');
   const devicePath = opts.device ? path.resolve(opts.device) : path.join(path.dirname(policyPath), 'device.toml');
-  const device = validateDevice(readUserConfig(devicePath, 'device'), policy, opts.simulate ? undefined : { platform: process.platform });
-  requireThat(opts.simulate || !opts.alias, '--alias 仅用于模拟；本机真实工作区按规范路径匹配');
-  requireThat(!opts.codexProfile || (opts.engine === 'codex' && !opts.simulate), '引擎 profile 仅用于本机 Codex，不参与业务模拟');
-  requireThat(!opts.simulate || !opts['acm-profile'], 'ACM Profile 需要核对当前工作区授权；请使用 preview', 'ACM_PROFILE_WORKSPACE');
-  const context = { project: opts.project, acmProfile: opts['acm-profile'], bot: opts.bot, engine: opts.engine, role: opts.role,
+  let hasDevice = Boolean(opts.device);
+  if (!hasDevice) {
+    try { fs.lstatSync(devicePath); hasDevice = true; } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  }
+  const staticOnly = opts.simulate || (['resolve', 'preview'].includes(action) && (!hasDevice || !opts.engine));
+  requireThat(staticOnly || !opts.alias, '--alias 仅用于静态模拟；本机真实工作区按规范路径匹配');
+  requireThat(!opts.codexProfile || (opts.engine === 'codex' && !staticOnly), '引擎 profile 仅用于本机 Codex，不参与静态预览');
+  const context = { project: opts.project, acmProfile: opts['acm-profile'], engine: opts.engine, role: opts.role,
     workspace: path.resolve(opts.workspace ?? process.cwd()), codexProfile: opts.codexProfile };
-  if (opts.simulate) {
+  if (staticOnly) {
+    const device = opts.device ? readUserConfig(devicePath, 'device') : undefined;
     const selection = resolveSelection(policy, device, { ...context, alias: opts.alias ?? null });
-    output({ ...selection, simulation: true });
+    output({ ...selection, simulation: true, authorization: 'not-checked', executionAllowed: false });
     if (selection.issues.length) process.exitCode = 2;
     return;
   }
-  if (opts.engine === 'codex') requireTrustedConfiguration(device, policyPath, devicePath, ...profileFiles);
+  requireThat(hasDevice && opts.engine, '装配/运行需要 --engine 和可信设备 TOML 的工作区授权', 'DEVICE_REQUIRED');
+  const device = validateDevice(readUserConfig(devicePath, 'device'), policy, { platform: process.platform });
+  requireTrustedConfiguration(device, policyPath, devicePath, ...profileFiles);
   const configRoot = path.dirname(policyPath);
   if (action === 'run') {
-    process.exitCode = await run(policy, device, context, { auth: opts.auth, native: opts.native, expect: opts.expect, allowLimited: opts['allow-limited'], prompt, configRoot });
+    process.exitCode = await run(policy, device, context, { auth: opts.auth, native: opts.native, expect: opts.expect, allowLimited: opts['allow-limited'], prompt, agentArgv, configRoot });
     return;
   }
   if (action === 'doctor') {

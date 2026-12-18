@@ -2,12 +2,11 @@ import { atom, Badge, Button, CodeView, Heading, Input, on, plugin, read, Row, S
 
 const result = atom<any>(null)
 const project = atom('')
-const bot = atom('')
 const engine = atom('pi')
 const role = atom('default')
 const codexProfile = atom('')
 const acmProfile = atom('')
-const profileOptions = atom<{ id: string; roles: string[]; defaultRole: string }[]>([])
+const profileOptions = atom<{ id: string; roles: string[]; defaultRole?: string }[]>([])
 const working = atom(false)
 let generation = 0
 
@@ -15,17 +14,20 @@ async function inspect(action = 'registry') {
   const request = ++generation
   set(working, true)
   try {
-    const name = read(engine) === 'codex' && action !== 'registry' ? read(acmProfile) : ''
+    const name = action !== 'registry' ? read(acmProfile) : ''
+    const roles = read(profileOptions).find(row => row.id === name)?.roles ?? read(result)?.roles;
     const next = await plugin.request('acm.inspect', { action, ...(name ? { acmProfile: name } : { project: read(project) }),
-      bot: read(bot), engine: read(engine), role: read(role), ...(read(engine) === 'codex' && read(codexProfile) ? { codexProfile: read(codexProfile) } : {}) }) as any
+      engine: read(engine), ...(roles?.length ? { role: read(role) } : {}), ...(read(engine) === 'codex' && read(codexProfile) ? { codexProfile: read(codexProfile) } : {}) }) as any
     if (request === generation) {
       set(result, next)
       if (action === 'registry') {
         set(profileOptions, next.acmProfiles ?? [])
-        if (!next.acmProfiles?.some((option: { id: string }) => option.id === read(acmProfile))) set(acmProfile, '')
+        if (!next.acmProfiles?.some((option: { id: string }) => option.id === read(acmProfile))) {
+          const mapped = next.acmProfiles?.find((option: { id: string }) => option.id === next.binding?.acmProfile)
+          set(acmProfile, mapped?.id ?? '')
+          set(role, next.binding?.role ?? mapped?.defaultRole ?? 'default')
+        }
         set(project, next.binding?.project || (next.projects?.includes(read(project)) ? read(project) : next.projects?.[0]) || '')
-        set(bot, next.binding?.bot || (next.bots?.includes(read(bot)) ? read(bot) : next.bots?.[0]) || '')
-        if (next.binding?.role) set(role, next.binding.role)
         if (next.binding?.engines?.length && !next.binding.engines.includes(read(engine))) set(engine, next.binding.engines[0])
       }
     }
@@ -70,13 +72,12 @@ export default function Panel() {
     </> : null}
     {data?.workspaceId ? <Stack gap="sm">
       {!activeProfile ? <Select label="项目" value={read(project)} options={choices(data.projects)} onChange={(value) => set(project, value)} /> : null}
-      {read(engine) === 'codex' && profiles.length ? <Select label="ACM Profile（仅新启动）" value={activeProfile?.id ?? '@shared'}
+      {profiles.length ? <Select label="ACM Profile（仅新启动）" value={activeProfile?.id ?? '@shared'}
         options={[{ value: '@shared', label: '使用共享配置' }, ...choices(profiles.map(({ id }) => id))]} onChange={(value) => {
           set(acmProfile, value === '@shared' ? '' : value); set(role, profiles.find(row => row.id === value)?.defaultRole ?? data.binding?.role ?? 'default')
         }} /> : null}
-      <Select label="Bot 策略" value={read(bot)} options={choices(data.bots)} onChange={(value) => set(bot, value)} />
-      <Select label="任务角色" value={read(role)} options={choices(activeProfile?.roles ?? data.roles)} onChange={(value) => set(role, value)} />
-      <Select label="引擎" value={read(engine)} options={choices(['codex', 'pi', 'claude', 'dsh'])} onChange={(value) => { set(engine, value); if (value !== 'codex') set(acmProfile, '') }} />
+      {(activeProfile?.roles ?? data.roles)?.length ? <Select label="任务角色" value={read(role)} options={choices(activeProfile?.roles ?? data.roles)} onChange={(value) => set(role, value)} /> : null }
+      <Select label="引擎" value={read(engine)} options={choices(['codex', 'pi', 'claude', 'dsh'])} onChange={(value) => set(engine, value)} />
       {read(engine) === 'codex' ? <Input label="Codex 引擎配置（可选）" placeholder="默认留空，与业务选择独立" value={read(codexProfile)} maxLength={64} onChange={(value) => set(codexProfile, value)} /> : null}
       <Row gap="xs">
         <Button disabled={busy} onPress={() => inspect('preview')}>预览</Button>
@@ -87,7 +88,7 @@ export default function Panel() {
     </Stack> : null}
     {data?.localCommand ? <CodeView label="审阅后在当前本机 Orca 终端执行（不会自动启动）" code={data.localCommand} wrap /> : null}
     {current ? <Stack gap="sm">
-      <Heading level={2}>会话计划 · {current.context.acmProfile ?? current.context.project} / {current.context.bot} / {current.context.engine}</Heading>
+      <Heading level={2}>会话计划 · {current.context.acmProfile ?? current.context.project} / {current.context.engine}</Heading>
       {current.native?.contract ? <Text>Codex 等价合同：{current.native.contract.id} · 技能核对 {current.native.contract.skillsStatus} · 迁移门槛 {current.native.contract.gate}</Text> : null}
       {current.items.slice(0, 40).map((item: any) => <Text key={item.id}>{item.id} · {labels[item.mode]} · {item.origin}</Text>)}
       <CodeView label="诊断、发现源、Hook 和计划摘要" code={code({ digest: current.digest, issues: current.issues,

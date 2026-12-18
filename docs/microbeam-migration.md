@@ -52,7 +52,7 @@ plan-skill = "/example/trusted/plan-skill-parent"
 acm_platform() {
   action=$1; shift
   node bin/acm.mjs "$action" --policy "$D/config.toml" --device "$D/device.toml" \
-    --project mcbeam --bot terminal --engine codex --workspace "$WORKTREE" "$@"
+    --project mcbeam --engine codex --workspace "$WORKTREE" "$@"
 }
 acm_platform preview --role developer
 acm_platform doctor --role reviewer

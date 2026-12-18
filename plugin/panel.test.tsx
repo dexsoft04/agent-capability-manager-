@@ -8,7 +8,7 @@ void test('panel previews the chosen role and offers a working stop control', as
     'acm.inspect': (input: any) => {
       requests.push(input)
       const base = { launchEnabled: host.data().settings.launchEnabled, registry: [], hooks: [], instructions: [],
-        projects: ['mcbeam'], bots: ['terminal'], roles: ['default', 'reviewer'], workspaceId: 'fixture',
+        projects: ['mcbeam'], roles: ['default', 'reviewer'], workspaceId: 'fixture',
         acmProfiles: [{ id: 'review-env', roles: ['reviewer'], defaultRole: 'reviewer' }] }
       if (input.action === 'registry') return base
       return { ...base, view: { context: input, items: [{ id: 'gameplay-e2e-testing', mode: 'explicit', origin: 'project' }],

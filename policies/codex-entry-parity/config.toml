@@ -4,10 +4,6 @@ roles = ["developer", "reviewer"]
 
 [registry]
 
-[bots]
-
-[bots.terminal]
-
 [projects]
 
 [projects.devops]

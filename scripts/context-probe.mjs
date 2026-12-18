@@ -64,7 +64,7 @@ try {
     const policy = { ...migration, instructions: { [id]: { source, when: { project }, requiresNative: true } } };
     const device = { ...f.device, native: {}, roots, instructionApprovals: { [id]: hash(text) }, workspaces: { mcbeam: [f.work], zigo2048: [zigo] } };
     for (const role of ['developer', 'reviewer']) {
-      const selection = { project, bot: 'terminal', engine: 'codex', role, workspace: cwd };
+      const selection = { project, engine: 'codex', role, workspace: cwd };
       const plan = prepare(policy, device, selection, { ambient });
       assert.deepEqual(plan.view.issues, []);
       const session = store.apply(plan);

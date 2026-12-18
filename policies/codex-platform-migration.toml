@@ -34,10 +34,6 @@ root = "review-skill"
 path = "backend-plan-reviewer"
 kind = "legacy"
 
-[bots]
-
-[bots.terminal]
-
 [projects]
 
 [projects.mcbeam]

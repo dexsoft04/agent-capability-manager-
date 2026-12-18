@@ -1,0 +1,4 @@
+# Synthetic example. Change the path to a unique installed personal original before device planning.
+[[skills.config]]
+path = "/example/personal-skill/SKILL.md"
+enabled = false

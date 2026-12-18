@@ -106,7 +106,7 @@ for (const [lane, project, role] of targets) {
   if (!managed) { console.log(JSON.stringify({ ...row, managed: 'no-policy' })); continue; }
   const named = phase === 'after' && Object.hasOwn(policy.acmProfiles ?? {}, project);
   if (named) device.acmProfiles = { ...device.acmProfiles, [project]: [cwd] }; // synthetic fixture grant only
-  const context = { engine: 'codex', ...(named ? { acmProfile: project } : { project }), bot: 'terminal', role, workspace: cwd };
+  const context = { engine: 'codex', ...(named ? { acmProfile: project } : { project }), ...(phase === 'before' ? { bot: 'terminal' } : {}), role, workspace: cwd };
   const plan = prepare(policy, device, context, { ambient: env });
   const parity = plan.view.native?.contract;
   if (phase === 'after' && parity?.skillsStatus === 'matched-static') {

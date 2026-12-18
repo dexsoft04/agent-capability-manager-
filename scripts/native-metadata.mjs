@@ -16,7 +16,7 @@ const ambient = { HOME: os.homedir(), ...(process.env.CODEX_HOME === undefined ?
 for (const [project, workspaces] of Object.entries(device.workspaces)) {
   for (const [workspaceIndex, workspace] of workspaces.entries()) {
     for (const role of policy.roles) {
-      const { view } = prepare(policy, device, { engine: 'codex', project, bot: 'terminal', role, workspace }, { ambient });
+      const { view } = prepare(policy, device, { engine: 'codex', project, role, workspace }, { ambient });
       const { status, retainedRules, matches, inventory, developerInstructions } = view.native;
       console.log(JSON.stringify({ project, workspaceIndex, role, status, retainedRules, matches, inventory, developerInstructions,
         approvals: view.instructions.fragments.map(({ id, approved }) => ({ id, approved })), issues: view.issues }));

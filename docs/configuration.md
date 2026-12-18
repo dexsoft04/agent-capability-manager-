@@ -1,55 +1,25 @@
-# ACM 配置与 Profile
+# ACM 配置、Profile 与本机授权
 
-## 共享层、本机权限、环境差异
+## 日常使用：只有共享基线，可选差异
 
-- **`config.toml`**：共享能力的唯一维护入口。`registry` 登记共享资产；`projects` / `bots` / `instructions` / `tools` / `hooks` 和 `codexContracts` 按现有稳定键管理。指令仍需可信文件和本机逐内容批准。它不是 `~/.codex/config.toml`。配置根用 `ACM_CONFIG_DIR`、`XDG_CONFIG_HOME/acm` 或 `~/.config/acm`，也可用 `--policy` 指定本机文件。相邻 `device.toml` 是默认设备。
-- **`profiles/<id>.toml`**：命名业务环境，相对同根查找。必需 `version = 1` 和 `project`（引用共享项目），可选 `id` 必须等于文件名；可限制 `roles` 和设定 `defaultRole`。不用 `extends`，不另设默认 Profile。复制并改名即可声明，未获设备授权不能启动。
-- **`device.toml`**：`[roots]` 是设备真实资产根；`[workspaces]` 是唯一归属的真实项目路径；`[acmProfiles]` 是具体环境 ID 在哪些已登记路径获准；也可登记 `[instructionApprovals]` 等本机字段。工具认证由原有引擎提供，不把密钥放在 TOML，也不把本机设备文件提交。策略、设备及 Profile 文件由操作者维护在工作区和 Git 根外。
+只有 `version = 1` 的 `config.toml` 即可预览，不需要项目、角色、Bot、工作区标识、技能注册表或迁移合同。[最小示例](../examples/minimal/config.toml) 与[只写技能差异的 Profile](../examples/minimal/profiles/foo.toml)。不要把这里的 `config.toml` 当成 Codex 自己的配置。
 
-```toml
-# profiles/backend-review.toml，文件名就是 ID
-version = 1
-project = "mcbeam"
-roles = ["reviewer"]
-defaultRole = "reviewer"
-```
+- 基线不读 `profiles/`；`--profile foo`（标准启动）或管理命令的 `--acm-profile foo` 才按文件名读取 `profiles/foo.toml`。用小写字母、数字和连字符。显式 `default` 也只是普通名称，不代表共享层。不得提供文件路径、内部 `id` 或链接。每次重新从共享层合并，未指定的能力保留，不从上一次会话继承。未知文件和键报错。
+- 通用 Profile 可按稳定键覆盖 `defaults`、`platforms`，以及 `[[skills.config]]` 按原件路径覆盖；不允许移除共享的必需 Hook、工具、指令、安全限制。用 `acm --profile foo -- codex -p dev` 启动；`-p dev` / Codex 的 `--profile dev` 属于首个 `--` 后面的引擎。老的显式 `--project` 和 `--role` 只用于数据驱动的旧作用域或专用迁移策略。
+- `preview` 或 `resolve` 没有引擎或设备时只返回配置解析，`executionAllowed: false`、无计划摘要。需要工作区核对再提供 `--engine codex` 与可信设备配置；标准启动不要求 `run` 或 `--engine`。
 
-```toml
-# device.toml 的授权片段；不是策略或启动默认
-[acmProfiles]
-backend-review = ["/example/workspaces/actual-checkout"]
-```
+## 本机权限与调用端
 
-## 合并规则
+在操作者独立控制的配置根维护 `device.toml`（建议目录 `0700`，文件 `0600`，不提交）。需要 `version = 1`、`platform` 和工作区授权。`allowedWorkspaces` 是共享基线及可信根中通用 Profile 的精确真实目录列表。一次授权后复制、改名无需二次登记；可用 `[acmProfiles]` 为给定名称配置更窄的授权，该键存在时只认其列表。已登记 `[workspaces]` 项目专属路径不能用普通授权取代；历史迁移需要独立的设备 Profile 授权及工作区登记。设备可另外映射资产 `roots`、本地引擎入口 `engines` 和按内容 SHA-256 的 `instructionApprovals`，这些不从 Profile 推导。
 
-无 Profile 时仅共享层。显式选择时每次从共享层重算，不继承上一个环境或其他并发会话。`defaults`、`platforms`、`bots`、`projects`、`roleSkills`、`workspaceSkills` 允许环境按稳定键递归合并，冲突的标量以环境为准；非键控数组替换而不拼接（例如 Profile 的角色列表是该环境完整允许列表）。共享资产、指令、MCP、Hook、Workflow 合同仍放在共享配置，Profile 通过项目/角色引用；不能在环境覆盖中删除这些保护。继承不意味着安装。在共享计划里，原有旧式注册表模式仍按默认 → 平台 → Bot → 项目 → 工作区别名 → 角色 → 设备覆盖选择，并执行依赖检查。
+`[orca]` 是同文件内可选的 **Orca 适配器**映射，不是核心权限。用 Orca Workspace ID 匹配本机目录，再选择 `acmProfile`（旧入口可传 `project`）和允许的 `engines`。Bot 路由由调用方自己转换成逻辑 Profile 名称；不向 ACM 传宿主身份充当授权。预览或启动都必须通过同一设备与可信配置检查。工作区及其 Git 根内的操作人配置、符号/硬链接文件和非受信路径不会用于运行。外置根、指令和执行入口的保护不随复制而转移。
 
-对于使用 **Codex `[[skills.config]]`** 的配置，行只含 `path` 和布尔 `enabled`。绝对路径必须指向已安装 `SKILL.md` 的发现路径或同一真实原件；普通相对路径以共享 `config.toml` 所在目录为根（两层一致），不展开 `~`、环境变量或 glob。外部原件跨设备可用 ACM 专属 `@设备资产根ID/相对路径/SKILL.md`，这两者都不是原生 Codex 的相对路径约定。解析原件的真实规范化路径后，同层重复拒绝，环境同项显式覆盖（含 `false`），未列继承，不在总表不等于禁用。计划列出命中来源层和动作。此路径模式不可与历史 `registry` 三态筛选机制混用，以免同时管理同一目录。
+## 技能差异
 
-```toml
-[[skills.config]]
-path = "@library/repo-practices/SKILL.md"
-enabled = true
-```
+`[[skills.config]]` 每条只接受 `path` / `enabled`。相对路径以**共享配置根**为准而非 `profiles/` 或 cwd；`@资产根ID/…` 使用设备绑定；绝对路径须与唯一、已安装、可信的个人原件匹配。同一层的规范化重复拒绝。通用 `enabled = false` 只在不与原生明确启用及更高层冲突时生成会话级禁用；`true` 不安装、不解禁。资产冲突、项目同名、官方/插件来源、无法证明的引擎层和调用限制冲突拒绝。Codex sidecar 的 `allow_implicit_invocation` 与 Claude Code `disable-model-invocation` 按各自语义审查，`user-invocable=false` 不等于禁止模型调用。
 
-`true` 仅核对继续继承当前已安装原生技能，不安装、不重开用户禁用、不保证进入模型自动索引。`false` 仅为符合条件的唯一个人原件加新会话禁用，不写回文件，不覆盖明确原生启用规则，不接管官方、插件或项目技能。保留全目录的迁移合同会拒绝改变既有技能状态。可复制示例在 [共享层](../examples/codex-skill-overlay/config.toml)、[环境覆盖](../examples/codex-skill-overlay/profiles/without-example.toml)、[设备授权](../examples/codex-skill-overlay/device.toml)；这是语法演示，不是实际业务裁剪配置。
+## 旧设置迁移与审计隔离
 
-Codex 的隐式调用约束读取 `agents/openai.yaml` 的 `policy.allow_implicit_invocation`；Claude Code 格式读取 `SKILL.md` 的 `disable-model-invocation`（限制模型侧）和 `user-invocable`（用户入口可见性），不把后两者伪装成 Codex TOML 字段，也不启动 Claude Code 验证。报告区分明确 true、false 和缺失。如果共享正文限制模型调用而 Codex 侧缺少相应限制，或两端显式相反，`enabled=true` 预检拒绝并指明源文件；由资产负责人审核原件，不自动改 sidecar 或正文。单独的 `user-invocable=false` 不是禁模型。已经观察到的旧目录差异保留为迁移证据，不自动重写或削减全局清单。
-
-## 切换与诊断
-
-```sh
-ACM_CONFIG_DIR="$PRIVATE_ACM_DIR" node bin/acm.mjs preview --acm-profile backend-review \
-  --engine codex --bot terminal --workspace "$WORKTREE"
-```
-
-`--acm-profile` 和 `--project` 恰选一个；`--role` 受环境允许范围约束。显式 profile 文件找不到、字段引用缺失、TOML 语法和同层重复均报错，不回落共享层。独立原生 `-p NAME` 可和 `--acm-profile NAME` 一起使用，原生配置冲突仍拒绝。审阅同一选择的摘要后才能 `apply/run --expect …`。切换比对用同一个工作区，作用只在下次新启动；没有会话内热切或修改别的进程。Orca 面板仅列该工作区获准的名称，切换生成新的可审阅命令，不自动改写现有会话或该工作区原来的默认启动绑定。真实迁移合同门槛未过，仍留在原入口。
-
-旧 JSON 只可一次性转换，不是运行入口，也不能和新配置并列维护：
-
-```sh
-node scripts/migrate-acm-config.mjs policy "$OLD_POLICY_JSON" "$NEW_DIRECTORY"
-node scripts/migrate-acm-config.mjs device "$OLD_DEVICE_JSON" "$NEW_DIRECTORY/device.toml"
-```
-
-转换写入新目录/文件，不覆盖输入或原生引擎配置。旧共享和已声明 profile 转到独立 TOML；旧跨项目聚合若没显式 profile，会生成引用共享项目的同名 Profile，**不自动为工作区授权**。确认生成文件可供 CLI 和 Orca 读取后再做等价核对；JSON 的清单、机器输出和引擎原生规定不动。
+1. 不要为过校验直接删旧 `[bots]`、Hook `profiles[].bot`、指令 `when.bot` 或 `[orca].*.bot`。解析器/转换器拒绝旧字段并报 `BOT_MIGRATION`，不会静默移除。列出旧 Bot 实际启用、禁用、必需 Hook 及指令选择，用新的**调用端路由**选明确 Profile；将作用范围和能力限制保留在显式项目/角色/工作区策略。有禁用或专属限制（例如局限于某个项目的技能）时，用旧策略同时对授权与未授权入口做差异核对，不能把它变成无条件共享默认。
+2. 旧 JSON 可用 `node scripts/migrate-acm-config.mjs policy OLD.json NEW_DIRECTORY` 或 `… device OLD.json NEW.toml` 一次性转换，不覆盖旧文件、不创建授权、不自动补项目 Profile。旧普通 Profile 自带项目或角色限制时拒绝自动迁移，先由操作者明确保留该限制；只有专用迁移策略例外。
+3. 将[Codex 专用审计策略](../policies/codex-entry-parity/config.toml)放独立私有根，用显式 `--policy` 审计；不要与日常根混合。`codexContracts` 是可选专用数据，加载它必须选被合同覆盖的审计目标；只删条目、换 Profile 或退回共享层不能构成迁移验收。机器输出、运行投影、引擎协议不是用户维护的配置格式。

@@ -104,14 +104,14 @@ test('Codex CLI 保持 HOME、认证环境及默认入口；可选 -p 和迁移�
   f.device.engines.codex = { executable: process.execPath, nodeEntry: stub };
   fs.writeFileSync(f.devicePath, encodeToml(f.device));
   const invoke = (action, extra = [], policyPath = f.policyPath) => spawnSync(process.execPath, [cli, action, '--policy', policyPath, '--device', f.devicePath,
-    '--project', 'mcbeam', '--bot', 'terminal', '--engine', 'codex', '--role', 'reviewer', '--workspace', f.work, ...extra],
+    '--project', 'mcbeam', '--engine', 'codex', '--role', 'reviewer', '--workspace', f.work, ...extra],
   { env: { ...f.ambient('codex'), ACM_TEST_ID: 'inherit-me' }, encoding: 'utf8', timeout: 4000 });
   const defaultRun = invoke('run', ['--expect', f.plan('codex').view.digest]);
   assert.equal(defaultRun.status, 0, defaultRun.stderr);
   const { argv, root, home, cwd, inherited } = JSON.parse(defaultRun.stdout);
   assert.deepEqual([root, home, cwd, inherited], [null, f.home, f.work, 'inherit-me']);
   assert.ok(!argv.includes('--profile') && !argv.includes('-p'));
-  const passthrough = { version: 1, registry: {}, projects: { mcbeam: {}, notebook: {}, film: {} }, bots: { terminal: {} }, roles: ['reviewer'] };
+  const passthrough = { version: 1, registry: {}, projects: { mcbeam: {}, notebook: {}, film: {} }, roles: ['reviewer'] };
   const bare = prepare(passthrough, { ...f.device, instructionApprovals: {} }, f.context('codex'), { ambient: f.ambient('codex') });
   assert.deepEqual(bare.view.issues, []);
   assert.deepEqual(nativeLaunchArgs(f.temp, bare), []);
@@ -235,7 +235,7 @@ test('独立 CLI 显式原生 opt-in、预览漂移、原生 argv/env 与自动�
   f.device.engines.pi = { executable: process.execPath, nodeEntry: stub };
   fs.writeFileSync(f.devicePath, encodeToml(f.device));
   const invoke = (...extra) => spawnSync(process.execPath, [cli, 'run', '--policy', f.policyPath, '--device', f.devicePath,
-    '--project', 'mcbeam', '--bot', 'terminal', '--engine', 'pi', '--role', 'reviewer', '--workspace', f.work, ...extra],
+    '--project', 'mcbeam', '--engine', 'pi', '--role', 'reviewer', '--workspace', f.work, ...extra],
   { env: f.ambient('pi'), encoding: 'utf8', timeout: 4000 });
   assert.equal(JSON.parse(invoke().stderr).error.code, 'NATIVE_OPT_IN');
   assert.equal(JSON.parse(invoke('--native', '--auth').stderr).error.code, 'NATIVE_AUTH');

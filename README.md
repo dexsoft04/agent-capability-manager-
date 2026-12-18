@@ -1,36 +1,46 @@
 # Agent Capability Manager（ACM）
 
-ACM 在**新启动**时按工作区和任务选择业务能力。Codex 仍使用调用者的原生账号、登录、默认配置、权限和发现规则。ACM 不编辑项目规则、不安装技能、不更换用户状态根。独立 CLI 不要求安装 Orca；本机实测 Node.js 22+、Python 3.11+（`tomllib`）、Linux Codex 0.178.0。
+**业务和宿主依赖 ACM，ACM 核心不反向依赖它们。** ACM 是个人能力装配工具，不知道一个 Profile 的用途。终端、Orca、Bot 或业务启动器可按逻辑名称选择配置；它们不需要登记在 ACM，也不因此取得工作区权限。[设计决定与核查](docs/profile-boundary.md)
 
-## 配置入口与第一次预览
+## 最小使用
 
-```text
-ACM 配置根（不是 Codex 的用户目录）
-├── config.toml          # 共享资产、项目选择和安全要求
-├── profiles/            # 每个 ACM Profile 一个 TOML；只写差异
-│   ├── devops.toml
-│   └── notebook.toml
-└── device.toml          # 本机资源路径、工作区、批准与可选 Orca 绑定；不提交
+配置根按 `$ACM_CONFIG_DIR`、`$XDG_CONFIG_HOME/acm`、`~/.config/acm` 查找，或显式 `--policy /可信路径/config.toml`。不使用当前仓库中的配置作为默认。最低只需 `config.toml`：
+
+```toml
+version = 1
 ```
 
-默认读取 `$ACM_CONFIG_DIR/config.toml`；未设置时用 `$XDG_CONFIG_HOME/acm/config.toml` 或 `~/.config/acm/config.toml`。也可显式传 `--policy FILE.toml` 和 `--device FILE.toml`；不传设备时用共享文件旁的 `device.toml`。**不指定 ACM Profile 就只用共享层。** 选择 `--acm-profile NAME` 才读取同根的 `profiles/NAME.toml`，按目录约定发现，无需维护名单；本机仍必须明确批准该工作区。`-p` / `--profile` 始终是独立的 Codex 自身选项。
+如需差异，新增 `profiles/foo.toml`（文件名就是逻辑名称，不重复登记）：
 
-只做合成预览，不启动模型：
+```toml
+[[skills.config]]
+path = "/绝对路径/已安装的个人技能/SKILL.md"
+enabled = false
+```
 
 ```sh
-node scripts/native-fixture.mjs
-# 将 F、P、D、W 设为夹具输出中的 home、policy、device、microbeam（隔离账号演练）
-HOME="$F" node bin/acm.mjs preview --policy "$P" --device "$D" \
-  --project mcbeam --bot terminal --engine codex --role reviewer --workspace "$W"
+acm preview                              # 只有配置时：静态解析，不验权
+acm preview --acm-profile foo             # 同上，按文件名选叠加层
+acm -- codex                              # 仅共享 config.toml，从当前目录启动
+acm --profile foo -- codex -p dev         # foo 是 ACM；dev 是 Codex 原生 Profile
 ```
 
-使用实际资料前先读[已有入口等价核对](docs/codex-entry-parity.md)。目前 Codex 合同保留旧工程 119 项和 notebook 29 项默认可见用户技能，**不裁剪、不切换真实入口**；实际 Hook、Workflow、MCP 等仍须验收。ACM Profile 不是另一个账号，也不表示绕开必需能力。实际配置从 [Codex 共享 config.toml](policies/codex-entry-parity/config.toml)、[单环境文件](policies/codex-entry-parity/profiles/mcbeam.toml) 与[设备占位示例](examples/devices/codex-entry-parity.linux.toml) 开始。
+运行前，由操作者在私有配置根放置 `device.toml`，明确批准当前目录（绝对真实路径，不能由父目录继承）：
 
-## CLI、Orca、配置和回退
+```toml
+version = 1
+platform = "linux"
+allowedWorkspaces = ["/本机已批准的工作区"]
+```
 
-- [配置设计与 TOML 字段](docs/configuration.md)：默认、覆盖、权限、冲突、Codex 原生技能字段、Claude Code 元数据及 JSON 一次性迁移。
-- [部署、CLI 和 Orca](docs/deploy.md)：显式切换只影响新启动，现有会话、账号、状态及记忆继续由原生入口负责。停止使用 ACM 即回到旧入口；`rollback --session` 仅清理 ACM 投影。
-- [本机适配范围](docs/native-pilot.md) 与 [Hook 边界](docs/hooks.md)：本期先交付 Codex，其他引擎的现有适配不作为切换前置；不接管配置、Hooks 或 Workflow 运行时，MCP 静态登记不等于会话可用。
-- [上轮窄试点迁移](docs/microbeam-migration.md)、[上轮合成上下文配对](docs/context-evidence.md) 和 [历史四引擎证据](docs/evidence.md)：是历史验证，不充当本轮全目录等价证明。
+普通工作区授权适用于可信配置根下的通用 Profile；在同一根复制改名无需二次配置。若设备为名称指定了更窄的范围，则不回退到通用授权。可用 `preview --engine codex [--acm-profile NAME]` 生成经过工作区核对的计划。原生 argv 采用数组传递，按经验证选项原样转交；可能改变信任、授权目录、配置保护或加载器的原生参数会拒绝，不回退到裸启动。
 
-用户只维护 TOML。机器输出、会话投影记录、Orca 清单和引擎要求的 JSON 仍是各自的协议格式。不要把账号密钥写进策略、设备、命令行或指令；Memory 不在 ACM 迁移范围。
+ACM 不更换 Codex 账号、不编辑项目或引擎配置、不安装技能。独立 CLI 不要求安装 Orca；本机验证 Node.js 22+、Python 3.11+、Linux Codex 0.178.0。停用 ACM 入口即可使用原生命令；旧会话和记忆由引擎负责，`rollback --session` 仅清理 ACM 投影。
+
+## 配置与独立迁移审计
+
+- [配置、覆盖与权限](docs/configuration.md)、[CLI / Orca 接入](docs/deploy.md)。Orca 映射由适配层处理，不能代替设备授权。
+- [Codex 旧入口等价核对](docs/codex-entry-parity.md)：独立迁移策略保留旧工程 119 项和 notebook 29 项默认可见用户技能，不裁剪、不切换真实入口。隔离探针不构成真实 Hook、Workflow、MCP 的验收或权限。
+- [本机引擎适配](docs/native-pilot.md)、[Hook 边界](docs/hooks.md)、[历史四引擎证据](docs/evidence.md)。其他适配器不作为 Codex 使用的前置条件。
+
+用户维护 TOML；协议、清单和会话清理记录仍使用相应机器格式。不写入账号密钥。设备和配置批准不应提交到业务仓库。

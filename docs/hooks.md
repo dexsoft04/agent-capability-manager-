@@ -2,7 +2,7 @@
 
 Hooks 是一类独立能力，不和技能注册目录、任务角色 Instructions 或 Orca 的固定 `agent.launch.before` 适配代码混用。示例来源是 `Hooks/personal/<id>/` 与 `Hooks/third-party/<id>/`，也可登记外部源；注册表用稳定 ID、逻辑根和版本联结来源。第三方原件保持只读；预览中的 `present-unreviewed` 仅表示发现目录，不证明版本内容、签名或审批。首期不读取、拷贝、注册或运行这些目录的脚本。
 
-每条声明配置一个 `surface` 和该面的事件、`scope`、`order`、profile 选择器、`conflicts`、设备依赖 ID、人工审批要求、`timeoutMs`、`onFailure: pass|deny` 与 `required`。profile 至少指定项目，可继续约束平台、Bot 和引擎。设备用 `hookDependencies` 绑定本地依赖位置；预览只检查路径可读，不探测脚本行为。排序以 `order` 为主，稳定 ID 次之；同面、同域、同事件、同顺序同时选中时拒绝，不在面之间定义全局时序。冲突、来源重复、不一致的原生事件或失败策略也会报错。必需 Hook 必须声明 `onFailure: deny`，当前永远阻断匹配 profile；可选 Hook 明确标 `declared-not-executed`。
+每条声明配置一个 `surface` 和该面的事件、`scope`、`order`、profile 选择器、`conflicts`、设备依赖 ID、人工审批要求、`timeoutMs`、`onFailure: pass|deny` 与 `required`。选择器可独立约束项目、平台和引擎；不匹配宿主或 Bot 身份。设备用 `hookDependencies` 绑定本地依赖位置；预览只检查路径可读，不探测脚本行为。排序以 `order` 为主，稳定 ID 次之；同面、同域、同事件、同顺序同时选中时拒绝，不在面之间定义全局时序。冲突、来源重复、不一致的原生事件或失败策略也会报错。必需 Hook 必须声明 `onFailure: deny`，当前永远阻断匹配 profile；可选 Hook 明确标 `declared-not-executed`。
 
 | 作用面 | 原生含义 | 本期支持 |
 |---|---|---|

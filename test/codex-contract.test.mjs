@@ -5,6 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { nativeLaunchArgs } from '../core/native.mjs';
 import { prepare } from '../core/plan.mjs';
+import { resolveSelection } from '../core/config.mjs';
 import { run } from '../core/run.mjs';
 import { SessionStore } from '../core/store.mjs';
 import { nativeFixture, put } from '../scripts/native-fixture.mjs';
@@ -16,7 +17,7 @@ function setup(t) {
   const business = { projects: ['mcbeam'], sourceRoot: 'skill-catalog', selected: ['repo-practices', 'gameplay-e2e-testing'],
     visible: ['repo-practices', 'native-codex-keep'], explicit: ['gameplay-e2e-testing', 'notebook-review'], disabled: ['native-codex-disabled'],
     nativeHooks: [], agents: [], workflows: [], mcp: [] };
-  const policy = { version: 1, registry: {}, projects: { mcbeam: {} }, bots: { terminal: {} }, roles: ['reviewer'], engines: ['codex'], codexContracts: { business } };
+  const policy = { version: 1, registry: {}, projects: { mcbeam: {} }, roles: ['reviewer'], engines: ['codex'], codexContracts: { business } };
   const device = { version: 1, platform: 'linux', roots: { 'skill-catalog': path.join(f.device.roots.assets, 'Skills/personal') },
     workspaces: { mcbeam: [f.work] } };
   const ctx = f.context('codex');
@@ -56,6 +57,20 @@ test('Codex parity sees protected-state/source/drift but will not cut extras or 
   assert.match(wrong.view.issues.join(), /实际状态 disabled/);
   assert.ok(!nativeLaunchArgs(f.temp, wrong).some(arg => arg.startsWith('skills.config')));
   await assert.rejects(run(f.policy, f.device, f.ctx, { store: f.store, ambient: f.ambient }), { code: 'PLAN_BLOCKED' });
+});
+
+test('explicit audit policy cannot fall back to a generic profile or workspace grant', linux, t => {
+  const f = setup(t);
+  f.policy.acmProfiles = { audit: { project: 'mcbeam', roles: ['reviewer'], defaultRole: 'reviewer' }, vague: {} };
+  assert.throws(() => resolveSelection(f.policy, undefined, { engine: 'codex', acmProfile: 'vague' }), /迁移 Profile 需要绑定/);
+  delete f.policy.acmProfiles.vague;
+  assert.throws(() => resolveSelection(f.policy, undefined, { engine: 'codex' }), { code: 'CODEX_AUDIT_SCOPE' });
+  f.device.allowedWorkspaces = [f.work];
+  const context = { ...f.ctx, project: undefined, acmProfile: 'audit' };
+  assert.throws(() => prepare(f.policy, f.device, context, { ambient: f.ambient }), { code: 'ACM_PROFILE_WORKSPACE' });
+  f.device.acmProfiles = { audit: [f.work] };
+  assert.equal(prepare(f.policy, f.device, context, { ambient: f.ambient }).view.native.contract.id, 'business');
+  assert.throws(() => prepare(f.policy, f.device, { ...context, role: 'default' }, { ambient: f.ambient }), { code: 'ACM_PROFILE_ROLE' });
 });
 
 test('Hooks, MCP and workflow state are explicit evidence, not a route around runtime approval', linux, async t => {

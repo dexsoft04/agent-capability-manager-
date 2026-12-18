@@ -62,7 +62,7 @@ try {
     try {
       const spec = probeVersion(device, engine, { ambient, temp: root });
       assert.equal(spec.compatible, true, 'engine version has no verified contract');
-      const context = { project: 'mcbeam', bot: 'terminal', engine, role: 'reviewer', workspace: cwd };
+      const context = { project: 'mcbeam', engine, role: 'reviewer', workspace: cwd };
       const plan = prepare(policy, device, context, { home, ambient });
       session = store.apply(plan);
       const env = engineEnvironment(session.directory, engine, { ambient });

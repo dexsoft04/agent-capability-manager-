@@ -49,13 +49,6 @@ repo-practices = "universal"
 [platforms.win32]
 notebook-review = "explicit"
 
-[bots]
-
-[bots.terminal]
-
-[bots.orca-reviewer]
-notebook-review = "explicit"
-
 [projects]
 
 [projects.mcbeam]
@@ -85,16 +78,6 @@ path = "Instructions/personal/platform/AGENTS.md"
 
 [instructions.platform.when]
 platform = "linux"
-
-[instructions.bot]
-
-[instructions.bot.source]
-kind = "personal"
-root = "assets"
-path = "Instructions/personal/bot/AGENTS.md"
-
-[instructions.bot.when]
-bot = "orca-reviewer"
 
 [instructions.project]
 
@@ -166,7 +149,7 @@ surface = "orca"
 event = "agent.launch.before"
 scope = "workspace"
 order = 10
-profiles = [{ project = "mcbeam", bot = "orca-reviewer" }]
+profiles = [{ project = "mcbeam" }]
 approval = "manual"
 timeoutMs = 1200
 onFailure = "pass"

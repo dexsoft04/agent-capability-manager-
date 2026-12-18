@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { AcmError, isLocalPath, requireThat, own } from './config.mjs';
+import { AcmError, codexProfileOption, isCodexProfile, isLocalPath, requireThat, own } from './config.mjs';
 
 // Exact versions with offline evidence. An unknown version is never silently treated as compatible.
 export const adapters = Object.freeze({
@@ -77,6 +77,44 @@ export function engineArgs(session, engine, items, prompt) {
   return [...flags[engine], ...(prompt === undefined ? [] : engine === 'dsh' ? ['--', prompt] : [prompt])];
 }
 
+// Inspect only verified option semantics for the pinned native adapter. Keep the
+// original array intact; unsupported transports/config/privilege switches fail closed.
+export function inspectAgentArgs(engine, args) {
+  const conflict = '原生参数无法证明保留工作区、审批、Hooks 或配置叠加；请在 ACM 外单独使用原生命令';
+  requireThat(Array.isArray(args) && args.length <= 256 && args.every(arg => typeof arg === 'string' && !arg.includes('\0')), conflict, 'ENGINE_ARGS');
+  if (engine !== 'codex') {
+    requireThat(!args.length, '此适配器尚未验证原生参数透传；可使用已验证的管理命令', 'ENGINE_ARGS');
+    return undefined;
+  }
+  let profile, beforeCommand = true;
+  const commands = new Set(['agents', 'exec', 'e', 'review', 'login', 'logout', 'mcp', 'plugin', 'app-server', 'remote-control',
+    'completion', 'update', 'doctor', 'sandbox', 'debug', 'resume', 'queue', 'archive', 'delete', 'migrate-rollouts',
+    'migrate-nfs-db', 'unarchive', 'fork', 'exec-server', 'features', 'help']);
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--') break;
+    if (!arg.startsWith('-') || arg === '-') {
+      requireThat(!beforeCommand || !commands.has(arg), '子命令可能切换加载器或恢复旧会话；ACM 入口只验证 Codex 新会话', 'ENGINE_ARGS');
+      beforeCommand = false;
+      continue;
+    }
+    const selection = codexProfileOption(arg);
+    if (selection) {
+      requireThat(profile === undefined, '只可选择一次 Codex 原生 -p/--profile', 'ENGINE_ARGS');
+      profile = selection[1] ?? selection[2] ?? args[++i];
+      requireThat(isCodexProfile(profile), 'Codex 原生 profile 须为安全单段名称', 'ENGINE_ARGS');
+    } else if (/^(?:--no-alt-screen|--no-daemon|--strict-config|--help|-h|--version|-V)$/.test(arg)) {
+      continue;
+    } else if (arg === '-m' || arg === '--model' || arg === '-i' || arg === '--image') {
+      const value = args[++i];
+      requireThat(value?.length && !value.startsWith('-'), '原生选项缺少值', 'ENGINE_ARGS');
+    } else {
+      requireThat(/^(?:--(?:model|image)=|-[mi])[^-].+$|^(?:--(?:model|image)=|-[mi])[^-]$/.test(arg), conflict, 'ENGINE_ARGS');
+    }
+  }
+  return profile;
+}
+
 export function executable(device, engine, ambient = process.env) {
   const options = device.engines?.[engine] ?? {};
   const prefix = options.nodeEntry ? [options.nodeEntry] : [];
@@ -113,8 +151,9 @@ function parseVersion(engine, stdout) {
   return value && /^\d+\.\d+\.\d+(?:[-+][a-zA-Z0-9.-]+)?$/.test(value) ? value : null;
 }
 
-export function probeVersion(device, engine, { ambient = process.env, temp = os.tmpdir() } = {}) {
+export function probeVersion(device, engine, { ambient = process.env, temp = os.tmpdir(), check } = {}) {
   const spec = executable(device, engine, ambient);
+  check?.(spec.file, ...spec.prefix);
   const session = fs.mkdtempSync(path.join(fs.realpathSync(temp), 'acm-version-'));
   try {
     makeRuntime(session, engine);

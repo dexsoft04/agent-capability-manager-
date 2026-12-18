@@ -10,7 +10,7 @@ ACM 选择业务能力，不选择账号，不按业务切换 `HOME` 或 `CODEX_
 node scripts/native-fixture.mjs  # 合成非空用户环境，普通场景没有命名配置
 # F、D、P、W 取自夹具输出，HOME 只隔离演练账号，不作为业务输入。
 HOME="$F" node bin/acm.mjs preview --policy "$P" --device "$D" \
-  --project mcbeam --bot terminal --engine codex --role reviewer --workspace "$W"
+  --project mcbeam --engine codex --role reviewer --workspace "$W"
 ```
 
 将角色切换到 `developer` 或改用另一个登记项目/工作区对比。预览不运行引擎；`doctor` 另在临时隔离环境运行版本检查，`apply` 只生成私有投影。运行要另行授权：`run --expect "$DIGEST"` 不附 `--native` 或 `--auth`。只在用户确实要使用独立原生引擎选项时，预览和运行可同时指定 `-p NAME`（或 `--profile NAME`）。它与业务规则分别校验，缺文件或合并冲突不退回默认。未使用 ACM 的 Codex 命令不受影响。
