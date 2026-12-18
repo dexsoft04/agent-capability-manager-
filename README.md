@@ -8,7 +8,7 @@ ACM 用两层 TOML 为新会话选择既有能力。公共层是 `config.toml`�
 
 ## 最小使用
 
-在 `~/.agents/acm/config.toml` 写入 `version = 2` 即可预览公共层。也可从[最小示例](examples/minimal/config.toml)及[命名差异](examples/minimal/profiles/foo.toml)开始。
+在未安装资产包的空白配置目录中，创建 `~/.agents/acm/config.toml` 并写入 `version = 2` 即可预览公共层。也可从[最小示例](examples/minimal/config.toml)及[命名差异](examples/minimal/profiles/foo.toml)开始。
 
 ```sh
 node bin/acm.mjs preview --policy examples/minimal/config.toml
@@ -21,7 +21,7 @@ acm --profile foo -- codex -p dev
 
 **新增 Skill 后，请通过 ACM 重新启动 Codex 会话。** 使用公共配置运行 `acm -- codex`，使用命名配置运行 `acm --profile foo -- codex`。ACM 在启动时计算选择，无需热加载。直接运行 `codex` 由引擎自行加载。若重启后仍找不到技能，见[技能发现与重启](docs/configuration.md#技能发现与重启)。
 
-独立命令可通过 `node scripts/install-acm.mjs install` 安装到 `~/.local/bin/acm`，通过 `status` 检查，通过 `uninstall` 撤销。支持 Node.js 22+、Python 3.11+。当前 v2 装配适配在 Linux Codex 0.178.0 验证。
+多台 Linux 设备可以通过 [ACM 多端安装与更新](docs/deploy.md#多端安装与更新) 使用同一份知识库资产包。发布端用 `acm pack`，每台设备用 `install` 首装、`update` 换版。v2 装配适配在 Linux Codex 0.178.0 隔离验证。
 
 - [配置查找、覆盖、授权与操作示例](docs/configuration.md)
 - [CLI 安装、Orca 接入及撤回](docs/deploy.md)

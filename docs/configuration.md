@@ -36,7 +36,7 @@ hooks = "/existing/native-hook-source"
 
 ## 知识库目录映射
 
-以受信检出中的 `07_AI-Assets/` 为参照，设备使用真实绝对路径。只有 `~/.agents/acm` 可以作为整根配置链接。以下名称是知识库的维护约定，解析器从外置设备文件读取路径，不依赖知识库名称、平台或目录推断。
+使用 [ACM 多端安装与更新](deploy.md#多端安装与更新) 时，以本机发布副本中的 `07_AI-Assets/` 为参照，设备使用真实绝对路径。只有 `~/.agents/acm` 可以作为整根配置链接。以下名称是知识库的维护约定，解析器从外置设备文件读取路径，不依赖知识库名称、平台或目录推断。
 
 | 设备字段 | 维护位置或来源 |
 | --- | --- |
@@ -45,7 +45,7 @@ hooks = "/existing/native-hook-source"
 | `roots.instructions` | `instructions/` 中的独立 Markdown。批准依据为文件原始字节 |
 | `roots.skills-personal`、`roots.skills-third-party` | `skills/personal/` 和 `skills/third-party/`，按 ID 定位整包 |
 | `roots.subagents` | `agents/codex/` 的直接子文件，按原生 name 核对。含未支持权限的外置角色仍阻断 |
-| `roots.mcp`、`roots.hooks` | 从 `mcp/codex/`、`hooks/codex/` 经知识库的 `agentic-config/codex/bin/materialize-acm-sources` 绑定设备路径，指向生成的两个独立目录。强制 Hook 沿用原生注册和信任 |
+| `roots.mcp`、`roots.hooks` | 从 `mcp/codex/`、`hooks/codex/` 经 ACM 安装或更新时绑定设备路径，指向 `bindings/mcp/` 和 `bindings/hooks/`。强制 Hook 沿用原生注册和信任 |
 | 工作流 | `workflows/task-execution/` 保存原件和依赖。独立 Markdown 暂无参数装配入口，不能当成已注册 Skill |
 
 旧设备必须核对实际生效的用户规则。原生入口仍指向旧的两份规则时，合并配置的预览无法证明新规则已经实际生效。不得通过会话写入共享覆盖文件解决冲突。已有工作区权限、原生 `-p` 和官方能力保持独立。
