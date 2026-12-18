@@ -129,10 +129,15 @@ test('an update preserves installed skill discovery and rejects disappeared or r
   d.run('install', '--source', source);
   const link = d.run('link-skill', '--kind', 'third-party', '--id', 'sample');
   const original = fs.readlinkSync(link.entry);
+  const shared = path.join(link.entry, 'gate.md');
+  assert.equal(fs.readFileSync(shared, 'utf8'), 'Example.\n');
+  assert.equal(fs.lstatSync(shared).isSymbolicLink(), !windows);
+  put('skills/references/gate.md', 'Revised.\n');
   const skill = 'skills/third-party/sample/SKILL.md';
   put(skill, '---\nname: sample\ndescription: New.\n---\n');
   assert.equal(d.run('update').status, 'updated');
   assert.equal(fs.readlinkSync(link.entry), original);
+  assert.equal(fs.readFileSync(shared, 'utf8'), 'Revised.\n');
   put(skill, '---\nname: other\ndescription: Broken.\n---\n');
   d.refuse('update');
   fs.unlinkSync(path.join(source, skill));

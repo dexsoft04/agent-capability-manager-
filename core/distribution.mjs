@@ -21,7 +21,7 @@ const rootsToCopy = ['acm', 'rules', 'instructions', 'skills/personal', 'skills/
 const excluded = /^(?:auth\.json|credentials\.json|device\.toml|id_rsa|id_ed25519|cookies|memory\.md|memories)$|\.(?:pem|key|p12|db|sqlite)$/i;
 
 // Only visit explicitly managed roots. Never follow a source directory link.
-function snapshot(source, target) {
+function snapshot(source, target, references = {}, expanded = {}) {
   const files = new Map(), names = new Set();
   let total = 0, entries = 0;
   function collect(relative) {
@@ -42,13 +42,17 @@ function snapshot(source, target) {
     check(!rootsToCopy.includes(relative) && (!relative.startsWith('acm/') ||
       relative === 'acm/config.toml' || /^acm\/profiles\/[^/]+\.toml$/.test(relative)), 'Invalid asset path');
     check(files.size < 12000 && (total += info.size) <= sizeLimit, 'Asset directory exceeds limits');
-    if (info.isSymbolicLink()) {
-      const link = fs.readlinkSync(file).split(path.sep).join('/');
+    const restored = Object.hasOwn(references, relative);
+    if (info.isSymbolicLink() || restored) {
+      if (restored) check(windows && relative.startsWith('skills/') && info.isFile() && info.nlink === 1 &&
+        fs.realpathSync(file) === file, 'Invalid restored reference');
+      const link = restored ? references[relative] : fs.readlinkSync(file).split(path.sep).join('/');
+      check(typeof link === 'string', 'Invalid reference path');
       const dest = path.posix.join(path.posix.dirname(relative), link);
       check(!/^[\\/]|[:\\]/.test(link) && /^(skills|agents)\//.test(relative) &&
         relative.split('/')[0] === dest.split('/')[0] && path.posix.relative(path.posix.dirname(relative), dest) === link,
         'Invalid asset link');
-      files.set(relative, { link, dest });
+      files.set(relative, { link, dest, restored });
     } else {
       check(info.isFile() && info.nlink === 1, 'Unsupported asset file');
       files.set(relative, { mode: info.mode & 0o111 ? 0o700 : 0o600, info });
@@ -66,7 +70,12 @@ function snapshot(source, target) {
     if (entry.link) {
       check(files.get(entry.dest)?.info, 'Asset link must point directly to a selected file');
       hash.update(JSON.stringify([name, 'link', entry.link]));
-      fs.symlinkSync(entry.link, out, 'file');
+      // Windows resolves a relative link through the discovery junction against
+      // the user directory. Copy only the validated snapshot target below.
+      if (windows && name.startsWith('skills/')) {
+        expanded[name] = entry.link;
+        if (!entry.restored) check((total += files.get(entry.dest).info.size) <= sizeLimit, 'Expanded skill references exceed limits');
+      } else fs.symlinkSync(entry.link, out, 'file');
     } else {
       const file = path.join(source, name);
       check(fs.realpathSync(file) === file, 'Asset file redirected');
@@ -81,6 +90,12 @@ function snapshot(source, target) {
         fs.writeFileSync(out, bytes, { flag: 'wx', mode: entry.mode });
       } finally { fs.closeSync(fd); }
     }
+  }
+  if (windows) for (const [name, entry] of files) {
+    if (!entry.link || !name.startsWith('skills/')) continue;
+    const original = path.join(target, entry.dest);
+    if (entry.restored) check(fs.readFileSync(path.join(source, name)).equals(fs.readFileSync(original)), 'Modified backup reference');
+    fs.copyFileSync(original, path.join(target, name), fs.constants.COPYFILE_EXCL);
   }
   return hash.digest('hex');
 }
@@ -268,7 +283,19 @@ export function distribute(action, opts) {
     } else check(!stat(current), 'Already installed. Use update.');
     const source = localDirectory(opts.source ?? before?.source);
     const candidate = path.join(scratch, '07_AI-Assets');
-    const sha256 = snapshot(source, candidate);
+    // Recover source link identities only from a verified, local release backup.
+    let references = {};
+    const expanded = {};
+    const parent = path.dirname(source);
+    if (windows && path.dirname(parent) === store && /^release-[\w-]+-previous$/.test(path.basename(parent)) &&
+        path.basename(source) === '07_AI-Assets') {
+      const receipt = path.join(parent, 'receipt.json');
+      check(stat(receipt)?.isFile(), 'Missing backup receipt');
+      const saved = JSON.parse(fs.readFileSync(receipt, 'utf8'));
+      check(treeHash(source) === saved.tree, 'Modified backup');
+      references = saved.expanded ?? {};
+    }
+    const sha256 = snapshot(source, candidate, references, expanded);
     check(!opts.expect || sha256 === opts.expect, 'SHA-256 mismatch');
     const { policy, profiles, externalSkills } = verifyCandidate(candidate);
     const npx = opts.npx ?? before?.npx;
@@ -304,10 +331,10 @@ export function distribute(action, opts) {
     if (before?.sha256 === sha256 && before.tree === tree && source === before.source) return { ...result, status: 'unchanged' };
     stage = fs.mkdtempSync(path.join(store, 'release-'));
     const stagedAssets = path.join(stage, '07_AI-Assets');
-    check(snapshot(source, stagedAssets) === sha256, 'Source changed during installation');
+    check(snapshot(source, stagedAssets, references) === sha256, 'Source changed during installation');
     prepareBindings(stagedAssets, installed, npx);
     check(treeHash(stagedAssets) === tree, 'Staging verification failed');
-    write(path.join(stage, 'receipt.json'), JSON.stringify({ source, sha256, tree, npx }));
+    write(path.join(stage, 'receipt.json'), JSON.stringify({ source, sha256, tree, npx, ...(windows && { expanded }) }));
     const created = [];
     try {
       if (!existing) { write(deviceFile, encodeToml(device)); created.push(deviceFile); }
