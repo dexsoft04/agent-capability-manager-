@@ -392,6 +392,7 @@ export function loadPolicy(file, { profile, allProfiles = true } = {}) {
   const raw = validatePolicy(readUserConfig(file, 'policy'));
   requireThat(!own(raw, 'acmProfiles'), '共享 TOML 不再内联 acmProfiles；请使用同目录 profiles/<id>.toml', 'ACM_PROFILE_SOURCE');
   if (profile === undefined && !allProfiles) return { policy: raw, profileFiles: [] };
+  requireThat(profile === undefined || isId(profile), '指定的 ACM Profile 名称无效', 'ACM_PROFILE_SOURCE');
   const folder = path.join(path.dirname(file), 'profiles');
   let directory;
   try { directory = fs.lstatSync(folder); } catch (error) { if (error.code !== 'ENOENT') throw error; }
@@ -400,14 +401,16 @@ export function loadPolicy(file, { profile, allProfiles = true } = {}) {
     return { policy: raw, profileFiles: [] };
   }
   requireThat(directory.isDirectory(), 'profiles/ 必须是实体目录', 'ACM_PROFILE_SOURCE');
-  const all = fs.readdirSync(folder);
-  requireThat(!all.some((name) => name.endsWith('.json')), 'profiles/ 存在旧 JSON，请先一次性迁移，不能混用旧、新环境文件', 'CONFIG_MIGRATION');
-  if (profile !== undefined) requireThat(isId(profile) && all.includes(`${profile}.toml`), '指定的 ACM Profile 文件不存在，不退回共享层', 'ACM_PROFILE_SOURCE');
-  const names = (profile ? [`${profile}.toml`] : all.filter((name) => name.endsWith('.toml'))).sort();
-  requireThat(names.length <= 64, 'profiles/ 最多包含 64 个 TOML 环境文件', 'ACM_PROFILE_SOURCE');
-  const profileFiles = names.map((name) => path.join(folder, name));
+  if (profile !== undefined) requireThat(!fs.lstatSync(path.join(folder, `${profile}.json`), { throwIfNoEntry: false }),
+    '指定的 ACM Profile 存在同名旧 JSON，请先完成迁移并归档旧文件', 'CONFIG_MIGRATION');
+  const names = profile === undefined ? fs.readdirSync(folder).sort() : [`${profile}.toml`];
+  requireThat(!names.some((name) => name.endsWith('.json')), 'profiles/ 存在旧 JSON，请先一次性迁移，不能混用旧、新环境文件', 'CONFIG_MIGRATION');
+  const tomlNames = names.filter((name) => name.endsWith('.toml'));
+  requireThat(tomlNames.length <= 64, 'profiles/ 最多列出 64 个 TOML 环境文件', 'ACM_PROFILE_SOURCE');
+  const profileFiles = tomlNames.map((name) => path.join(folder, name));
   const profiles = Object.fromEntries(profileFiles.map((file) => {
-    const id = path.basename(file, '.toml'), st = fs.lstatSync(file);
+    const id = path.basename(file, '.toml'), st = fs.lstatSync(file, { throwIfNoEntry: false });
+    requireThat(st, '指定的 ACM Profile 文件不存在，不退回共享层', 'ACM_PROFILE_SOURCE');
     requireThat(isId(id) && st.isFile() && st.nlink === 1, 'ACM Profile 文件名无效或文件是链接/特殊类型', 'ACM_PROFILE_SOURCE');
     const row = readUserConfig(file, `ACM Profile ${id}`);
     rejectLegacyBot(row, `ACM Profile ${id}`);

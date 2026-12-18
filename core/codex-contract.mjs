@@ -13,7 +13,7 @@ const hookNames = (command) => typeof command === 'string' ?
   [...new Set([...command.matchAll(/(?<![\w.-])([a-z][a-z0-9_]*\.py)(?=$|[\s'";])/g)].map((match) => match[1]))] : [];
 
 export function inspectCodexContract(contract, { facts, rules, sourceOf, root, addStamp, base, overlay, explicit }) {
-  const issues = [], verified = { visible: [], explicit: [], disabled: [] };
+  const issues = [], verified = { visible: [], explicit: [], disabled: [] }, sameOriginProjectAliases = [];
   const native = facts.filter((f) => f.scope === 'personal');
   const expected = new Map();
   for (const mode of Object.keys(verified)) for (const id of contract[mode]) expected.set(id, mode);
@@ -21,9 +21,18 @@ export function inspectCodexContract(contract, { facts, rules, sourceOf, root, a
   for (const [id, mode] of expected) {
     try {
       const matches = native.filter((f) => f.name.toLowerCase() === id);
-      requireEvidence(matches.length === 1 && matches[0].name === id && !facts.some((f) => f.scope === 'project' && f.name.toLowerCase() === id),
-        '来源缺失或个人/项目来源同名');
+      requireEvidence(matches.length === 1 && matches[0].name === id, '个人来源缺失或不唯一');
       const f = matches[0];
+      const aliases = facts.filter((candidate) => candidate.scope === 'project' && candidate.name.toLowerCase() === id);
+      for (const alias of aliases) {
+        // Codex 0.178 deduplicates this explicit-only case by source. Require the
+        // same whole directory so a project-side sidecar cannot alter invocation.
+        requireEvidence(mode === 'explicit' && alias.name === id && alias.canonical === f.canonical &&
+          fs.realpathSync(path.dirname(alias.file)) === fs.realpathSync(path.dirname(f.file)) &&
+          !rules.some((row) => row.path === alias.file), '个人/项目同名，无法证明是同一显式技能的等价目录链接');
+        addStamp(alias.file);
+        addStamp(path.join(path.dirname(alias.file), 'agents/openai.yaml'));
+      }
       requireEvidence(!selected.has(id) || f.canonical === sourceOf(id), '旧选择集与可信原件路径不一致');
       addStamp(f.file);
       const rows = rules.filter((entry) => entry.path === f.file || entry.path === f.canonical);
@@ -33,6 +42,7 @@ export function inspectCodexContract(contract, { facts, rules, sourceOf, root, a
       addStamp(path.join(path.dirname(f.file), 'agents/openai.yaml'));
       requireEvidence(actual === mode, `实际状态 ${actual} 与基线 ${mode} 不符（不会启用或裁剪）`);
       verified[mode].push(id);
+      if (aliases.length) sameOriginProjectAliases.push(id);
     } catch (error) {
       issues.push(`技能 ${id}：${error instanceof AcmError ? error.message : '来源或元数据不可核对'}`);
     }
@@ -75,6 +85,6 @@ export function inspectCodexContract(contract, { facts, rules, sourceOf, root, a
   if (hooks.length) issues.push('必需原生 Hooks 仅核对静态登记；尚未验收工作区信任、触发、阻断与恢复，不启动替代入口');
   if (workflows.length || agents.length) issues.push('Workflow/参与者仅核对静态入口；尚未验收旧任务流程、权限及恢复');
   if (mcp.length) issues.push('必需 MCP 仅核对静态登记；未获准验证服务、工具权限和有效 schema，不以缺少工具的会话替代');
-  return { id: contract.id, skillsStatus: skillIssues.length ? 'drift' : 'matched-static', verified, extras, skillIssues, issues, workspaceGuide,
+  return { id: contract.id, skillsStatus: skillIssues.length ? 'drift' : 'matched-static', verified, extras, sameOriginProjectAliases, skillIssues, issues, workspaceGuide,
     hooks, hooksFeature: overlay.hooksEnabled ?? base.hooksEnabled ?? null, workflows, agents, mcp, gate: issues.length ? 'blocked' : 'matched-static' };
 }

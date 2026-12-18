@@ -52,12 +52,19 @@ test('config-only resolve/preview, logical file name, unknown names, and no auth
   assert.equal(foo.skillConfig.profile[0].enabled, false);
   assert.equal(foo.authorization, 'not-checked');
   assert.equal(foo.digest, undefined);
+  f.put('config/profiles/obsolete.json', '{"project":"unrelated"}');
+  f.put('config/profiles/broken.toml', 'invalid');
+  assert.deepEqual(ok(f.invoke('preview', '--acm-profile', 'foo')), foo);
+  assert.deepEqual(ok(f.invoke('preview')).skillConfig.profile, []);
+  err(f.invoke('registry'), 'CONFIG_MIGRATION');
   fs.copyFileSync(f.profile, path.join(path.dirname(f.profile), 'default.toml'));
   assert.deepEqual(ok(f.invoke('preview', '--acm-profile', 'default')).skillConfig, foo.skillConfig);
   fs.symlinkSync(f.profile, path.join(path.dirname(f.profile), 'alias.toml'));
   for (const name of ['missing', '../foo', 'foo.toml', '/tmp/foo', 'alias']) err(f.invoke('preview', '--acm-profile', name), 'ACM_PROFILE_SOURCE');
   err(f.invoke('--profile', 'foo', '--', 'codex'), 'DEVICE_REQUIRED');
   err(f.invoke('apply', '--engine', 'codex'), 'DEVICE_REQUIRED');
+  f.put('config/profiles/foo.json', '{"project":"legacy"}');
+  err(f.invoke('preview', '--acm-profile', 'foo'), 'CONFIG_MIGRATION');
 });
 
 test('standard launch: default, named and copied; native argv stays ordered and opaque after native --', linux, t => {

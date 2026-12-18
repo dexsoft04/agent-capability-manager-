@@ -61,9 +61,9 @@ export function workspaceForSelection(device, { project, acmProfile, workspace }
     requireThat(device.allowedWorkspaces?.some(exact), '当前工作区未获准启动普通共享基线或 Profile', 'WORKSPACE_MISMATCH');
   }
   if (audit) {
-    const primary = Object.entries(device.workspaces ?? {}).filter(([, entries]) => entries.some(exact));
-    requireThat(primary.length === 1, '迁移 Profile 需要一个已登记且归属唯一的真实工作区', 'ACM_PROFILE_WORKSPACE');
-    return bindWorkspace(device, primary[0][0], cwd);
+    const auditProject = policy.acmProfiles?.[acmProfile]?.project;
+    requireThat(own(policy.projects, auditProject), '迁移 Profile 必须指向已登记的审计项目', 'ACM_PROFILE_WORKSPACE');
+    return bindWorkspace(device, auditProject, cwd);
   }
   requireThat(!inProjects(projectBoundaries({ workspaces: device.workspaces }), cwd),
     '工作区位于项目专属策略范围，不能使用无项目的设备授权取代', 'WORKSPACE_MISMATCH');

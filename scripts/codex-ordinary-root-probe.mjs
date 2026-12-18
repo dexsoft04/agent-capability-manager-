@@ -49,8 +49,8 @@ try {
   put(path.join(legacy, 'agents/notebook.toml'), 'name="notebook"\ndescription="Notebook participant fixture"\ndeveloper_instructions="Synthetic notebook participant."\n');
   const environment = root => ({ HOME: home, CODEX_HOME: root, PATH: process.env.PATH, TMPDIR: tmp, DISABLE_TELEMETRY: '1',
     GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' });
-  const device = { version: 1, platform: 'linux', roots: { 'skill-catalog': skills }, workspaces: { devops: [workspace] },
-    acmProfiles: { notebook: [workspace], devops: [workspace] } };
+  const device = { version: 1, platform: 'linux', roots: { 'skill-catalog': skills }, workspaces: { notebook: [workspace] },
+    acmProfiles: { notebook: [workspace] } };
   const spec = probeVersion(device, 'codex', { ambient: environment(ordinary), temp: tmp });
   assert.equal(spec.version, '0.178.0');
   const env = environment(ordinary);
@@ -81,7 +81,8 @@ try {
     child.on('close', () => {
       clearTimeout(timer);
       if (!results[2]?.skills || !results[3]?.hooks || results[2].errors.length || results[3].errors.length) reject(new Error(`Incomplete isolated catalog: ${JSON.stringify(Object.entries(results).map(([id, row]) => [id, row?.errors ?? row?.message]))} ${diagnostic}`));
-      else resolve({ skills: results[2].skills.filter(row => row.scope === 'user').map(row => [row.name, row.enabled, row.path]), hooks: results[3].hooks });
+      else resolve({ skills: results[2].skills.filter(row => row.scope === 'user').map(row => [row.name, row.enabled, row.path]),
+        fixtureRows: results[2].skills.filter(row => engineering.explicit.includes(row.name) || row.name === 'project-control'), hooks: results[3].hooks });
     });
     child.stdin.write([{ id: 1, method: 'initialize', params: { clientInfo: { name: 'acm-assembly-fixture', version: '1' }, capabilities: { experimentalApi: true } } },
       { method: 'initialized' }, { id: 2, method: 'skills/list', params: { cwds: [workspace], forceReload: true } },
@@ -129,8 +130,25 @@ try {
     assert.equal(launch.status, 0, launch.stderr);
     assert.equal(launch.stdout.trim(), 'codex-cli 0.178.0');
   }
+  const explicitId = engineering.explicit[0];
+  const projectSkills = path.join(workspace, '.agents/skills');
+  fs.mkdirSync(projectSkills, { recursive: true });
+  put(path.join(projectSkills, 'project-control/SKILL.md'), '---\nname: project-control\ndescription: Project discovery control.\n---\n');
+  fs.symlinkSync(path.join(skills, explicitId), path.join(projectSkills, explicitId), 'dir');
+  const withAlias = await inspect(env, []);
+  assert.ok(withAlias.fixtureRows.some(row => row.name === 'project-control' && row.scope === 'repo' && row.enabled));
+  const aliasRows = withAlias.fixtureRows.filter(row => row.name === explicitId).map(({ scope, enabled, path: discovered }) => ({ scope, enabled,
+    sameOrigin: fs.realpathSync(discovered) === path.join(skills, explicitId, 'SKILL.md') }));
+  assert.deepEqual(aliasRows, [{ scope: 'user', enabled: true, sameOrigin: true }]);
+  assert.deepEqual(render(env, []).index, baseIndex.index);
+  const engineeringDevice = { ...device, workspaces: { devops: [workspace] }, acmProfiles: { devops: [workspace] } };
+  const aliasPlan = prepare(policy, engineeringDevice, { ...ctx, acmProfile: 'devops' }, { ambient: env });
+  assert.deepEqual(aliasPlan.view.native.contract.sameOriginProjectAliases, [explicitId]);
+  assert.equal(aliasPlan.view.native.contract.skillsStatus, 'matched-static');
+  assert.throws(() => store.apply(aliasPlan), { code: 'PLAN_BLOCKED' });
   assert.deepEqual(digest(), before);
   console.log(JSON.stringify({ standardCliLaunch: 'real-local-version-only', installed: ids(engineering).length, skillIndexMatchesWithNativeProfile: true,
     needsEnable: changed.filter(id => from.has(id)).length, needsDisable: changed.filter(id => to.has(id)).length,
-    userGuidanceStillFromOrdinaryRoot: true, participantStillFromOrdinaryRoot: true, runtimeGate: named.view.native.contract.gate, modelCalls: 0 }));
+    userGuidanceStillFromOrdinaryRoot: true, participantStillFromOrdinaryRoot: true, sameOriginExplicitSkill: aliasRows,
+    runtimeGate: named.view.native.contract.gate, modelCalls: 0 }));
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }

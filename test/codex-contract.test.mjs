@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { nativeLaunchArgs } from '../core/native.mjs';
-import { prepare } from '../core/plan.mjs';
+import { availableAcmProfiles, prepare } from '../core/plan.mjs';
 import { resolveSelection } from '../core/config.mjs';
 import { run } from '../core/run.mjs';
 import { SessionStore } from '../core/store.mjs';
@@ -71,6 +71,37 @@ test('explicit audit policy cannot fall back to a generic profile or workspace g
   f.device.acmProfiles = { audit: [f.work] };
   assert.equal(prepare(f.policy, f.device, context, { ambient: f.ambient }).view.native.contract.id, 'business');
   assert.throws(() => prepare(f.policy, f.device, { ...context, role: 'default' }, { ambient: f.ambient }), { code: 'ACM_PROFILE_ROLE' });
+  const other = path.join(f.temp, 'other-project');
+  fs.mkdirSync(other);
+  f.policy.projects.other = {};
+  f.business.projects.push('other');
+  f.device.workspaces.other = [other];
+  f.device.acmProfiles.audit.push(other);
+  assert.throws(() => prepare(f.policy, f.device, { ...context, workspace: other }, { ambient: f.ambient }), { code: 'WORKSPACE_MISMATCH' });
+  assert.ok(!availableAcmProfiles(f.policy, f.device, other).length);
+});
+
+test('Codex audit counts explicit directory aliases once and rejects independent project sources or alias rules', linux, t => {
+  const f = setup(t);
+  const id = 'gameplay-e2e-testing';
+  const original = path.join(f.device.roots['skill-catalog'], id);
+  const projectSkills = path.join(f.work, '.agents/skills');
+  const alias = path.join(projectSkills, id);
+  fs.mkdirSync(projectSkills, { recursive: true });
+  fs.symlinkSync(original, alias, 'dir');
+  const matched = f.plan().view.native.contract;
+  assert.equal(matched.skillsStatus, 'matched-static');
+  assert.deepEqual(matched.sameOriginProjectAliases, [id]);
+  assert.deepEqual(matched.verified.explicit, f.business.explicit);
+  const config = path.join(f.codex, 'config.toml');
+  const originalConfig = fs.readFileSync(config, 'utf8');
+  fs.appendFileSync(config, `\n[[skills.config]]\npath=${JSON.stringify(path.join(alias, 'SKILL.md'))}\nenabled=false\n`);
+  assert.match(f.plan().view.issues.join(), /个人\/项目同名/);
+  fs.writeFileSync(config, originalConfig);
+  fs.renameSync(alias, path.join(f.temp, 'former-project-alias'));
+  fs.mkdirSync(alias);
+  fs.symlinkSync(path.join(original, 'SKILL.md'), path.join(alias, 'SKILL.md'));
+  assert.match(f.plan().view.issues.join(), /个人\/项目同名/);
 });
 
 test('Hooks, MCP and workflow state are explicit evidence, not a route around runtime approval', linux, async t => {

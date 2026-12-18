@@ -13,7 +13,7 @@
 
 ## 本地只读核对
 
-将共享合同和需要的 `profiles/*.toml` 同时复制到项目之外、仅操作者可写的本机配置根（目录权限 `0700`、文件 `0600`）。用[本机设备 TOML](../examples/devices/codex-entry-parity.linux.toml)登记 `[acmProfiles]` 工作区授权和 `workspaces` 和 `roots.skill-catalog`（包含选中技能文件夹的可信根），以及平台指导所需 `guidance` 根和人工批准值。保留已知旧目录为可引用资产，适用时，再经授权迁它们的物理位置。用下例预览，不运行项目代码或引擎：
+将共享合同和需要的 `profiles/*.toml` 复制到项目之外、仅操作者可写的本机配置根（目录权限 `0700`、文件权限 `0600`）。在本机设备 TOML 中登记 `[acmProfiles]` 的 Profile 工作区授权，并在 `[workspaces]` 中把同一规范目录归给该 Profile 所选的审计项目。两项登记必须同时匹配。通过 `roots.skill-catalog` 指向包含所选技能目录的可信根，平台指导使用 `roots.guidance` 和逐内容人工批准。用下例做只读预览。 [本机设备示例](../examples/devices/codex-entry-parity.linux.toml)
 
 ```sh
 node bin/acm.mjs preview --policy "$PRIVATE_ACM_DIR/config.toml" --device "$PRIVATE_ACM_DIR/device.toml" \
@@ -21,6 +21,8 @@ node bin/acm.mjs preview --policy "$PRIVATE_ACM_DIR/config.toml" --device "$PRIV
 ```
 
 `native.contract.skillsStatus: matched-static` 表示只读技能核对通过，不是所有能力已经运行验证。`native.contract.gate: blocked` 为真实替换门槛；CLI `apply` / `run` 和 Orca 启动命令不能越过。`native.contract` 区分 `configured-not-connected`、脚本名称/事件引用计数和 `file-present-not-executed`。这些字段不含命令、权限令牌、配置值或原文。不执行真实 Hook、Workflow、自定义 Agent、MCP 服务或真实插件。
+
+`native.contract.sameOriginProjectAliases` 列出已验证的显式技能目录别名。Codex 0.178.0 在项目技能发现开启时，对指向同一目录的个人与项目链接只保留一条有效目录记录，隐式索引保持一致。ACM 审计同时要求整个技能目录及 sidecar 同源，并拒绝别名路径上的独立状态规则。此处理只影响只读目录核对，原生加载仍由 Codex 决定。
 
 仅当需要把含非指令字段的 iZhangXin 输入拆开做演练，并已明确逐项盘点时：
 
