@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { AcmError, requireThat } from './config.mjs';
 import { contamination, engineArgs, engineEnvironment, probeVersion } from './adapters.mjs';
-import { bindWorkspace, prepare } from './plan.mjs';
+import { prepare, workspaceForSelection } from './plan.mjs';
 import { nativeLaunchArgs } from './native.mjs';
 import { SessionStore } from './store.mjs';
 
@@ -18,9 +18,9 @@ function processExit(spec, args, options) {
   });
 }
 
-export async function run(policy, device, context, { expect, auth = false, native = false, allowLimited = false, prompt, store = new SessionStore(), ambient = process.env } = {}) {
-  const { engine, project } = context;
-  const plan = prepare(policy, device, context, { ambient });
+export async function run(policy, device, context, { expect, auth = false, native = false, allowLimited = false, prompt, store = new SessionStore(), ambient = process.env, configRoot } = {}) {
+  const { engine } = context;
+  const plan = prepare(policy, device, context, { ambient, configRoot });
   requireThat(!plan.view.issues.length, `运行已拒绝：${plan.view.issues.join('；')}`, 'PLAN_BLOCKED');
   if (engine === 'codex') requireThat(!native, '普通 ACM Codex 不使用 --native；先检查旧指令是否已迁移，再用同一项目/角色运行', 'CODEX_MIGRATION');
   else requireThat(Boolean(plan.native) === native, 'Pi 已有环境必须显式传 --native；未登记原生绑定不允许使用 --native', 'NATIVE_OPT_IN');
@@ -31,16 +31,16 @@ export async function run(policy, device, context, { expect, auth = false, nativ
   engineArgs('', engine, plan.view.items, prompt); // Validate before executing even --version.
   const spec = probeVersion(device, engine, { ambient });
   requireThat(spec.compatible, `引擎版本 ${spec.version} 未验证（预期 ${spec.expected}）`, 'ENGINE_VERSION');
-  const verifiedPlan = prepare(policy, device, context, { ambient });
+  const verifiedPlan = prepare(policy, device, context, { ambient, configRoot });
   const session = store.apply(verifiedPlan, { expect: plan.view.digest });
   let unlock;
   try {
     unlock = store.lock(session.id);
     store.verify(session.id);
-    const cwd = bindWorkspace(device, project, context.workspace);
+    const cwd = workspaceForSelection(device, context);
     requireThat(cwd === plan.view.workspace, '启动前工作区改变', 'DISCOVERY_DRIFT');
     if (verifiedPlan.native) {
-      const final = prepare(policy, device, context, { ambient });
+      const final = prepare(policy, device, context, { ambient, configRoot });
       requireThat(!final.view.issues.length && final.view.digest === plan.view.digest,
         '启动前原生计划或发现源已改变；未运行引擎', 'DISCOVERY_DRIFT');
       return await processExit(spec, nativeLaunchArgs(session.directory, final, prompt), { cwd, env: { ...ambient, ...final.native.envOverrides } });

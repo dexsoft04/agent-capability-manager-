@@ -5,6 +5,8 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { AcmError, isCodexProfile, isLocalPath, requireThat, readConfig } from './config.mjs';
 import { codexBundled, instructionTargets } from './adapters.mjs';
+import { inspectCodexContract } from './codex-contract.mjs';
+import { inspectSkillRows } from './codex-skill-rules.mjs';
 
 const off = '；请保留原生入口';
 const absolute = (value) => isLocalPath(value, 'linux') && path.resolve(value) === value;
@@ -59,13 +61,13 @@ function findSkills() {
   return { list, scan };
 }
 const metadataScript = fileURLToPath(new URL('./codex-metadata.py', import.meta.url));
-const emptyToml = { skills: [], hasDeveloperInstructions: false };
+const emptyToml = { skills: [], hasDeveloperInstructions: false, mcp: {}, hookRefs: {}, hooksEnabled: null };
 const tomlString = (text) => JSON.stringify(text).replaceAll('\x7f', '\\u007f');
-function codexConfig(file) {
+function codexConfig(file, contract) {
   const st = stat(file, false);
   if (!st) return emptyToml;
   stop(st.isFile() && st.nlink === 1 && st.size <= 512 * 1024, 'Codex 默认配置必须为可读的独立普通文件；不跟读配置链接');
-  const result = spawnSync('/usr/bin/python3', ['-IBS', metadataScript, file], { cwd: '/', env: { PATH: '/usr/bin:/bin' },
+  const result = spawnSync('/usr/bin/python3', ['-IBS', metadataScript, file, ...(contract ? ['contract'] : [])], { cwd: '/', env: { PATH: '/usr/bin:/bin' },
     encoding: 'utf8', timeout: 1500, maxBuffer: 512 * 1024 });
   stop(result.status === 0, 'Codex 配置仅支持可验证的 TOML 技能路径/状态（需要 Python 3.11+）');
   const parsed = JSON.parse(result.stdout);
@@ -74,48 +76,55 @@ function codexConfig(file) {
     new Set(parsed.skills.map((row) => row.path)).size === parsed.skills.length, 'Codex 技能状态含不明确或重复路径');
   return parsed;
 }
-function explicitCodex(skill) {
+function implicitCodex(skill) {
   const file = path.join(path.dirname(skill.file), 'agents/openai.yaml');
   const s = stat(file);
-  if (!s && !stat(file, false)) return false;
+  if (!s && !stat(file, false)) return null;
   stop(s?.isFile() && s.size <= 8192, '无法核对 Codex Skill 的显式调用元数据');
   // The installed personal assets commonly use presentation metadata. Accept that simple
   // subset plus one Boolean policy; refuse flow YAML, merges, aliases and unknown layouts.
   const keys = new Set();
   const invalid = 'Codex Skill 的 agents/openai.yaml 不是已验证的简单策略';
-  let section, explicit = false;
+  let section, implicit = null;
   for (const line of fs.readFileSync(file, 'utf8').replaceAll('\r\n', '\n').split('\n')) {
     if (/^\s*(?:#.*)?$/.test(line)) continue;
     const heading = /^(interface|policy): *$/.exec(line);
     const version = /^version: +[0-9]+ *$/.test(line);
+    // Older installed sidecars may use presentation scalars at the root, without a policy.
+    const legacyLabel = /^(display_name|short_description|default_prompt): +(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^"'|>&*!\[{][^:]*?) *$/.exec(line);
     const entry = /^  ([a-z_]+): +(.+?) *$/.exec(line);
     if (heading || version) {
       section = heading?.[1] ?? 'version';
       stop(!keys.has(section), invalid);
       keys.add(section);
+    } else if (legacyLabel) {
+      stop(!keys.has(legacyLabel[1]), invalid);
+      section = undefined;
+      keys.add(legacyLabel[1]);
     } else if (entry && section === 'interface') {
       stop(!keys.has(`interface.${entry[1]}`) && /^(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^"'|>&*!\[{][^:]*?)$/.test(entry[2]), invalid);
       keys.add(`interface.${entry[1]}`);
     } else {
       stop(section === 'policy' && entry?.[1] === 'allow_implicit_invocation' && /^(?:true|false)$/.test(entry[2]) && !keys.has(entry[1]), invalid);
       keys.add(entry[1]);
-      explicit = entry[2] === 'false';
+      implicit = entry[2] === 'true';
     }
   }
-  return explicit;
+  return implicit;
 }
-function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile) {
+const explicitCodex = (skill) => implicitCodex(skill) === false;
+function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, contract, contractSourceOf, skillRows = []) {
   const config = path.join(root, 'config.toml');
-  const base = codexConfig(config);
+  const base = codexConfig(config, contract);
   addStamp(config);
   const named = profile ? path.join(root, `${profile}.config.toml`) : null;
   stop(!named || stat(named, false)?.isFile(), '找不到主动选择的 Codex 引擎配置文件；不退回默认入口');
-  const overlay = named ? codexConfig(named) : emptyToml;
+  const overlay = named ? codexConfig(named, contract) : emptyToml;
   if (named) addStamp(named);
   // No overwrite if another configuration layer might define either managed key.
   // An exact match for the user config in the ancestor walk is not a second layer.
   const layers = ['/etc/codex', ...dirs.map((dir) => path.join(dir, '.codex/config.toml')).filter((file) => file !== config)];
-  if (items.length || guidance) {
+  if (items.length || guidance || contract || skillRows.length) {
     stop(layers.every((file) => { addStamp(file); return !stat(file, false); }),
       'Codex 具有项目或系统配置层，不能证明技能或开发者指令叠加不覆盖保护');
   }
@@ -125,7 +134,7 @@ function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile) {
   // Codex 0.178 resolves the same skill path from the highest layer and preserves other layers' paths.
   const rules = [...new Map([...base.skills, ...overlay.skills].map((row) => [row.path, row])).values()];
   const developerInstructions = guidance ? 'acm-selected' : hasDeveloperInstructions ? 'native-unchanged' : 'none';
-  if (!items.length) return { args, matches: [], inventory: null, retainedRules: rules.length, developerInstructions };
+  if (!items.length && !contract && !skillRows.length) return { args, matches: [], inventory: null, retainedRules: rules.length, developerInstructions };
   const { list, scan } = findSkills();
   scan(path.join(home, '.agents/skills'), 'personal');
   scan(path.join(root, 'skills'), 'personal');
@@ -134,8 +143,11 @@ function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile) {
   dirs.forEach((dir) => scan(path.join(dir, '.agents/skills'), 'project'));
   scan(path.join(root, 'plugins/cache'), 'plugin');
   const facts = [...list.values()];
+  const byPath = inspectSkillRows(skillRows, { facts, rules, addStamp, contract, implicit: implicitCodex, real });
+  if (contract) return { args, matches: [], inventory: facts.length, retainedRules: rules.length, developerInstructions, skillConfig: byPath.observed,
+    contract: inspectCodexContract(contract, { facts, rules, sourceOf: contractSourceOf, root, addStamp, base, overlay, explicit: explicitCodex }) };
   const matches = [];
-  const delta = [];
+  const delta = byPath.delta;
   for (const item of items) {
     const enabled = item.mode !== 'disabled';
     const source = sourceOf(item.id, enabled);
@@ -168,7 +180,7 @@ function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile) {
     stop(Buffer.byteLength(override) < 100 * 1024, 'Codex 技能状态超过单个启动参数的安全长度');
     args.push('-c', override);
   }
-  return { args, matches, inventory: facts.length, retainedRules: rules.length, developerInstructions };
+  return { args, matches, inventory: facts.length, retainedRules: rules.length, developerInstructions, ...(skillRows.length ? { skillConfig: byPath.observed } : {}) };
 }
 function pi(root, home, dirs, items, guidance, addStamp) {
   const configFiles = [path.join(root, 'settings.json'), ...dirs.map((dir) => path.join(dir, '.pi/settings.json'))];
@@ -251,7 +263,7 @@ function piReuseDiagnostic(root, home, dirs, items, sourceOf) {
     truncated: dirs.length > scopedDirs.length || selected.length > requests.length, requests };
 }
 
-export function nativePlan(engine, binding, workspace, items, sourceOf, guidance, ambient = process.env, home = ambient.HOME, projectOwns = () => false, profile) {
+export function nativePlan(engine, binding, workspace, items, sourceOf, guidance, ambient = process.env, home = ambient.HOME, projectOwns = () => false, profile, contract, contractSourceOf, skillRows) {
   const view = { mode: engine === 'codex' ? 'codex-default' : 'native-overlay', status: 'blocked',
     ...(profile ? { engineOption: { profile } } : {}),
     guarantee: '不迁移状态、不替换原生技能根；实机配置未启动验证' };
@@ -278,11 +290,11 @@ export function nativePlan(engine, binding, workspace, items, sourceOf, guidance
     };
     const dirs = parentDirs(workspace);
     if (engine === 'pi' && items.some(({ mode }) => mode !== 'disabled')) view.reuse = piReuseDiagnostic(root, home, dirs, items, sourceOf);
-    const compiled = isCodex ? codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile) : pi(root, home, dirs, items, guidance, addStamp);
+    const compiled = isCodex ? codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, contract, contractSourceOf, skillRows) : pi(root, home, dirs, items, guidance, addStamp);
     const envOverrides = isCodex ? {} : { [variable]: root };
     const fingerprint = createHash('sha256').update(JSON.stringify([root, home, workspace, stamps, compiled])).digest('hex');
     const { args, ...inventory } = compiled;
-    return { view: { ...view, ...inventory, root, fingerprint, status: 'candidate' }, args, home, envOverrides, issues: [] };
+    return { view: { ...view, ...inventory, root, fingerprint, status: 'candidate' }, args, home, envOverrides, issues: inventory.contract?.issues ?? [] };
   } catch (error) {
     return { view, issues: [error instanceof AcmError ? error.message : `原生发现源不可读或不能可靠解析${off}`] };
   }

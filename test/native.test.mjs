@@ -5,6 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
+import { encodeToml } from '../core/config.mjs';
 import { nativeLaunchArgs } from '../core/native.mjs';
 import { prepare } from '../core/plan.mjs';
 import { SessionStore } from '../core/store.mjs';
@@ -101,7 +102,7 @@ test('Codex CLI 保持 HOME、认证环境及默认入口；可选 -p 和迁移�
     if (process.argv[2] === '--version') console.log('codex-cli 0.178.0');
     else console.log(JSON.stringify({ argv: process.argv.slice(2), root: process.env.CODEX_HOME || null, home: process.env.HOME, cwd: process.cwd(), inherited: process.env.ACM_TEST_ID }));`);
   f.device.engines.codex = { executable: process.execPath, nodeEntry: stub };
-  fs.writeFileSync(f.devicePath, JSON.stringify(f.device));
+  fs.writeFileSync(f.devicePath, encodeToml(f.device));
   const invoke = (action, extra = [], policyPath = f.policyPath) => spawnSync(process.execPath, [cli, action, '--policy', policyPath, '--device', f.devicePath,
     '--project', 'mcbeam', '--bot', 'terminal', '--engine', 'codex', '--role', 'reviewer', '--workspace', f.work, ...extra],
   { env: { ...f.ambient('codex'), ACM_TEST_ID: 'inherit-me' }, encoding: 'utf8', timeout: 4000 });
@@ -124,7 +125,7 @@ test('Codex CLI 保持 HOME、认证环境及默认入口；可选 -p 和迁移�
   assert.equal(JSON.parse(invoke('run', ['--profile=absent']).stderr).error.code, 'PLAN_BLOCKED');
   put(named, 'developer_instructions = "NATIVE_OPTION_PREEXISTS"');
   assert.match(invoke('run', ['-p', 'personal']).stderr, /不能安全追加/);
-  const projectPolicy = put(path.join(f.work, 'forged-policy.json'), JSON.stringify(f.policy));
+  const projectPolicy = put(path.join(f.work, 'forged-policy.toml'), encodeToml(f.policy));
   assert.equal(JSON.parse(invoke('preview', [], projectPolicy).stderr).error.code, 'CONFIG_TRUST');
   assert.deepEqual(fs.readdirSync(f.store.root), []);
 });
@@ -134,7 +135,7 @@ test('一次性平台指令迁移不暴露正文、不登记批准、不覆盖�
   const script = fileURLToPath(new URL('../scripts/stage-platform-guidance.py', import.meta.url));
   const base = path.join(f.temp, 'staged.md');
   const old = put(path.join(f.temp, 'input.toml'), 'developer_instructions = "SYNTHETIC_PRIVATE_GUIDANCE"\n');
-  const invoke = (source, target) => spawnSync('/usr/bin/python3', [script, source, target], { encoding: 'utf8', timeout: 3000 });
+  const invoke = (source, target, ...options) => spawnSync('/usr/bin/python3', [script, source, target, ...options], { encoding: 'utf8', timeout: 3000 });
   const ok = invoke(old, base);
   assert.equal(ok.status, 0, ok.stderr);
   assert.equal(JSON.parse(ok.stdout).approval, 'not-granted');
@@ -146,6 +147,12 @@ test('一次性平台指令迁移不暴露正文、不登记批准、不覆盖�
   assert.equal(blocked.status, 2);
   assert.match(blocked.stderr, /non-instruction fields/);
   assert.ok(!fs.existsSync(path.join(f.temp, 'not-written.md')));
+  const reviewedSplit = invoke(withTool, path.join(f.temp, 'split.md'), '--defer-mcp', 'fixture');
+  assert.equal(reviewedSplit.status, 0, reviewedSplit.stderr);
+  assert.equal(JSON.parse(reviewedSplit.stdout).migrationStatus, 'blocked-pending-tool');
+  assert.equal(JSON.parse(reviewedSplit.stdout).approval, 'not-granted');
+  assert.doesNotMatch(reviewedSplit.stdout, /SYNTHETIC_PRIVATE_GUIDANCE|example/);
+  assert.equal(invoke(withTool, path.join(f.temp, 'wrong-id.md'), '--defer-mcp', 'other').status, 2);
   assert.equal(fs.readFileSync(base, 'utf8'), 'SYNTHETIC_PRIVATE_GUIDANCE\n');
 });
 
@@ -226,7 +233,7 @@ test('独立 CLI 显式原生 opt-in、预览漂移、原生 argv/env 与自动�
     if (process.argv[2] === '--version') console.log('1.10.0');
     else console.log(JSON.stringify({ argv: process.argv.slice(2), root: process.env.PI_CODING_AGENT_DIR, home: process.env.HOME, cwd: process.cwd() }));`);
   f.device.engines.pi = { executable: process.execPath, nodeEntry: stub };
-  fs.writeFileSync(f.devicePath, JSON.stringify(f.device));
+  fs.writeFileSync(f.devicePath, encodeToml(f.device));
   const invoke = (...extra) => spawnSync(process.execPath, [cli, 'run', '--policy', f.policyPath, '--device', f.devicePath,
     '--project', 'mcbeam', '--bot', 'terminal', '--engine', 'pi', '--role', 'reviewer', '--workspace', f.work, ...extra],
   { env: f.ambient('pi'), encoding: 'utf8', timeout: 4000 });

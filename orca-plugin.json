@@ -12,8 +12,8 @@
     "panels": [{ "id": "manage", "title": "Agent 能力管理", "entry": "plugin/panel.tsx", "ui": "components", "icon": "blocks" }],
     "hooks": [{ "event": "agent.launch.before", "onError": "pass" }],
     "settings": [
-      { "key": "policyPath", "title": "共享策略 JSON 绝对路径", "type": "string", "default": "" },
-      { "key": "devicePath", "title": "本机设备 JSON 绝对路径", "type": "string", "default": "" },
+      { "key": "policyPath", "title": "共享 config.toml 绝对路径（可留空）", "type": "string", "default": "" },
+      { "key": "devicePath", "title": "本机 device.toml 绝对路径（可留空）", "type": "string", "default": "" },
       { "key": "nodePath", "title": "信任的 Node.js 22+ 可执行文件绝对路径", "type": "string", "default": "" },
       { "key": "launchEnabled", "title": "接管已绑定的本机启动（默认关闭）", "type": "boolean", "default": false },
       { "key": "inheritAuth", "title": "仅继承已接管引擎支持的 API key 环境变量（不读取登录文件）", "type": "boolean", "default": false }

@@ -1,0 +1,104 @@
+version = 1
+engines = ["codex"]
+roles = ["developer", "reviewer"]
+
+[registry]
+
+[registry.gameplay-e2e-testing]
+description = "Select the existing gameplay E2E evidence workflow."
+projects = ["mcbeam"]
+engines = ["codex"]
+
+[registry.gameplay-e2e-testing.source]
+root = "gameplay-skill"
+path = "gameplay-e2e-testing"
+kind = "legacy"
+
+[registry.project-plan-tracker]
+description = "Select the existing engineering plan workflow."
+projects = ["mcbeam", "zigo2048", "izhangxin"]
+engines = ["codex"]
+
+[registry.project-plan-tracker.source]
+root = "plan-skill"
+path = "project-plan-tracker"
+kind = "legacy"
+
+[registry.backend-plan-reviewer]
+description = "Review backend plans against repository evidence."
+projects = ["mcbeam", "zigo2048", "izhangxin"]
+engines = ["codex"]
+
+[registry.backend-plan-reviewer.source]
+root = "review-skill"
+path = "backend-plan-reviewer"
+kind = "legacy"
+
+[bots]
+
+[bots.terminal]
+
+[projects]
+
+[projects.mcbeam]
+gameplay-e2e-testing = "universal"
+project-plan-tracker = "universal"
+
+[projects.zigo2048]
+project-plan-tracker = "universal"
+
+[projects.izhangxin]
+project-plan-tracker = "universal"
+
+[roleSkills]
+
+[roleSkills.reviewer]
+backend-plan-reviewer = "universal"
+
+[instructions]
+
+[instructions.mcbeam-platform]
+requiresNative = true
+slot = "platform-guidance"
+
+[instructions.mcbeam-platform.source]
+root = "guidance"
+path = "mcbeam.md"
+kind = "personal"
+
+[instructions.mcbeam-platform.when]
+project = "mcbeam"
+engine = "codex"
+
+[instructions.zigo2048-platform]
+requiresNative = true
+slot = "platform-guidance"
+
+[instructions.zigo2048-platform.source]
+root = "guidance"
+path = "zigo2048.md"
+kind = "personal"
+
+[instructions.zigo2048-platform.when]
+project = "zigo2048"
+engine = "codex"
+
+[instructions.izhangxin-platform]
+requiresNative = true
+slot = "platform-guidance"
+
+[instructions.izhangxin-platform.source]
+root = "guidance"
+path = "izhangxin.md"
+kind = "personal"
+
+[instructions.izhangxin-platform.when]
+project = "izhangxin"
+engine = "codex"
+
+[tools]
+
+[tools.cls-mcp-server]
+kind = "native-mcp"
+project = "izhangxin"
+required = true

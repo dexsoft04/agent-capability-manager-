@@ -1,24 +1,25 @@
 #!/usr/bin/env node
 import path from 'node:path';
-import { AcmError, codexProfileOption, isCodexProfile, readConfig, requireThat, resolveSelection, validateDevice, validatePolicy } from '../core/config.mjs';
+import { AcmError, codexProfileOption, defaultPolicyPath, isCodexProfile, loadPolicy, readUserConfig, requireThat, resolveSelection, validateDevice } from '../core/config.mjs';
 import { compare, doctor, prepare, requireTrustedConfiguration } from '../core/plan.mjs';
 import { run } from '../core/run.mjs';
 import { SessionStore } from '../core/store.mjs';
 
 const usage = `Agent Capability Manager
-  acm registry --policy FILE
-  acm resolve --policy FILE --device FILE --project ID --bot ID --engine ID [--workspace DIR] [--simulate]
-  acm preview|doctor|diff|apply|run --policy FILE --device FILE --project ID --bot ID --engine ID [--workspace DIR] [--role ID]
+  acm registry [--policy FILE.toml]
+  acm resolve [--policy FILE.toml] [--device FILE.toml] --project ID --bot ID --engine ID [--workspace DIR] [--simulate]
+  acm preview|doctor|diff|apply|run [--policy FILE.toml] [--device FILE.toml] (--project ID | --acm-profile ID) --bot ID --engine ID [--workspace DIR] [--role ID]
   acm diff [selection flags] [--against SESSION]
   acm apply [selection flags] [--expect SHA256]
   acm run [selection flags] [--expect SHA256] [--native | --auth] [--allow-limited] [-- 'single prompt']
   acm rollback --session SESSION
 
-Codex 默认使用调用者普通入口和默认配置；可显式选用独立的引擎选项 -p/--profile NAME，它不参与 ACM 业务选择。
+ACM 默认加载配置根 config.toml、device.toml；--acm-profile NAME 才加载同目录 profiles/NAME.toml。
+Codex 使用调用者原生设置；显式 -p/--profile NAME 与 ACM Profile 独立。切换仅用于新启动。
 --native 只用于已登记的 Pi 试点；Codex 沿用调用者认证，不传 --auth。
 输出为 JSON（run 转交引擎终端输入/输出）。--simulate 只解析策略，不访问工作区或资产。
 `;
-const contextFlags = ['policy', 'device', 'project', 'bot', 'engine', 'workspace', 'role'];
+const contextFlags = ['policy', 'device', 'project', 'acm-profile', 'bot', 'engine', 'workspace', 'role'];
 const flags = Object.freeze({ registry: ['policy'], resolve: [...contextFlags, 'simulate', 'alias'], doctor: contextFlags, preview: contextFlags,
   diff: [...contextFlags, 'against'], apply: [...contextFlags, 'expect'], run: [...contextFlags, 'expect', 'auth', 'native', 'allow-limited'], rollback: ['session'] });
 const booleans = new Set(['simulate', 'auth', 'native', 'allow-limited']);
@@ -57,36 +58,40 @@ async function main() {
   const { action, opts, prompt } = parse(process.argv.slice(2));
   if (action === 'help') return console.log(usage.trimEnd());
   if (action === 'rollback') return output(new SessionStore().rollback(opts.session));
-  requireThat(opts.policy, '需要 --policy');
-  const policyPath = path.resolve(opts.policy);
-  const policy = validatePolicy(readConfig(policyPath, 'policy'));
+  const policyPath = opts.policy ? path.resolve(opts.policy) : defaultPolicyPath();
+  const { policy, profileFiles } = loadPolicy(policyPath, { profile: opts['acm-profile'], allProfiles: action === 'registry' });
   if (action === 'registry') return output({ registry: policy.registry, hooks: policy.hooks ?? {}, tools: policy.tools ?? {}, instructions: policy.instructions ?? {},
-    projects: Object.keys(policy.projects), bots: Object.keys(policy.bots ?? {}), roles: policy.roles ?? [] });
-  requireThat(opts.device && opts.project && opts.bot && opts.engine, '需要 --device、--project、--bot、--engine');
+    projects: Object.keys(policy.projects), bots: Object.keys(policy.bots ?? {}), roles: policy.roles ?? [],
+    ...(policy.codexContracts ? { codexContracts: Object.keys(policy.codexContracts) } : {}), acmProfiles: Object.keys(policy.acmProfiles ?? {}) });
+  requireThat(opts.bot && opts.engine && Boolean(opts.project) !== Boolean(opts['acm-profile']),
+    '需要 --bot、--engine，并且 --project / --acm-profile 恰选一个', 'ACM_PROFILE');
   if (opts.expect) requireThat(/^[a-f0-9]{64}$/.test(opts.expect), '--expect 需要预览中的 64 位 SHA-256');
-  const devicePath = path.resolve(opts.device);
-  const device = validateDevice(readConfig(devicePath, 'device'), policy, opts.simulate ? undefined : { platform: process.platform });
+  const devicePath = opts.device ? path.resolve(opts.device) : path.join(path.dirname(policyPath), 'device.toml');
+  const device = validateDevice(readUserConfig(devicePath, 'device'), policy, opts.simulate ? undefined : { platform: process.platform });
   requireThat(opts.simulate || !opts.alias, '--alias 仅用于模拟；本机真实工作区按规范路径匹配');
   requireThat(!opts.codexProfile || (opts.engine === 'codex' && !opts.simulate), '引擎 profile 仅用于本机 Codex，不参与业务模拟');
-  const context = { project: opts.project, bot: opts.bot, engine: opts.engine, role: opts.role ?? 'default', workspace: path.resolve(opts.workspace ?? process.cwd()), codexProfile: opts.codexProfile };
+  requireThat(!opts.simulate || !opts['acm-profile'], 'ACM Profile 需要核对当前工作区授权；请使用 preview', 'ACM_PROFILE_WORKSPACE');
+  const context = { project: opts.project, acmProfile: opts['acm-profile'], bot: opts.bot, engine: opts.engine, role: opts.role,
+    workspace: path.resolve(opts.workspace ?? process.cwd()), codexProfile: opts.codexProfile };
   if (opts.simulate) {
     const selection = resolveSelection(policy, device, { ...context, alias: opts.alias ?? null });
     output({ ...selection, simulation: true });
     if (selection.issues.length) process.exitCode = 2;
     return;
   }
-  if (opts.engine === 'codex') requireTrustedConfiguration(device, policyPath, devicePath);
+  if (opts.engine === 'codex') requireTrustedConfiguration(device, policyPath, devicePath, ...profileFiles);
+  const configRoot = path.dirname(policyPath);
   if (action === 'run') {
-    process.exitCode = await run(policy, device, context, { auth: opts.auth, native: opts.native, expect: opts.expect, allowLimited: opts['allow-limited'], prompt });
+    process.exitCode = await run(policy, device, context, { auth: opts.auth, native: opts.native, expect: opts.expect, allowLimited: opts['allow-limited'], prompt, configRoot });
     return;
   }
   if (action === 'doctor') {
-    const info = doctor(policy, device, context);
+    const info = doctor(policy, device, context, { configRoot });
     output(info);
     if (info.issues.length) process.exitCode = 2;
     return;
   }
-  const plan = prepare(policy, device, context);
+  const plan = prepare(policy, device, context, { configRoot });
   const store = ['apply', 'diff'].includes(action) ? new SessionStore() : null;
   if (action === 'apply') return output(store.apply(plan, { expect: opts.expect }));
   if (action === 'diff') output(compare(opts.against ? store.verify(opts.against) : null, plan.view));

@@ -1,0 +1,13 @@
+# Example placeholders only; the chosen skill must already be installed in native Codex.
+version = 1
+platform = "linux"
+
+[roots]
+library = "/example/trusted/Skills/personal"
+
+[workspaces]
+backend = ["/example/workspaces/backend"]
+
+[acmProfiles]
+# A copied profile is not listed here until the operator explicitly grants that workspace.
+without-example = ["/example/workspaces/backend"]

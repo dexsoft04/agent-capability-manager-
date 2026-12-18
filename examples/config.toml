@@ -1,0 +1,196 @@
+version = 1
+roles = ["developer", "reviewer"]
+
+[registry]
+
+[registry.repo-practices]
+description = "Review repository conventions before changing files."
+
+[registry.repo-practices.source]
+kind = "personal"
+root = "assets"
+path = "Skills/personal/repo-practices"
+
+[registry.gameplay-e2e-testing]
+description = "Review recorded gameplay tests and collect reproducible evidence."
+files = ["references/checklist.md"]
+projects = ["mcbeam"]
+requires = ["repo-practices"]
+
+[registry.gameplay-e2e-testing.source]
+kind = "personal"
+root = "assets"
+path = "Skills/personal/gameplay-e2e-testing"
+
+[registry.notebook-review]
+description = "Review local notebook structure and links before making edits."
+projects = ["notebook"]
+
+[registry.notebook-review.source]
+kind = "legacy"
+root = "assets"
+path = "Skills/active/notebook-review"
+
+[registry.film-index]
+description = "Index locally owned film notes without contacting external sources."
+projects = ["film"]
+platforms = ["linux", "darwin"]
+
+[registry.film-index.source]
+kind = "third-party"
+root = "assets"
+path = "Skills/third-party/film-index"
+
+[defaults]
+repo-practices = "universal"
+
+[platforms]
+
+[platforms.win32]
+notebook-review = "explicit"
+
+[bots]
+
+[bots.terminal]
+
+[bots.orca-reviewer]
+notebook-review = "explicit"
+
+[projects]
+
+[projects.mcbeam]
+gameplay-e2e-testing = "explicit"
+
+[projects.notebook]
+notebook-review = "explicit"
+
+[projects.film]
+film-index = "explicit"
+
+[instructions]
+
+[instructions.baseline]
+
+[instructions.baseline.source]
+kind = "personal"
+root = "assets"
+path = "Instructions/personal/baseline/AGENTS.md"
+
+[instructions.platform]
+
+[instructions.platform.source]
+kind = "personal"
+root = "assets"
+path = "Instructions/personal/platform/AGENTS.md"
+
+[instructions.platform.when]
+platform = "linux"
+
+[instructions.bot]
+
+[instructions.bot.source]
+kind = "personal"
+root = "assets"
+path = "Instructions/personal/bot/AGENTS.md"
+
+[instructions.bot.when]
+bot = "orca-reviewer"
+
+[instructions.project]
+
+[instructions.project.source]
+kind = "personal"
+root = "assets"
+path = "Instructions/personal/project/AGENTS.md"
+
+[instructions.project.when]
+project = "mcbeam"
+
+[instructions.workspace]
+
+[instructions.workspace.source]
+kind = "personal"
+root = "assets"
+path = "Instructions/personal/workspace/AGENTS.md"
+
+[instructions.workspace.when]
+workspace = "mcbeam-main"
+
+[instructions.developer]
+slot = "task-role"
+
+[instructions.developer.source]
+kind = "personal"
+root = "assets"
+path = "Instructions/personal/developer/AGENTS.md"
+
+[instructions.developer.when]
+role = "developer"
+
+[instructions.reviewer]
+slot = "task-role"
+
+[instructions.reviewer.source]
+kind = "personal"
+root = "assets"
+path = "Instructions/personal/reviewer/AGENTS.md"
+
+[instructions.reviewer.when]
+role = "reviewer"
+
+[instructions.engine]
+
+[instructions.engine.source]
+kind = "personal"
+root = "assets"
+path = "Instructions/personal/engine/AGENTS.md"
+
+[instructions.engine.when]
+engine = "pi"
+
+[instructions.device]
+
+[instructions.device.source]
+kind = "personal"
+root = "assets"
+path = "Instructions/personal/device/AGENTS.md"
+
+[instructions.device.when]
+device = "demo"
+
+[hooks]
+
+[hooks.launch-review]
+version = "1.0.0"
+surface = "orca"
+event = "agent.launch.before"
+scope = "workspace"
+order = 10
+profiles = [{ project = "mcbeam", bot = "orca-reviewer" }]
+approval = "manual"
+timeoutMs = 1200
+onFailure = "pass"
+required = false
+
+[hooks.launch-review.source]
+kind = "personal"
+root = "assets"
+path = "Hooks/personal/launch-review"
+
+[hooks.commit-reminder]
+version = "1.0.0"
+surface = "git"
+event = "pre-commit"
+scope = "repository"
+order = 20
+profiles = [{ project = "notebook" }]
+dependencies = ["external-linter"]
+approval = "manual"
+timeoutMs = 5000
+onFailure = "pass"
+required = false
+
+[hooks.commit-reminder.source]
+kind = "third-party"
+root = "assets"
+path = "Hooks/third-party/commit-reminder"

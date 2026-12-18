@@ -8,7 +8,8 @@ void test('panel previews the chosen role and offers a working stop control', as
     'acm.inspect': (input: any) => {
       requests.push(input)
       const base = { launchEnabled: host.data().settings.launchEnabled, registry: [], hooks: [], instructions: [],
-        projects: ['mcbeam'], bots: ['terminal'], roles: ['default', 'reviewer'], workspaceId: 'fixture' }
+        projects: ['mcbeam'], bots: ['terminal'], roles: ['default', 'reviewer'], workspaceId: 'fixture',
+        acmProfiles: [{ id: 'review-env', roles: ['reviewer'], defaultRole: 'reviewer' }] }
       if (input.action === 'registry') return base
       return { ...base, view: { context: input, items: [{ id: 'gameplay-e2e-testing', mode: 'explicit', origin: 'project' }],
         digest: 'fixture', issues: [], limitations: [], pollution: [], hooks: [], instructions: [] } }
@@ -21,6 +22,15 @@ void test('panel previews the chosen role and offers a working stop control', as
     await view.press({ text: '预览' })
     assert.equal(requests.at(-1)?.role, 'reviewer')
     assert.ok(view.find({ text: 'gameplay-e2e-testing · 显式 · project' }))
+    await view.select({ label: '引擎' }, 'codex')
+    await view.select({ label: 'ACM Profile（仅新启动）' }, 'review-env')
+    await view.press({ text: '预览' })
+    assert.equal(requests.at(-1)?.acmProfile, 'review-env')
+    assert.equal(requests.at(-1)?.project, undefined)
+    assert.equal(requests.at(-1)?.role, 'reviewer')
+    await view.select({ label: 'ACM Profile（仅新启动）' }, '@shared')
+    await view.press({ text: '预览' })
+    assert.equal(requests.at(-1)?.acmProfile, undefined)
     await view.press({ text: '关闭接管' })
     assert.equal(host.data().settings.launchEnabled, false)
     assert.deepEqual(view.errors, [])

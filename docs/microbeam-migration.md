@@ -1,4 +1,6 @@
-# 迁移 Codex 的旧业务选择
+# 上轮 Codex 窄试点：平台指导迁移
+
+此页只描述历史三项技能试点；当前完整目录核对见 [Codex 等价合同](codex-entry-parity.md)。这里的 Python 指令暂存方法仍通用。
 
 ACM 用登记的工作区、项目、设备平台和角色选业务能力。默认启动普通 Codex，项目不会选择另一份用户状态或覆盖配置。个人显式传入 `-p` / `--profile` 仍是 Codex 的独立功能：它不决定 ACM 业务范围，也不是迁移的前提。不要删除旧配置或改变原生登录、会话、记忆、权限、Hook 信任或官方插件来消除报错。
 
@@ -14,40 +16,42 @@ ACM 用登记的工作区、项目、设备平台和角色选业务能力。默�
 
 ## 在独立私有暂存目录演练（不修改旧配置）
 
-1. 新建自己的私有目录，复制本仓 [ACM 平台迁移策略](../policies/codex-platform-migration.json) 到其中，并保留 `0600` 权限。策略和设备必须由操作者在受管工作区及其 Git 根之外配置，不能由项目提供。方案仅包含已登记的后端业务技能，**不是 107/13 项旧技能集合的完整映射**。
+1. 新建自己的私有目录，复制本仓 [ACM 平台迁移策略](../policies/codex-platform-migration.toml) 到其中，并保留 `0600` 权限。策略和设备必须由操作者在受管工作区及其 Git 根之外配置，不能由项目提供。方案仅包含已登记的后端业务技能，**不是 107/13 项旧技能集合的完整映射**。
 2. 明确用哪一份现有私有指令作基线。下面只迁移确认只有 `developer_instructions` 的旧平台层：不读任何登录/记忆资料，不修改输入，不生成引擎配置。脚本只输出摘要与长度，遇到其他字段退出且不落文件。
 
 ```sh
 D=$(mktemp -d)
-install -m 600 policies/codex-platform-migration.json "$D/policy.json"
+install -m 600 policies/codex-platform-migration.toml "$D/config.toml"
 mkdir -m 700 "$D/guidance"
 # OLD_MCB / OLD_ZIGO 由操作者填为已核实的本机旧输入文件路径；仅此一次。
 python3 scripts/stage-platform-guidance.py "$OLD_MCB" "$D/guidance/mcbeam.md"
 python3 scripts/stage-platform-guidance.py "$OLD_ZIGO" "$D/guidance/zigo2048.md"
 ```
 
-3. 在 `$D/device.json` 登记实际工作区、资产目录和逐内容批准。下例中的占位符必须替换；每个技能根指向含对应技能文件夹的真实目录。优先 `personal` / `third-party` 稳定目录；实际只有旧目录时可显式映射到现有个人原件，启动不扫描旧业务分组。Codex 只复用同名、已安装、身份可验证的个人原件，不能强行装入、改成隐式或重新启用已经禁用的技能。需修正策略时，核对实际状态，不解除原生保护。
+3. 在 `$D/device.toml` 登记实际工作区、资产目录和逐内容批准。下例中的占位符必须替换；每个技能根指向含对应技能文件夹的真实目录。优先 `personal` / `third-party` 稳定目录；实际只有旧目录时可显式映射到现有个人原件，启动不扫描旧业务分组。Codex 只复用同名、已安装、身份可验证的个人原件，不能强行装入、改成隐式或重新启用已经禁用的技能。需修正策略时，核对实际状态，不解除原生保护。
 
-```json
-{
-  "version": 1, "platform": "linux",
-  "workspaces": { "mcbeam": ["<actual-worktree>"] },
-  "roots": {
-    "guidance": "<private-staging-guidance-directory>",
-    "gameplay-skill": "<trusted-gameplay-skill-parent>",
-    "review-skill": "<trusted-review-skill-parent>",
-    "plan-skill": "<trusted-plan-skill-parent>"
-  },
-  "instructionApprovals": {}
-}
+```toml
+version = 1
+platform = "linux"
+
+[workspaces]
+mcbeam = ["/example/worktrees/actual"]
+
+[roots]
+guidance = "/example/private/staging"
+gameplay-skill = "/example/trusted/gameplay-skill-parent"
+review-skill = "/example/trusted/review-skill-parent"
+plan-skill = "/example/trusted/plan-skill-parent"
+
+[instructionApprovals]
 ```
 
-4. `chmod 600 "$D/device.json"`；先 `preview`，审阅独立原件并人工填写对应 `instructionApprovals` 摘要，再预览。两个角色分别检查；`developerInstructions: acm-selected` 仅是通过配置检查的计划，不代表当前模型已看到。
+4. `chmod 600 "$D/device.toml"`；先 `preview`，审阅独立原件并人工填写对应 `instructionApprovals` 摘要，再预览。两个角色分别检查；`developerInstructions: acm-selected` 仅是通过配置检查的计划，不代表当前模型已看到。
 
 ```sh
 acm_platform() {
   action=$1; shift
-  node bin/acm.mjs "$action" --policy "$D/policy.json" --device "$D/device.json" \
+  node bin/acm.mjs "$action" --policy "$D/config.toml" --device "$D/device.toml" \
     --project mcbeam --bot terminal --engine codex --workspace "$WORKTREE" "$@"
 }
 acm_platform preview --role developer

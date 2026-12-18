@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { readConfig } from '../core/config.mjs';
+import { encodeToml, readUserConfig } from '../core/config.mjs';
 import { demo } from './demo.mjs';
 
 const skill = (id, body = 'Synthetic pilot fixture; no tools or model required.') => `---\nname: ${id}\ndescription: Offline discovery marker for ${id}.\n---\n${body}\n`;
@@ -14,7 +14,7 @@ export function put(file, data) {
 
 export function nativeFixture(temp = fs.mkdtempSync(path.join(os.tmpdir(), 'acm-native-fixture-'))) {
   const f = demo(temp), device = f.config;
-  const policy = readConfig(f.policyPath, 'policy');
+  const policy = readUserConfig(f.policyPath, 'policy');
   const home = path.join(temp, 'home');
   const codex = path.join(home, '.codex');
   const pi = path.join(home, '.pi/agent');
@@ -51,8 +51,8 @@ export function nativeFixture(temp = fs.mkdtempSync(path.join(os.tmpdir(), 'acm-
   policy.projects.mcbeam['gameplay-e2e-testing'] = 'disabled';
   policy.roleSkills = { developer: { 'gameplay-e2e-testing': 'disabled' } };
   policy.workspaceSkills = { 'mcbeam-main': { 'gameplay-e2e-testing': 'explicit' } };
-  fs.writeFileSync(f.policyPath, JSON.stringify(policy));
-  fs.writeFileSync(f.devicePath, JSON.stringify(device));
+  fs.writeFileSync(f.policyPath, encodeToml(policy));
+  fs.writeFileSync(f.devicePath, encodeToml(device));
   const ambient = (engine) => ({ HOME: engine === 'pi' ? piHome : home, PATH: process.env.PATH, TMPDIR: temp, XDG_CONFIG_HOME: path.join(temp, 'xdg-config'),
     XDG_DATA_HOME: path.join(temp, 'xdg-data'), XDG_CACHE_HOME: path.join(temp, 'xdg-cache'), XDG_STATE_HOME: path.join(temp, 'xdg-state'),
     PI_OFFLINE: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' });

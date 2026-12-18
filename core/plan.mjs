@@ -47,6 +47,26 @@ export function bindWorkspace(device, project, workspace) {
   return cwd;
 }
 
+export function workspaceForSelection(device, { project, acmProfile, workspace }) {
+  if (acmProfile === undefined) return bindWorkspace(device, project, workspace);
+  const cwd = canonicalDirectory(workspace, '工作区');
+  const exact = (candidate) => {
+    try { return path.relative(canonicalDirectory(candidate, '已登记工作区'), cwd) === ''; } catch { return false; }
+  };
+  const primary = Object.entries(device.workspaces).filter(([, entries]) => entries.some(exact));
+  requireThat(primary.length === 1, 'ACM Profile 需要一个已登记且归属唯一的真实工作区', 'ACM_PROFILE_WORKSPACE');
+  requireThat(own(device.acmProfiles, acmProfile) && device.acmProfiles[acmProfile].some(exact),
+    '当前工作区未获准启动此 ACM Profile', 'ACM_PROFILE_WORKSPACE');
+  return bindWorkspace(device, primary[0][0], cwd);
+}
+
+export function availableAcmProfiles(policy, device, workspace) {
+  return Object.entries(policy.acmProfiles ?? {}).flatMap(([id, profile]) => {
+    try { workspaceForSelection(device, { acmProfile: id, workspace }); } catch { return []; }
+    return [{ id, roles: profile.roles ?? ['default', ...(policy.roles ?? [])], defaultRole: profile.defaultRole ?? 'default' }];
+  });
+}
+
 function readAsset(base, relative) {
   const segments = relative.split('/');
   let current = base;
@@ -256,16 +276,55 @@ function composeInstructions(selection, device, workspace, projectRoots, nativeH
   return result;
 }
 
-export function prepare(policy, device, context, { ambient, home } = {}) {
+function skillPaths(config, device, projectOwns, engine, items, acmProfile, configRoot) {
+  if (!config.shared.length && !config.profile.length) return [];
+  requireThat(engine === 'codex' && !items.length, 'Codex skills.config 不与旧 registry 选择模式同时使用', 'SKILL_CONFIG');
+  const composed = new Map();
+  for (const [rows, origin] of [[config.shared, 'config.toml'], [config.profile, `profiles/${acmProfile}.toml`]]) {
+    const layer = new Set();
+    for (const row of rows) {
+      let file, anchor;
+      if (path.isAbsolute(row.path)) file = path.normalize(row.path);
+      else if (row.path.startsWith('@')) {
+        const [root, ...relative] = row.path.slice(1).split('/');
+        requireThat(relative.length > 0 && own(device.roots, root), 'skills.config 的 @根 ID 必须引用已登记设备资产根', 'SKILL_CONFIG');
+        anchor = canonicalDirectory(device.roots[root], '技能资产根');
+        file = path.join(anchor, ...relative);
+        requireThat(!projectOwns(path.resolve(device.roots[root], ...relative)), 'skills.config 不得来自项目', 'SKILL_CONFIG');
+      } else {
+        anchor = canonicalDirectory(configRoot, 'ACM 共用配置根');
+        file = path.join(anchor, row.path);
+      }
+      let canonical;
+      try {
+        canonical = fs.realpathSync(file);
+        const info = fs.statSync(canonical);
+        requireThat(info.isFile() && info.size <= maxFile, 'skills.config 不是可核验的 SKILL.md', 'SKILL_CONFIG');
+      } catch (error) {
+        if (error instanceof AcmError) throw error;
+        throw new AcmError('SKILL_CONFIG', 'skills.config 路径缺失或不可读取；不会新装技能');
+      }
+      requireThat(!anchor || inProjects([anchor], canonical), 'skills.config 链接越出可信根；外部原件用独立设备映射', 'SKILL_CONFIG');
+      requireThat(!projectOwns(file) && !projectOwns(canonical), 'skills.config 不得来自项目', 'SKILL_CONFIG');
+      requireThat(!layer.has(canonical), `skills.config 在 ${origin} 重复指向同一规范化原件`, 'SKILL_CONFIG_DUPLICATE');
+      layer.add(canonical);
+      composed.set(canonical, { path: file, canonical, enabled: row.enabled, origin });
+    }
+  }
+  return [...composed.values()];
+}
+
+export function prepare(policy, device, context, { ambient, home, configRoot } = {}) {
   // Validate the device before interpreting local path data.
   resolveSelection(policy, device, { ...context, alias: null, platform: process.platform });
-  const workspace = bindWorkspace(device, context.project, context.workspace);
+  const workspace = workspaceForSelection(device, context);
   const selection = resolveSelection(policy, device, { ...context, alias: workspaceAlias(device, workspace), platform: process.platform });
-  const binding = device.native?.[context.project]?.[context.engine];
+  const binding = device.native?.[selection.context.project]?.[context.engine];
   const isCodex = context.engine === 'codex';
   const preserving = isCodex || Boolean(binding);
   const projectRoots = projectBoundaries(device);
   const projectOwns = (file) => inProjects(projectRoots, file);
+  const skillRows = skillPaths(selection.skillConfig, device, projectOwns, context.engine, selection.items, context.acmProfile, configRoot);
   const { contents, roots, issues } = filesFor(policy, device, selection, preserving);
   const environment = ambient ?? process.env;
   const codexRoot = environment.CODEX_HOME ?? path.join(home ?? environment.HOME ?? '/', '.codex');
@@ -289,8 +348,18 @@ export function prepare(policy, device, context, { ambient, home } = {}) {
     } catch (error) { if (!enabled && error.code === 'ENOENT') return null; throw error; }
     return full;
   };
+  let contractRoot;
+  const contractSourceOf = (id) => {
+    const root = selection.codexContract.sourceRoot;
+    requireThat(own(device.roots, root), '缺少旧选择集的可信原件根');
+    contractRoot ??= canonicalDirectory(device.roots[root], '合同技能资产根');
+    const relative = `${id}/SKILL.md`, file = path.join(contractRoot, relative);
+    requireThat(!projectOwns(file) && !projectOwns(path.resolve(device.roots[root], relative)), '合同技能不能来自受管项目');
+    readAsset(contractRoot, relative);
+    return file;
+  };
   const native = preserving ? nativePlan(context.engine, binding, workspace, selection.items, sourceOf,
-    instruction.target && instruction.target !== instructionPreview, ambient, home, projectOwns, context.codexProfile) : null;
+    instruction.target && instruction.target !== instructionPreview, ambient, home, projectOwns, context.codexProfile, selection.codexContract, contractSourceOf, skillRows) : null;
   const pollution = native ? [] : contamination(context.engine, workspace, ambient, home);
   const { version, explicit, limitations } = adapterInfo(context.engine);
   const files = [...contents].map(([name, bytes]) => ({ name, sha256: hash(bytes), bytes: bytes.length })).sort((a, b) => a.name.localeCompare(b.name, 'en'));
@@ -323,9 +392,9 @@ export function prepare(policy, device, context, { ambient, home } = {}) {
   const snapshot = { ...selection, hooks, instructions, workspace, files, issues: blocks, pollution, official, ...(native ? { native: { ...native.view, status: blocks.length ? 'blocked' : native.view.status } } : {}),
     limitations: [...limitations, ...instruction.limitations], version, explicit };
   // Digest binds generated bytes and effective selections; pollution is checked afresh separately.
-  const digest = hash(JSON.stringify({ context: selection.context, workspace, items: selection.items, hooks, tools: selection.tools, instructions, files, version, native: snapshot.native }));
+  const digest = hash(JSON.stringify({ context: selection.context, workspace, items: selection.items, hooks, tools: selection.tools, skillConfig: selection.skillConfig, instructions, files, version, native: snapshot.native, codexContract: selection.codexContract }));
   const nativeRoots = native?.envOverrides ? [native.view.root, canonicalDirectory(native.home, '原生 HOME')] : [];
-  return { view: { ...snapshot, digest }, contents, native, roots: [...new Set([...roots, ...instruction.roots, ...nativeRoots])] };
+  return { view: { ...snapshot, digest }, contents, native, roots: [...new Set([...roots, ...instruction.roots, ...nativeRoots, ...(contractRoot ? [contractRoot] : [])])] };
 }
 
 export function doctor(policy, device, context, options) {

@@ -1,0 +1,26 @@
+# Example only: copy privately and replace placeholders; no real account or approval.
+version = 1
+platform = "win32"
+id = "demo"
+
+[roots]
+assets = "C:\\Users\\demo\\AppData\\Local\\Temp\\acm-fixture-win\\assets"
+
+[workspaces]
+mcbeam = ["C:\\Users\\demo\\AppData\\Local\\Temp\\acm-fixture-win\\microbeam"]
+notebook = ["C:\\Users\\demo\\AppData\\Local\\Temp\\acm-fixture-win\\notebook"]
+film = ["C:\\Users\\demo\\AppData\\Local\\Temp\\acm-fixture-win\\film"]
+
+[engines]
+
+[orca]
+
+[orca.example-workspace-id]
+workspace = "C:\\Users\\demo\\AppData\\Local\\Temp\\acm-fixture-win\\microbeam"
+project = "mcbeam"
+bot = "orca-reviewer"
+engines = ["codex", "pi"]
+role = "reviewer"
+
+[aliases]
+mcbeam-main = "C:\\Users\\demo\\AppData\\Local\\Temp\\acm-fixture-win\\microbeam"

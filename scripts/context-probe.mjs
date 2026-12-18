@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { probeVersion } from '../core/adapters.mjs';
 import { nativeLaunchArgs } from '../core/native.mjs';
+import { readUserConfig } from '../core/config.mjs';
 import { hash, normalizedInstruction, prepare } from '../core/plan.mjs';
 import { SessionStore } from '../core/store.mjs';
 import { nativeFixture, put } from './native-fixture.mjs';
@@ -40,7 +42,7 @@ try {
     assert.equal(r.status, 0, 'isolated renderer failed');
     try { return JSON.parse(r.stdout); } catch { throw new Error('isolated renderer did not return JSON'); }
   };
-  const migration = JSON.parse(fs.readFileSync(new URL('../policies/codex-platform-migration.json', import.meta.url), 'utf8'));
+  const migration = readUserConfig(fileURLToPath(new URL('../policies/codex-platform-migration.toml', import.meta.url)), 'policy');
   const roots = { ...f.device.roots };
   // Use the real role/project selections with synthetic, same-ID skill metadata, not private skill bodies.
   fs.unlinkSync(path.join(f.home, '.agents/skills/gameplay-e2e-testing/agents/openai.yaml'));

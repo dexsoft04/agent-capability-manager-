@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { encodeToml, readUserConfig } from '../core/config.mjs';
 import { hash, normalizedInstruction } from '../core/plan.mjs';
 
 const example = fileURLToPath(new URL('../examples/', import.meta.url));
@@ -15,16 +16,16 @@ export function demo(parent = os.tmpdir()) {
     fs.mkdirSync(dir);
     workspaces[project] = [dir];
   }
-  const policyPath = path.join(root, 'policy.json');
-  const devicePath = path.join(root, 'demo.device.local.json');
-  fs.writeFileSync(policyPath, fs.readFileSync(path.join(example, 'policy.json')), { mode: 0o600 });
-  const known = JSON.parse(fs.readFileSync(policyPath, 'utf8')).instructions;
+  const policyPath = path.join(root, 'config.toml');
+  const devicePath = path.join(root, 'device.toml');
+  fs.writeFileSync(policyPath, fs.readFileSync(path.join(example, 'config.toml')), { mode: 0o600 });
+  const known = readUserConfig(policyPath, 'policy').instructions;
   // These are the repository's known synthetic fixtures. Never auto-approve real asset changes this way.
   const instructionApprovals = Object.fromEntries(Object.entries(known).map(([id, { source }]) =>
     [id, hash(normalizedInstruction(fs.readFileSync(path.join(assets, source.path))))]));
   const config = { version: 1, id: 'demo', platform: process.platform, roots: { assets }, workspaces, engines: {}, orca: {},
     aliases: { 'mcbeam-main': workspaces.mcbeam[0] }, instructionApprovals };
-  fs.writeFileSync(devicePath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
+  fs.writeFileSync(devicePath, encodeToml(config), { mode: 0o600 });
   return { root, policyPath, devicePath, workspaces, config };
 }
 

@@ -2,15 +2,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readConfig, requireThat, validateDevice } from '../core/config.mjs';
+import { readUserConfig, requireThat, validateDevice } from '../core/config.mjs';
 import { prepare, requireTrustedConfiguration } from '../core/plan.mjs';
 
 // Uses locally supplied, already-reviewed device files and workspace registrations.
 // Only filesystem metadata/allowlisted sources are inspected; no engine, account, or project code is run.
-const policy = readConfig(fileURLToPath(new URL('../policies/codex-platform-migration.json', import.meta.url)), 'policy');
+const policy = readUserConfig(fileURLToPath(new URL('../policies/codex-platform-migration.toml', import.meta.url)), 'policy');
 const [localDevice] = process.argv.slice(2);
-requireThat(localDevice && path.isAbsolute(localDevice), 'Usage: node scripts/native-metadata.mjs /absolute/local-device.json');
-const device = validateDevice(readConfig(localDevice, 'device'), policy, { platform: process.platform });
+requireThat(localDevice && path.isAbsolute(localDevice), 'Usage: node scripts/native-metadata.mjs /absolute/local-device.toml');
+const device = validateDevice(readUserConfig(localDevice, 'device'), policy, { platform: process.platform });
 requireTrustedConfiguration(device, localDevice);
 const ambient = { HOME: os.homedir(), ...(process.env.CODEX_HOME === undefined ? {} : { CODEX_HOME: process.env.CODEX_HOME }) };
 for (const [project, workspaces] of Object.entries(device.workspaces)) {

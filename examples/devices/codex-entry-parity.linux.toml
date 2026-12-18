@@ -1,0 +1,31 @@
+# Example only: copy privately and replace placeholders; no real account or approval.
+version = 1
+platform = "linux"
+
+[roots]
+skill-catalog = "/example/trusted/skill-assets"
+guidance = "/example/operator-only/platform-guidance"
+
+[workspaces]
+devops = ["/example/workspaces/engineering"]
+notebook = ["/example/workspaces/notebook"]
+mcbeam = ["/example/workspaces/mcbeam"]
+zigo2048 = ["/example/workspaces/zigo2048"]
+izhangxin = ["/example/workspaces/izhangxin"]
+
+[instructionApprovals]
+
+[orca]
+
+[orca."workspace:example-mcbeam-review"]
+workspace = "/example/workspaces/mcbeam"
+project = "mcbeam"
+bot = "terminal"
+engines = ["codex"]
+role = "reviewer"
+
+[acmProfiles]
+devops = ["/example/workspaces/engineering"]
+notebook = ["/example/workspaces/notebook"]
+mcbeam = ["/example/workspaces/mcbeam"]
+zigo2048 = ["/example/workspaces/zigo2048"]

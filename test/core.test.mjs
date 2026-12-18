@@ -5,7 +5,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { isLocalPath, readConfig, resolveSelection, validatePolicy } from '../core/config.mjs';
+import { encodeToml, isLocalPath, readConfig, readUserConfig, resolveSelection, validatePolicy } from '../core/config.mjs';
 import { adapterInfo, engineArgs, engineEnvironment, probeVersion } from '../core/adapters.mjs';
 import { bindWorkspace, compare, doctor, prepare } from '../core/plan.mjs';
 import { SessionStore } from '../core/store.mjs';
@@ -13,7 +13,7 @@ import { demo } from '../scripts/demo.mjs';
 
 const rootDir = fileURLToPath(new URL('../', import.meta.url));
 const cli = path.join(rootDir, 'bin/acm.mjs');
-const shared = () => readConfig(path.join(rootDir, 'examples/policy.json'), 'policy');
+const shared = () => readUserConfig(path.join(rootDir, 'examples/config.toml'), 'policy');
 const modes = (result) => Object.fromEntries(result.items.map((x) => [x.id, x.mode]));
 function fixture(t, engine = 'pi', project = 'mcbeam') {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'acm-tests-'));
@@ -22,7 +22,7 @@ function fixture(t, engine = 'pi', project = 'mcbeam') {
   const home = fs.mkdtempSync(path.join(temp, 'home-'));
   const ambient = { PATH: process.env.PATH, HOME: home, USERPROFILE: home, TMPDIR: temp, TMP: temp, TEMP: temp,
     ...(process.platform === 'win32' ? { SYSTEMROOT: process.env.SYSTEMROOT, WINDIR: process.env.WINDIR } : {}) };
-  const policy = readConfig(example.policyPath, 'policy');
+  const policy = readUserConfig(example.policyPath, 'policy');
   const device = example.config;
   const context = { engine, project, bot: 'terminal', workspace: example.workspaces[project][0] };
   const plan = (other = context) => prepare(policy, device, other, { ambient, home });
@@ -31,7 +31,7 @@ function fixture(t, engine = 'pi', project = 'mcbeam') {
 
 for (const platform of ['linux', 'darwin', 'win32']) test(`${platform}: 模拟平台作用域、独立来源和 mcbeam 专属技能`, () => {
   const policy = shared();
-  const device = readConfig(path.join(rootDir, `examples/devices/${platform}.json`), 'device');
+  const device = readUserConfig(path.join(rootDir, `examples/devices/${platform}.toml`), 'device');
   const selection = (project) => resolveSelection(policy, device, { project, engine: 'codex', bot: 'terminal' });
   assert.equal(modes(selection('mcbeam'))['gameplay-e2e-testing'], 'explicit');
   assert.equal(modes(selection('notebook'))['gameplay-e2e-testing'], 'disabled');
@@ -335,7 +335,7 @@ test('独立 run 使用真实 argv/cwd/env 边界；引擎退出后清理（假�
   const stub = path.join(f.root, 'fake-pi.mjs');
   fs.writeFileSync(stub, `if(process.argv[2]==='--version') console.log('1.10.0'); else console.log(JSON.stringify({ args:process.argv.slice(2), cwd:process.cwd(), home:process.env.HOME, inherited:!!process.env.OPENAI_API_KEY, ambient:!!process.env.CLAUDE_CONFIG_DIR }));`);
   f.device.engines.pi = { executable: process.execPath, nodeEntry: stub };
-  fs.writeFileSync(f.devicePath, JSON.stringify(f.device));
+  fs.writeFileSync(f.devicePath, encodeToml(f.device));
   f.ambient.OPENAI_API_KEY = 'test-value-not-a-secret';
   f.ambient.CLAUDE_CONFIG_DIR = '/must-not-inherit';
   const result = spawnSync(process.execPath, command(f, 'run', '--', 'literal $(not a shell)'), { env: f.ambient, encoding: 'utf8', timeout: 5000 });

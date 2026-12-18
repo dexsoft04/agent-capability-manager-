@@ -1,64 +1,36 @@
 # Agent Capability Manager（ACM）
 
-独立 CLI 和可选的 Orca 管理面板。ACM 按工作区和任务装配技能与指令，把生成物放进每次启动独有的目录；不安装上游资产、不编辑项目配置。需要 Node.js 22+，无 npm 依赖；不需要先安装 Orca。
+ACM 在**新启动**时按工作区和任务选择业务能力。Codex 仍使用调用者的原生账号、登录、默认配置、权限和发现规则。ACM 不编辑项目规则、不安装技能、不更换用户状态根。独立 CLI 不要求安装 Orca；本机实测 Node.js 22+、Python 3.11+（`tomllib`）、Linux Codex 0.178.0。
 
-**Codex 默认走普通入口**：账号和安全设置仍由 Codex 管理；ACM 按工作区和角色选择业务能力。[本机入口](docs/native-pilot.md) · [旧业务迁移](docs/microbeam-migration.md)。下面用隔离的 Pi 示例上手。
+## 配置入口与第一次预览
 
-## 五分钟上手：只用合成数据，不启动模型
-
-```sh
-node scripts/demo.mjs
+```text
+ACM 配置根（不是 Codex 的用户目录）
+├── config.toml          # 共享资产、项目选择和安全要求
+├── profiles/            # 每个 ACM Profile 一个 TOML；只写差异
+│   ├── devops.toml
+│   └── notebook.toml
+└── device.toml          # 本机资源路径、工作区、批准与可选 Orca 绑定；不提交
 ```
 
-把输出中的 `root` 填到 `D`，以下命令只读示例或写系统临时目录。建议在干净的测试环境执行；若检查发现已有权限策略、项目发现源或其他可能承载安全门禁的设置，ACM 会拒绝装配，不应移除这些设置来让测试通过。
+默认读取 `$ACM_CONFIG_DIR/config.toml`；未设置时用 `$XDG_CONFIG_HOME/acm/config.toml` 或 `~/.config/acm/config.toml`。也可显式传 `--policy FILE.toml` 和 `--device FILE.toml`；不传设备时用共享文件旁的 `device.toml`。**不指定 ACM Profile 就只用共享层。** 选择 `--acm-profile NAME` 才读取同根的 `profiles/NAME.toml`，按目录约定发现，无需维护名单；本机仍必须明确批准该工作区。`-p` / `--profile` 始终是独立的 Codex 自身选项。
+
+只做合成预览，不启动模型：
 
 ```sh
-D=/填入上一步生成的临时目录
-acm() { node bin/acm.mjs "$@"; }
-pi_demo() {
-  action=$1; shift
-  acm "$action" --policy "$D/policy.json" --device "$D/demo.device.local.json" \
-    --project mcbeam --bot terminal --workspace "$D/microbeam" --engine pi --role reviewer "$@"
-}
-acm registry --policy "$D/policy.json"
-pi_demo preview                           # 模式、原因、发现污染、指令来源及内容摘要；不写入
-pi_demo doctor                            # 同上，另在临时 home 运行引擎 --version；不询问模型
-pi_demo diff                              # 对比空会话
-digest='替换为预览中的 digest'
-pi_demo apply --expect "$digest"
-session='替换为上一步返回的 id'
-pi_demo diff --against "$session"
-acm rollback --session "$session"
+node scripts/native-fixture.mjs
+# 将 F、P、D、W 设为夹具输出中的 home、policy、device、microbeam（隔离账号演练）
+HOME="$F" node bin/acm.mjs preview --policy "$P" --device "$D" \
+  --project mcbeam --bot terminal --engine codex --role reviewer --workspace "$W"
 ```
 
-实际进入引擎需另行授权，例如 `pi_demo run --auth`。不传 `--auth` 时不继承已知 API key；传入时仅按引擎白名单临时继承已有同名环境变量，不读取或复制登录文件/会话。不要把密钥写进 JSON、启动参数或 prompt。不同引擎自己的认证仍生效；需要 OAuth、企业登录或认证助手的现有配置不会迁入，先在独立授权环境确认认证。`dsh` 首期是 headless，需 `pi_demo run` 的 `--engine dsh` 等价配置加 `--allow-limited -- '单行任务'`；不传未经验证的引擎选项。`--allow-limited` 只接受已报告的功能缺口，不豁免安全拒绝、必需 Hook/指令、版本或工作区检查。
+使用实际资料前先读[已有入口等价核对](docs/codex-entry-parity.md)。目前 Codex 合同保留旧工程 119 项和 notebook 29 项默认可见用户技能，**不裁剪、不切换真实入口**；实际 Hook、Workflow、MCP 等仍须验收。ACM Profile 不是另一个账号，也不表示绕开必需能力。实际配置从 [Codex 共享 config.toml](policies/codex-entry-parity/config.toml)、[单环境文件](policies/codex-entry-parity/profiles/mcbeam.toml) 与[设备占位示例](examples/devices/codex-entry-parity.linux.toml) 开始。
 
-## 配置职责
+## CLI、Orca、配置和回退
 
-- **共享业务策略**：`examples/policy.json` 演示将选择规则集中在 ACM。选择是平台、Bot 策略、项目、任务角色的组合；不再维护 `Skills/profiles/` 或各引擎的业务 profile。模式从 `defaults → platforms → bots → projects → workspaceSkills → roleSkills → device.overrides[project]` 逐项覆盖；`projects`/`platforms`/`engines` 硬限制最终生效。依赖不会偷偷启用，通用项不能依赖仅显式项；缺依赖、冲突和循环报错。
-- **本机设备**：存放在 Git 外，用 `*.device.local.json`；只记录 `platform`（可选 `id`）、资产源的本机绝对路径、项目允许的真实工作区路径、可选工作区别名 `aliases`、引擎入口、局部覆盖、逐内容指令批准和 Orca 绑定。不共享凭据。Windows 用常规本机盘符；不接受 UNC、WSL 路径、`.cmd` / `.bat` shell 包装器。Pi 若检测到会碰全局配置的 shell 安装包装器，须登记真实 Node CLI 文件。例如 `"pi": {"executable":"/absolute/path/to/node", "nodeEntry":"/absolute/path/to/pi/dist/bundle/cli.js"}`，也可用直接可执行的 Node shebang 入口。其他 Node 引擎同样支持 `nodeEntry`。
-- **引擎自己的配置**：普通 Codex 始终使用调用者的状态根和默认配置，主动选择的原生引擎选项与 ACM 业务策略独立。Pi 可显式选择保留原生设置的试点；其余受限隔离适配不替代既有环境。不要把临时生成物复制进引擎用户配置。
-- **外部资产**：可把 note-gen 的 `07_AI-Assets` 作为 `roots` 的值。正式技能路径是 `Skills/personal/<id>/SKILL.md` 与 `Skills/third-party/<id>/SKILL.md`；旧 `Skills/active/<id>/SKILL.md` 只是可登记的过渡输入。外部源同样靠逻辑根和明确相对路径登记。`source.kind` 描述来源，不决定可见性或平台。稳定 ID 重复、同一路径重复登记、多个逻辑根指向同一个选中原件都会报错。没有自动扫描或复制厂商目录；第三方原件保持只读。选定资产的 `SKILL.md` 正文及显式列出的 UTF-8 支持文件才进入会话，不带入上游 frontmatter、`agents/openai.yaml` 等许可配置。复制前仍应审查资产；密钥文件名和常见密钥样式检查不是保密扫描保证。
+- [配置设计与 TOML 字段](docs/configuration.md)：默认、覆盖、权限、冲突、Codex 原生技能字段、Claude Code 元数据及 JSON 一次性迁移。
+- [部署、CLI 和 Orca](docs/deploy.md)：显式切换只影响新启动，现有会话、账号、状态及记忆继续由原生入口负责。停止使用 ACM 即回到旧入口；`rollback --session` 仅清理 ACM 投影。
+- [本机适配范围](docs/native-pilot.md) 与 [Hook 边界](docs/hooks.md)：本期先交付 Codex，其他引擎的现有适配不作为切换前置；不接管配置、Hooks 或 Workflow 运行时，MCP 静态登记不等于会话可用。
+- [上轮窄试点迁移](docs/microbeam-migration.md)、[上轮合成上下文配对](docs/context-evidence.md) 和 [历史四引擎证据](docs/evidence.md)：是历史验证，不充当本轮全目录等价证明。
 
-`microbeam` 工作区用项目 ID `mcbeam`；`gameplay-e2e-testing` 只在这里可选，即使其他项目在设备覆盖里强行选中也保持禁用。`notebook` 演示过渡来源；`film` 演示独立第三方来源和平台约束。模拟其他平台不触碰真实路径：
-
-```sh
-node bin/acm.mjs resolve --simulate --policy examples/policy.json \
-  --device examples/devices/win32.json --project film --bot terminal --engine pi --role reviewer
-```
-
-## 能力与边界
-
-**Instructions** 独立于技能。用 `instructions` 登记已审查的 Markdown 片段和可选 `when` 条件。所有条件同时匹配；顺序固定为基线 → 平台 → Bot → 项目 → 工作区别名 → 任务角色 → 引擎 → 设备；跨多层的片段按最具体层排序，同层按 `order`、稳定 ID 排序。示例在同一个 `mcbeam` 工作区用 `--role developer` 和 `--role reviewer` 并发装配，会得到两个不同的私有文件。重复原件、相同内容、相同 `slot` 和声明的 `conflicts` 不参与覆盖，直接报错。语义相反的任意文本无法可靠自动判定，发布前应人工审查。
-
-预览列出来源、归一化内容的 SHA-256、设备批准状态和目标；默认不打印指令正文。从可信的独立来源审阅文本后，将预览中的摘要录入本机 `instructionApprovals[id]`，不要自动批量批准实际资产。拒绝从登记的工作区提升文本，也不改变其中的 `AGENTS.md`、`CLAUDE.md`、子目录指令或 Orca 生成的内容。不用 `--system-prompt` 替换安全规则。不批准、缺少可靠原生目标、或无法保留 Codex 原生指令预算时，只能产出私有 `bundle/instructions.preview.md`；设 `requiresNative: true` 的片段则阻塞。`native-target-planned` 只表示按文档放到了原生入口，不是模型已经读取/遵循的证明。
-
-**MCP/Tools** 当前只做项目必需性诊断，不装载新服务；**Workflows** 不接管运行时调度、状态或门禁。**Memory** 明确排除：不读取、迁移、清理或同步引擎与 Orca 记忆。
-
-**Hooks** 是另一个能力类型。`hooks` 声明可以校验、预览和对比，但首期不安装、不启动、不改原生 Hook。可选 Hook 明确标为 `declared-not-executed`；必需 Hook 一律阻止匹配的业务会话装配/运行，不以其他事件或一段指令替代。见 [Hook 边界](docs/hooks.md)。Orca 插件自身的终端启动接入不等于用户 Hook 注册器。
-
-## 部署、回滚与证据
-
-- [独立部署、Orca 权限及回滚](docs/deploy.md)
-- [四引擎验证与未覆盖边界](docs/evidence.md)
-- [终端固定上下文配对演练](docs/context-evidence.md)
+用户只维护 TOML。机器输出、会话投影记录、Orca 清单和引擎要求的 JSON 仍是各自的协议格式。不要把账号密钥写进策略、设备、命令行或指令；Memory 不在 ACM 迁移范围。

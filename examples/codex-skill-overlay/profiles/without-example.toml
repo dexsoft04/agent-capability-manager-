@@ -1,0 +1,8 @@
+# An explicit delta for this example; unlisted paths inherit the shared config.
+version = 1
+project = "backend"
+roles = ["default"]
+
+[[skills.config]]
+path = "@library/repo-practices/SKILL.md"
+enabled = false

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { engineArgs, engineEnvironment, probeVersion } from '../core/adapters.mjs';
-import { readConfig } from '../core/config.mjs';
+import { readUserConfig } from '../core/config.mjs';
 import { prepare } from '../core/plan.mjs';
 import { SessionStore } from '../core/store.mjs';
 import { demo } from './demo.mjs';
@@ -54,7 +54,7 @@ try {
   const device = fixture.config;
   const ambient = { PATH: process.env.PATH, HOME: home, USERPROFILE: home };
   if (process.env.ACM_PI_ENTRY) device.engines.pi = { executable: process.execPath, nodeEntry: process.env.ACM_PI_ENTRY };
-  const policy = readConfig(fixture.policyPath, 'policy');
+  const policy = readUserConfig(fixture.policyPath, 'policy');
   const cwd = fixture.workspaces.mcbeam[0];
   // Codex always uses its ordinary preserving entry; see native-probe.mjs for its offline contract.
   for (const engine of ['pi', 'claude', 'dsh']) {

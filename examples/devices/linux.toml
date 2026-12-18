@@ -1,0 +1,26 @@
+# Example only: copy privately and replace placeholders; no real account or approval.
+version = 1
+platform = "linux"
+id = "demo"
+
+[roots]
+assets = "/tmp/acm-fixture-linux/assets"
+
+[workspaces]
+mcbeam = ["/tmp/acm-fixture-linux/microbeam"]
+notebook = ["/tmp/acm-fixture-linux/notebook"]
+film = ["/tmp/acm-fixture-linux/film"]
+
+[engines]
+
+[orca]
+
+[orca.example-workspace-id]
+workspace = "/tmp/acm-fixture-linux/microbeam"
+project = "mcbeam"
+bot = "orca-reviewer"
+engines = ["codex", "pi"]
+role = "reviewer"
+
+[aliases]
+mcbeam-main = "/tmp/acm-fixture-linux/microbeam"

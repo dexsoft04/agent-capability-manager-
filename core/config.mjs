@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
 
 export const engines = ['codex', 'pi', 'claude', 'dsh'];
 export const platforms = ['linux', 'darwin', 'win32'];
@@ -14,6 +16,13 @@ export function requireThat(value, message, code = 'INVALID') {
 }
 export const isCodexProfile = (value) => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(value);
 export const codexProfileOption = (token) => /^(?:--profile(?:=(.*))?|-p(?:(?:=)?(.+))?)$/.exec(token);
+const environmentOverrides = ['defaults', 'platforms', 'bots', 'projects', 'roleSkills', 'workspaceSkills'];
+export function defaultPolicyPath(env = process.env) {
+  const root = env.ACM_CONFIG_DIR || (env.XDG_CONFIG_HOME && path.join(env.XDG_CONFIG_HOME, 'acm')) ||
+    path.join(env.HOME || env.USERPROFILE || '', '.config/acm');
+  requireThat(path.isAbsolute(root), 'ACM 配置根必须是本机绝对路径', 'CONFIG_TRUST');
+  return path.join(root, 'config.toml');
+}
 const portablePart = /^[a-zA-Z0-9._-]{1,96}$/;
 const reserved = /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i;
 const identifier = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -45,7 +54,7 @@ function indexed(objectValue, where, predicate, visit) {
   }
 }
 export function validatePolicy(policy) {
-  object(policy, 'policy', ['version', 'registry', 'defaults', 'platforms', 'bots', 'projects', 'engines', 'hooks', 'instructions', 'tools', 'roles', 'roleSkills', 'workspaceSkills']);
+  object(policy, 'policy', ['version', 'registry', 'defaults', 'platforms', 'bots', 'projects', 'engines', 'hooks', 'instructions', 'tools', 'roles', 'roleSkills', 'workspaceSkills', 'codexContracts', 'acmProfiles', 'skills']);
   schema(policy.version === 1, 'policy.version');
   list(policy.engines, 'policy.engines', (engine) => engines.includes(engine));
   schema(policy.engines === undefined || policy.engines.length > 0, 'policy.engines 不能为空');
@@ -75,6 +84,18 @@ export function validatePolicy(policy) {
   indexed(values(policy.roleSkills), 'roleSkills', (key) => key === 'default' || (Array.isArray(policy.roles) && policy.roles.includes(key)), modeMap);
   validateHooks(policy);
   validateInstructions(policy);
+  validateSkillConfig(policy.skills);
+  indexed(values(policy.acmProfiles), 'acmProfiles', isId, (selection) => {
+    object(selection, 'ACM Profile', ['project', 'roles', 'defaultRole', 'skills', 'layer']);
+    validateSkillConfig(selection.skills);
+    if (own(selection, 'layer')) object(selection.layer, 'ACM Profile 共享选择覆盖', environmentOverrides);
+    schema(own(policy.projects, selection.project), 'ACM Profile 需要已登记项目');
+    list(selection.roles, 'ACM Profile 角色', (role) => role === 'default' || policy.roles?.includes(role));
+    schema(selection.roles === undefined || selection.roles.length > 0, 'ACM Profile 角色不得为空');
+    if (own(selection, 'defaultRole')) schema((selection.defaultRole === 'default' || policy.roles?.includes(selection.defaultRole)) &&
+      (!selection.roles || selection.roles.includes(selection.defaultRole)), 'ACM Profile 默认角色未经登记');
+  });
+  validateCodexContracts(policy);
   indexed(values(policy.tools), 'tools', isId, (tool) => {
     object(tool, 'tool', ['kind', 'project', 'required']);
     schema(tool.kind === 'native-mcp' && own(policy.projects, tool.project) && typeof tool.required === 'boolean', 'tool kind/project/required');
@@ -82,7 +103,7 @@ export function validatePolicy(policy) {
   return policy;
 }
 export function validateDevice(device, policy, { platform = device?.platform } = {}) {
-  object(device, 'device', ['version', 'id', 'platform', 'roots', 'workspaces', 'aliases', 'engines', 'overrides', 'orca', 'hookDependencies', 'instructionApprovals', 'native']);
+  object(device, 'device', ['version', 'id', 'platform', 'roots', 'workspaces', 'aliases', 'engines', 'overrides', 'orca', 'hookDependencies', 'instructionApprovals', 'native', 'acmProfiles']);
   schema(device.version === 1 && platforms.includes(device.platform) && device.platform === platform, 'device.version/platform 与当前设备不符');
   const localPath = (p) => isLocalPath(p, platform);
   if (own(device, 'id')) schema(isId(device.id), 'device.id');
@@ -94,6 +115,10 @@ export function validateDevice(device, policy, { platform = device?.platform } =
   indexed(device.workspaces, 'workspaces', (id) => own(policy.projects, id), (ps) => {
     schema(Array.isArray(ps) && ps.length > 0, 'workspaces 需要非空路径列表');
     list(ps, 'workspaces 本机绝对路径', localPath);
+  });
+  indexed(values(device.acmProfiles), '本机 ACM Profile 授权', isId, (paths) => {
+    schema(Array.isArray(paths) && paths.length > 0, 'ACM Profile 授权需要本机工作区集合');
+    list(paths, 'ACM Profile 授权需要本机绝对路径', localPath);
   });
   indexed(values(device.engines), 'engines', (e) => engines.includes(e), (entry) => {
     object(entry, 'engine', ['executable', 'nodeEntry']);
@@ -161,6 +186,60 @@ function validateHooks(policy) {
   });
 }
 
+function validateSkillConfig(skills) {
+  if (skills === undefined) return;
+  object(skills, 'skills', ['config']);
+  schema(Array.isArray(skills.config) && skills.config.length <= 256, 'skills.config 需要 path/enabled 行数组');
+  for (const row of skills.config) {
+    object(row, 'skills.config', ['path', 'enabled']);
+    schema(typeof row.path === 'string' && row.path.length <= 4096 && row.path.endsWith('/SKILL.md') && !/[\x00-\x1f\x7f]/.test(row.path) &&
+      (isLocalPath(row.path, 'linux') || isRelative(row.path) || (row.path.startsWith('@') && isRelative(row.path.slice(1)))) && typeof row.enabled === 'boolean', 'skills.config 必须是 SKILL.md 路径和布尔 enabled');
+  }
+}
+const record = (entry) => entry !== null && typeof entry === 'object' && !Array.isArray(entry);
+function mergeProfile(base, overlay) {
+  if (!record(base) || !record(overlay)) return overlay;
+  return Object.fromEntries([...new Set([...Object.keys(base), ...Object.keys(overlay)])].map((key) => [key,
+    own(overlay, key) ? mergeProfile(own(base, key) ? base[key] : undefined, overlay[key]) : base[key]]));
+}
+
+function validateCodexContracts(policy) {
+  if (!own(policy, 'codexContracts')) return;
+  schema(policy.engines?.length === 1 && policy.engines[0] === 'codex' && !Object.keys(policy.registry).length,
+    'Codex 等价核对仅继承原生技能，不能同时声明增删规则或其他引擎');
+  const projects = new Set();
+  indexed(policy.codexContracts, 'codexContracts', isId, (entry) => {
+    object(entry, 'Codex 原生等价合同', ['projects', 'sourceRoot', 'selected', 'visible', 'explicit', 'disabled', 'nativeHooks', 'workflows', 'agents', 'mcp', 'projectMcp']);
+    list(entry.projects, '合同项目', (p) => own(policy.projects, p) && !projects.has(p));
+    schema(entry.projects?.length > 0 && isId(entry.sourceRoot), 'Codex 原生等价合同的项目或源根无效');
+    entry.projects.forEach((p) => projects.add(p));
+    const catalog = new Set();
+    for (const field of ['visible', 'explicit', 'disabled']) {
+      list(entry[field], `合同技能 ${field}`, (id) => isId(id) && !catalog.has(id));
+      schema(Array.isArray(entry[field]), `合同必须明确列出 ${field}`);
+      entry[field].forEach((id) => catalog.add(id));
+    }
+    list(entry.selected, '旧选择集', (id) => entry.visible.includes(id) || entry.explicit.includes(id));
+    schema(entry.selected?.length > 0, '旧选择集不得为空');
+    const pairs = new Set();
+    schema(Array.isArray(entry.nativeHooks) && entry.nativeHooks.length <= 64, 'nativeHooks');
+    for (const hook of entry.nativeHooks) {
+      object(hook, '原生 Hook 依赖', ['event', 'path', 'count']);
+      const key = `${hook.event}/${hook.path}`;
+      schema(/^[A-Z][A-Za-z]{2,31}$/.test(hook.event ?? '') && isRelative(hook.path) && /^hooks\/[a-z0-9_]+\.py$/.test(hook.path) && !pairs.has(key) &&
+        Number.isInteger(hook.count) && hook.count >= 1 && hook.count <= 32, '原生 Hook 事件/脚本/登记数量');
+      pairs.add(key);
+    }
+    list(entry.workflows, '原生 Workflow 入口', (p) => isRelative(p) && p.startsWith('shared/') && p.endsWith('.md'));
+    list(entry.agents, '原生 Workflow 参与者', (p) => isRelative(p) && p.startsWith('agents/') && p.endsWith('.toml'));
+    const serverId = (id) => typeof id === 'string' && /^[a-z][a-z0-9_-]{0,63}$/.test(id);
+    list(entry.mcp, '必需原生 MCP', serverId);
+    indexed(values(entry.projectMcp), '项目特定 MCP', (p) => entry.projects.includes(p), (ids) =>
+      list(ids, '项目特定 MCP ID', (id) => serverId(id) && !entry.mcp?.includes(id)));
+  });
+  schema(Object.keys(policy.projects).length > 0 && projects.size === Object.keys(policy.projects).length, '每个项目须唯一绑定 Codex 等价合同');
+}
+
 const instructionRanks = { platform: 1, bot: 2, project: 3, workspace: 4, role: 5, engine: 6, device: 7 };
 function validateInstructions(policy) {
   list(policy.roles, 'roles', isId);
@@ -184,9 +263,25 @@ function validateInstructions(policy) {
   });
 }
 
-export function resolveSelection(policy, device, { project, bot, engine, role = 'default', alias = null, platform = device?.platform }) {
+export function resolveSelection(policy, device, { project, bot, engine, role, alias = null, platform = device?.platform, acmProfile }) {
   validatePolicy(policy);
   validateDevice(device, policy, { platform });
+  const sharedSkillConfig = policy.skills?.config ?? [];
+  let environmentSkillConfig = [];
+  if (acmProfile !== undefined) {
+    requireThat(engine === 'codex' && project === undefined && own(policy.acmProfiles, acmProfile),
+      'ACM Profile 仅接受已登记名称且不能与 --project 并用；Codex 原生 -p 是独立选项', 'ACM_PROFILE');
+    const profile = policy.acmProfiles[acmProfile];
+    environmentSkillConfig = profile.skills?.config ?? [];
+    if (profile.layer) {
+      policy = validatePolicy(mergeProfile(policy, profile.layer));
+      requireThat(own(policy.projects, profile.project), 'ACM Profile 不能更改自己的共享项目引用', 'ACM_PROFILE');
+    }
+    project = profile.project;
+    role ??= profile.defaultRole ?? 'default';
+    requireThat(!profile.roles || profile.roles.includes(role), '所选角色未在此 ACM Profile 获准', 'ACM_PROFILE_ROLE');
+  }
+  role ??= 'default';
   requireThat(own(policy.projects, project) && own(policy.bots, bot) && engines.includes(engine) && (role === 'default' || policy.roles?.includes(role)) &&
     (alias === null || own(device.aliases, alias)), '未知 project、bot、engine、role 或 workspace alias');
   requireThat(!policy.engines || policy.engines.includes(engine), '此业务策略未批准所选引擎，不能忽略仅对已批准引擎配置的必需能力', 'POLICY_ENGINE');
@@ -221,7 +316,8 @@ export function resolveSelection(policy, device, { project, bot, engine, role = 
     done.add(id);
   };
   for (const id of selected.keys()) visit(id);
-  const context = { project, bot, engine, platform, role, workspace: alias, device: device.id ?? null };
+  const context = { project, bot, engine, platform, role, workspace: alias, device: device.id ?? null,
+    ...(acmProfile ? { acmProfile } : {}) };
   const hooks = Object.entries(values(policy.hooks)).filter(([, hook]) =>
     (!engines.includes(hook.surface) || hook.surface === engine) && hook.profiles.some((p) =>
       Object.entries(p).every(([k, v]) => context[k] === v)))
@@ -246,10 +342,11 @@ export function resolveSelection(policy, device, { project, bot, engine, role = 
     }
     for (const id of instruction.conflicts ?? []) if (instructionIds.has(id)) issues.add(`指令冲突：${[instruction.id, id].sort().join(' / ')}`);
   }
+  const contract = Object.entries(values(policy.codexContracts)).find(([, entry]) => entry.projects.includes(project));
   const tools = Object.entries(values(policy.tools)).filter(([, tool]) => tool.project === project)
     .map(([id, tool]) => ({ id, ...tool, status: 'declared-not-verified' }));
   for (const tool of tools.filter(({ required }) => required)) issues.add(`必需工具 ${tool.id} 尚未验证会话装配；不启动或回退为缺少工具的会话`);
-  return { context, items, hooks, instructions, tools, issues: [...issues].sort() };
+  return { context, items, hooks, instructions, tools, skillConfig: { shared: sharedSkillConfig, profile: environmentSkillConfig }, ...(contract ? { codexContract: { id: contract[0], ...contract[1], mcp: [...(contract[1].mcp ?? []), ...(contract[1].projectMcp?.[project] ?? [])] } } : {}), issues: [...issues].sort() };
 }
 
 function rejectDuplicateKeys(text, label) {
@@ -266,6 +363,85 @@ function rejectDuplicateKeys(text, label) {
       keys.add(key);
     }
   }
+}
+
+export function loadPolicy(file, { profile, allProfiles = true } = {}) {
+  const raw = validatePolicy(readUserConfig(file, 'policy'));
+  requireThat(!own(raw, 'acmProfiles'), '共享 TOML 不再内联 acmProfiles；请使用同目录 profiles/<id>.toml', 'ACM_PROFILE_SOURCE');
+  const folder = path.join(path.dirname(file), 'profiles');
+  let directory;
+  try { directory = fs.lstatSync(folder); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  if (!directory || (!profile && !allProfiles)) return { policy: raw, profileFiles: [] };
+  requireThat(directory.isDirectory(), 'profiles/ 必须是实体目录', 'ACM_PROFILE_SOURCE');
+  const all = fs.readdirSync(folder);
+  requireThat(!all.some((name) => name.endsWith('.json')), 'profiles/ 存在旧 JSON，请先一次性迁移，不能混用旧、新环境文件', 'CONFIG_MIGRATION');
+  if (profile !== undefined) requireThat(isId(profile) && profile !== 'default' && all.includes(`${profile}.toml`), '指定的 ACM Profile 文件不存在，不退回共享层', 'ACM_PROFILE_SOURCE');
+  const names = (profile ? [`${profile}.toml`] : all.filter((name) => name.endsWith('.toml'))).sort();
+  requireThat(names.length > 0 && names.length <= 64, 'profiles/ 必须包含 1–64 个 TOML 环境文件', 'ACM_PROFILE_SOURCE');
+  const profileFiles = names.map((name) => path.join(folder, name));
+  const profiles = Object.fromEntries(profileFiles.map((file) => {
+    const id = path.basename(file, '.toml'), st = fs.lstatSync(file);
+    requireThat(isId(id) && id !== 'default' && st.isFile() && st.nlink === 1, 'ACM Profile 文件名无效或文件是链接/特殊类型', 'ACM_PROFILE_SOURCE');
+    const row = readUserConfig(file, `ACM Profile ${id}`);
+    object(row, `ACM Profile ${id}`, ['version', 'id', 'project', 'roles', 'defaultRole', 'skills', ...environmentOverrides]);
+    requireThat(row.version === 1 && (!own(row, 'id') || row.id === id), `ACM Profile ${id} 版本或内部 ID 与文件名不符`, 'ACM_PROFILE_SOURCE');
+    const { version, id: declared, project, roles, defaultRole, skills, ...layer } = row;
+    const selection = { project, ...(roles === undefined ? {} : { roles }), ...(defaultRole === undefined ? {} : { defaultRole }), ...(skills === undefined ? {} : { skills }),
+      ...(Object.keys(layer).length ? { layer } : {}) };
+    requireThat(own(raw.projects, selection.project), `ACM Profile ${id} 引用的共享项目不存在`, 'ACM_PROFILE_SOURCE');
+    return [id, selection];
+  }));
+  return { policy: validatePolicy({ ...raw, acmProfiles: profiles }), profileFiles };
+}
+
+const userParser = fileURLToPath(new URL('./acm-toml.py', import.meta.url));
+export function readUserConfig(file, label) {
+  requireThat(path.extname(file) === '.toml', `${label} 使用 TOML；旧 JSON 请输入 scripts/migrate-acm-config.mjs 转换，不再作为启动配置`, 'CONFIG_MIGRATION');
+  let bytes;
+  try {
+    const st = fs.statSync(file);
+    requireThat(st.isFile() && st.size <= 512 * 1024, `${label} 必须是小型 TOML 文件`, 'CONFIG_TOML');
+    bytes = fs.readFileSync(file);
+  } catch (error) {
+    if (error instanceof AcmError) throw error;
+    throw new AcmError('CONFIG_TOML', `无法读取 ${label} TOML 文件`);
+  }
+  const python = process.platform === 'win32' ? 'python.exe' : process.platform === 'linux' ? '/usr/bin/python3' : 'python3';
+  const result = spawnSync(python, ['-IBS', userParser], { input: bytes, encoding: 'utf8', timeout: 1800, maxBuffer: 1024 * 1024,
+    cwd: path.parse(file).root || undefined, windowsHide: true });
+  if (result.status === 0) return JSON.parse(result.stdout);
+  if (result.status === 2) {
+    const { line, column, duplicate } = JSON.parse(result.stdout);
+    throw new AcmError(duplicate ? 'CONFIG_DUPLICATE' : 'CONFIG_TOML', `${label} TOML 第 ${line} 行、第 ${column} 列：${duplicate ? '键或表重复定义' : '语法无效'}`);
+  }
+  if (result.status === 3) throw new AcmError('CONFIG_TOML', `${label} TOML 包含不能使用的数据类型、无效编码或超限`);
+  throw new AcmError('CONFIG_TOML_RUNTIME', '解析本机 ACM 配置需 Python 3.11+ 的 tomllib');
+}
+
+// One-time legacy migration and synthetic fixture output only; users edit TOML directly.
+export function encodeToml(data) {
+  const quoted = (value) => JSON.stringify(value).replaceAll('\x7f', '\\u007f');
+  const key = (value) => /^[a-zA-Z0-9_-]+$/.test(value) ? value : quoted(value);
+  const table = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+  function inline(value) {
+    if (typeof value === 'string') return quoted(value);
+    if (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))) return String(value);
+    if (Array.isArray(value)) return `[${value.map(inline).join(', ')}]`;
+    if (table(value)) return `{ ${Object.entries(value).map(([name, entry]) => `${key(name)} = ${inline(entry)}`).join(', ')} }`;
+    throw new AcmError('CONFIG_MIGRATION', '旧 JSON 包含 TOML 不支持的空值或其他类型');
+  }
+  const lines = [];
+  function emit(obj, prefix) {
+    if (prefix) lines.push(`[${prefix}]`);
+    for (const [name, value] of Object.entries(obj)) if (!table(value)) {
+      const encoded = inline(value);
+      lines.push(Array.isArray(value) && encoded.length > 140 ? `${key(name)} = [\n${value.map(item => `  ${inline(item)},`).join('\n')}\n]` : `${key(name)} = ${encoded}`);
+    }
+    lines.push('');
+    for (const [name, value] of Object.entries(obj)) if (table(value)) emit(value, prefix ? `${prefix}.${key(name)}` : key(name));
+  }
+  emit(data, '');
+  return `${lines.join('\n').trim()}\n`;
 }
 
 export function readConfig(file, label) {

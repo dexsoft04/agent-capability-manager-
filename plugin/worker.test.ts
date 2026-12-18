@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { mockHost, mountWorker, test } from 'orca/testing'
 import * as worker from './worker.mjs'
+import { encodeToml } from '../core/config.mjs'
 import { demo } from '../scripts/demo.mjs'
 import { nativeFixture, put } from '../scripts/native-fixture.mjs'
 
@@ -28,12 +29,12 @@ async function scenario(fn: (f: any) => Promise<void>, { enabled = true, hostId 
       fs.writeFileSync(stub, `console.log('1.10.0')`)
       f.config.engines.pi = { executable: process.execPath, nodeEntry: stub }
       f.config.native = { mcbeam: { pi: { root } } }
-      fs.writeFileSync(f.policyPath, JSON.stringify({ version: 1, registry: {}, projects: { mcbeam: {}, notebook: {}, film: {} },
+      fs.writeFileSync(f.policyPath, encodeToml({ version: 1, registry: {}, projects: { mcbeam: {}, notebook: {}, film: {} },
         bots: { 'orca-reviewer': {} }, roles: ['reviewer'] }))
       // The narrowed synthetic policy does not register the demo's instruction approvals.
       delete f.config.instructionApprovals
     }
-    fs.writeFileSync(f.devicePath, JSON.stringify(f.config))
+    fs.writeFileSync(f.devicePath, encodeToml(f.config))
     const settings = { policyPath: f.policyPath, devicePath: f.devicePath, nodePath: process.execPath, launchEnabled: enabled }
     const row = { id: 'example', kind: 'worktree', name: 'fixture', path: workspace, hostId, branch: 'test' }
     const list = { workspaces: [row], truncated }
@@ -111,6 +112,44 @@ void test('Orca-produced Codex argv and standalone CLI produce the same selectio
     }
     assert.ok(fs.readdirSync(ambient('codex').TMPDIR).filter((n: string) => n.startsWith('acm-sessions-'))
       .every((n: string) => fs.readdirSync(path.join(ambient('codex').TMPDIR, n)).length === 0))
+  }, { codex: true })
+})
+
+void test('Orca accepts the same authorized TOML Profile and keeps native -p separate', async () => {
+  if (process.platform !== 'linux' || process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP) return
+  await scenario(async ({ child, row, ambient, codex, policyPath, devicePath, config, work }) => {
+    const folder = path.join(path.dirname(policyPath), 'profiles')
+    fs.mkdirSync(folder, { mode: 0o700 })
+    fs.writeFileSync(path.join(folder, 'writing.toml'), 'version=1\nproject="mcbeam"\nroles=["reviewer"]\ndefaultRole="reviewer"\n', { mode: 0o600 })
+    fs.copyFileSync(path.join(folder, 'writing.toml'), path.join(folder, 'denied.toml'))
+    config.acmProfiles = { writing: [work] }
+    fs.writeFileSync(devicePath, encodeToml(config))
+    put(path.join(codex, 'independent.config.toml'), 'model_reasoning_effort="low"\n')
+    const registry = await child.request('acm.inspect', { action: 'registry' }) as any
+    assert.equal(registry.workspaceId, row.id)
+    assert.deepEqual(registry.acmProfiles.map((p: any) => p.id), ['writing'])
+    const denied = await child.request('acm.inspect', { action: 'preview', engine: 'codex', acmProfile: 'denied' }) as any
+    assert.match(denied.error, /未获准/)
+    const former = { HOME: process.env.HOME, CODEX_HOME: process.env.CODEX_HOME }
+    const env = ambient('codex')
+    const tempSpec = [policyPath, devicePath] as const
+    let panel: any
+    try {
+      process.env.HOME = env.HOME
+      delete process.env.CODEX_HOME
+      panel = await child.request('acm.inspect', { action: 'local-command', engine: 'codex', acmProfile: 'writing', codexProfile: 'independent' }) as any
+    } finally {
+      for (const [key, value] of Object.entries(former)) if (value === undefined) delete process.env[key]; else process.env[key] = value
+    }
+    assert.ok(panel.localCommand, JSON.stringify(panel.error || panel.view?.issues))
+    assert.match(panel.localCommand, /'--acm-profile' 'writing'.*'--profile' 'independent'/)
+    assert.doesNotMatch(panel.localCommand, /'--project'/)
+    const cli = fileURLToPath(new URL('../bin/acm.mjs', import.meta.url))
+    const direct = spawnSync(process.execPath, [cli, 'preview', '--policy', tempSpec[0], '--device', tempSpec[1],
+      '--acm-profile', 'writing', '--bot', 'orca-reviewer', '--engine', 'codex', '--workspace', work, '-p', 'independent'],
+    { env, encoding: 'utf8', timeout: 6000 })
+    assert.equal(direct.status, 0, direct.stderr || direct.stdout)
+    assert.equal(panel.view.digest, JSON.parse(direct.stdout).digest)
   }, { codex: true })
 })
 
