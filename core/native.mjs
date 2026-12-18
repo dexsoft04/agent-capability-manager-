@@ -164,10 +164,11 @@ function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, c
       stop(!asset || nameOf(asset.file) === id, '可信技能库目录名与 SKILL.md 的名称不一致');
       let candidates = [...list.values()].filter(entry => entry.name.toLowerCase() === id);
       // A plugin can expose the same short name. Never project a rule onto it.
-      // Accept only a no-op for a unique, already disabled personal path.
+      // Only an independently verified personal path can be disabled alongside a plugin.
       if (mode === 'disabled' && candidates.some(entry => entry.scope === 'plugin')) {
         const personal = candidates.filter(entry => entry.scope !== 'plugin');
-        if (personal.length === 1 && rules.some(row => row.path === personal[0].file && !row.enabled))
+        if (personal.length === 1 && !candidates.some(entry => entry.scope === 'plugin' && entry.canonical === personal[0].canonical) &&
+            (asset?.file === personal[0].canonical || rules.some(row => row.path === personal[0].file && !row.enabled)))
           candidates = personal;
       }
       if (!candidates.length && asset) {

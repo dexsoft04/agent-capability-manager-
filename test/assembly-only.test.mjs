@@ -385,7 +385,7 @@ test('native nested roles conflict even when two entries point to the same insta
   assert.equal(f.invoke(...args).status, 2);
 });
 
-test('plugin collision permits only an already disabled personal skill without an override', linux, t => {
+test('plugin collisions only permit disabling verified personal paths', linux, t => {
   const f = fixture(t);
   f.put('native/plugins/cache/sample/skills/beta/SKILL.md', '---\nname: beta\ndescription: Plugin.\n---\n');
   const args = ['--profile', 'sample', '--', 'codex'];
@@ -393,6 +393,21 @@ test('plugin collision permits only an already disabled personal skill without a
   f.native.skills = { config: [{ path: f.abs('home/.agents/skills/beta/SKILL.md'), enabled: false }] };
   f.saveNative();
   assert.ok(!ok(f.invoke(...args)).argv.some(arg => arg.startsWith('skills.config=')));
+  assert.equal(f.invoke('--', 'codex').status, 2);
+  f.native.skills.config = [];
+  f.saveNative();
+  const dir = f.abs('home/.agents/skills/beta');
+  const root = f.abs('library/third-party');
+  fs.mkdirSync(root, { mode: 0o700 });
+  const target = path.join(root, 'beta');
+  fs.renameSync(dir, target);
+  fs.symlinkSync(target, dir);
+  f.device.roots['skills-third-party'] = root;
+  f.saveDevice();
+  const flags = ok(f.invoke(...args)).argv.filter(arg => arg.startsWith('skills.config='));
+  assert.equal(flags.length, 1);
+  assert.ok(flags[0].includes(path.join(dir, 'SKILL.md')));
+  assert.ok(!flags[0].includes('plugins'));
   assert.equal(f.invoke('--', 'codex').status, 2);
 });
 
