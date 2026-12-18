@@ -100,7 +100,7 @@ v2 请求遇到无法证明的系统/项目配置层和链接 Git 工作树会�
 
 ## 第三方技能与隔离验证
 
-先审查上游来源、版本、许可、脚本与依赖。仅入库时不创建发现链接。已经审查并明确要在 Linux 设备安装使用时，先把原件放到查询返回的目录，再执行第二条命令。
+先审查上游来源、版本、许可、脚本与依赖。仅入库时不创建发现链接。已经审查并明确要在 Linux 或 Windows 设备安装使用时，先把原件放到查询返回的目录，再执行第二条命令。
 
 ```sh
 acm asset-path --kind third-party --id example-skill
@@ -112,6 +112,8 @@ acm link-skill --kind third-party --id example-skill
 使用设备授权的 `skills-third-party` 和 `acm asset-path --kind third-party --id example-skill` 核对安装目标。只安装时保持 Profile TOML 原样。需要分配时再修改公共层或指定 Profile。
 
 ### 技能发现与重启
+
+Windows x64 使用登录账户的用户级技能目录与 Codex 状态根下的技能目录。修改进程的 USERPROFILE 无法隔离账户级技能。显式安装使用 NTFS 目录联接。原生已有同名副本或两个不同的个人入口时，先核对来源，ACM 不覆盖旧文件。独立 Markdown 工作流需另有经验证的同名显式 Skill 入口。
 
 1. **确认原生发现。** Codex 可通过 `~/.agents/skills/<id>/SKILL.md` 发现技能，包括指向可信原件的固定目录软链。安装时核对来源和重名，切换 Profile 时保持链接不变。直接运行 `codex` 也可能发现这些技能，其行为由 Codex 管理。
 2. **重新启动会话。** 新增 Skill 或修改装配选择后，退出需要更新的会话，用 `acm -- codex` 加载公共配置，或用 `acm --profile foo -- codex` 叠加 `profiles/foo.toml`。ACM 每次启动重新计算选择，无需向运行中的会话热加载。原生目录刷新不会重新计算 ACM 的启动参数。
@@ -132,3 +134,9 @@ node scripts/codex-mcp-contract-probe.mjs
 - 旧 `version = 1` 普通策略仍按原入口工作，包括路径型 `[[skills.config]]`，它不是 v2 的写法。旧 `[codex]` 快照是独立保真审阅格式，仅可预览，启动会拒绝。其快照可能含私有正文。启用 v2 后使用文件和 ID 引用，无需完整快照或模板。
 - 旧 JSON 用 `node scripts/migrate-acm-config.mjs` 显式转换，转换保留旧语义且不替设备授权。同名旧 JSON 会阻断所选 Profile，旧 Bot/作用域输入需要逐项迁移。
 - [专用迁移策略](../policies/codex-entry-parity/config.toml) 由显式 `--policy` 读取独立根。旧合同需要指向登记的审计项目、适用工作区和专用设备授权。不能靠改名、删除必需项或选择公共基线取得迁移通过。
+
+### Windows 原生 CLI 复验
+
+在 Windows x64 上使用 Codex CLI 0.177.4。用 `node --test test/distribution.test.mjs` 检查本地安装、目录联接和回退。用 `node scripts/windows-native-probe.mjs C:\` 在指定的可写父目录下创建随机测试目录。可以替换为其他本机目录，祖先路径应无额外 Codex 配置。测试需要本机 Python 3.11+，审计脚本使用的解释器绝对路径不能含空格。
+
+探针以临时配置启动真实 CLI，用原生提示词渲染核对公共层、命名层与独立 `-p`。它通过本机诊断接口读取角色定义、检查技能列表、触发临时 Hook、调用本地测试 MCP。仅测试目录内模拟已审批状态，改动定义后再次确认阻断。登录账户已有的 Skill 仍可能被发现。该测试不替用户批准真实 Hook，也不执行真实子任务、连接业务 MCP 或请求模型。

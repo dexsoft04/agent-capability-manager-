@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
@@ -11,7 +12,8 @@ import { inspectCodexSelection } from './codex-selection.mjs';
 import { hasAssemblyRequests } from './assembly.mjs';
 
 const off = '；请保留原生入口';
-const absolute = (value) => isLocalPath(value, 'linux') && path.resolve(value) === value;
+const windows = process.platform === 'win32';
+const absolute = (value) => isLocalPath(value, process.platform) && path.resolve(value) === value;
 const stop = (condition, message) => requireThat(condition, `${message}${off}`, 'NATIVE_UNSUPPORTED');
 function stat(file, follow = true) {
   try { return follow ? fs.statSync(file) : fs.lstatSync(file); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
@@ -19,7 +21,7 @@ function stat(file, follow = true) {
 function real(file) { return stat(file) ? fs.realpathSync(file) : null; }
 function parentDirs(cwd) {
   const dirs = [cwd];
-  while (dirs.at(-1) !== '/') dirs.push(path.dirname(dirs.at(-1)));
+  while (dirs.at(-1) !== path.dirname(dirs.at(-1))) dirs.push(path.dirname(dirs.at(-1)));
   return dirs;
 }
 export function findSkills() {
@@ -72,13 +74,15 @@ function codexConfig(file, contract) {
   const st = stat(file, false);
   if (!st) return emptyToml;
   stop(st.isFile() && st.nlink === 1 && st.size <= 512 * 1024, 'Codex 默认配置必须为可读的独立普通文件；不跟读配置链接');
-  const result = spawnSync('/usr/bin/python3', ['-IBS', metadataScript, file, ...(contract ? ['contract'] : [])], { cwd: '/', env: { PATH: '/usr/bin:/bin' },
+  const result = spawnSync(windows ? 'python.exe' : '/usr/bin/python3', ['-IBS', metadataScript, file, ...(contract ? ['contract'] : [])], { cwd: path.parse(file).root, windowsHide: true,
+    env: windows ? { SystemRoot: process.env.SystemRoot, PATH: process.env.PATH } : { PATH: '/usr/bin:/bin' },
     encoding: 'utf8', timeout: 1500, maxBuffer: 512 * 1024 });
   stop(result.status === 0, 'Codex 配置仅支持可验证的 TOML 技能路径/状态（需要 Python 3.11+）');
   const parsed = JSON.parse(result.stdout);
   requireThat(!parsed.legacyProfiles, 'Codex 默认配置仍含旧 profile/profiles 选择。先逐项迁移规则并确认普通入口，不会自动去掉旧选择；见 docs/microbeam-migration.md', 'CODEX_MIGRATION');
-  stop(parsed.skills.every((row) => absolute(row.path) && row.path.endsWith('/SKILL.md')) &&
-    new Set(parsed.skills.map((row) => row.path)).size === parsed.skills.length, 'Codex 技能状态含不明确或重复路径');
+  if (windows) for (const row of parsed.skills) row.path = row.path.replaceAll('/', path.sep);
+  stop(parsed.skills.every((row) => absolute(row.path) && path.basename(row.path) === 'SKILL.md') &&
+    new Set(parsed.skills.map((row) => windows ? row.path.toLowerCase() : row.path)).size === parsed.skills.length, 'Codex 技能状态含不明确或重复路径');
   return parsed;
 }
 function implicitCodex(skill) {
@@ -119,6 +123,9 @@ function implicitCodex(skill) {
 }
 const explicitCodex = (skill) => implicitCodex(skill) === false;
 function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, contract, contractSourceOf, skillRows = [], assemblyOptions) {
+  // Codex on Windows uses the account profile even with a process-local USERPROFILE.
+  const account = windows ? os.userInfo().homedir : home;
+  stop(absolute(account), 'Invalid account profile');
   const config = path.join(root, 'config.toml');
   const base = codexConfig(config, contract);
   addStamp(config);
@@ -128,7 +135,11 @@ function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, c
   if (named) addStamp(named);
   // No overwrite if another configuration layer might define either managed key.
   // An exact match for the user config in the ancestor walk is not a second layer.
-  const layers = ['/etc/codex', ...dirs.map((dir) => path.join(dir, '.codex/config.toml')).filter((file) => file !== config)];
+  const admin = windows ? [...new Set(['C:\\ProgramData', process.env.ProgramData].filter(Boolean))].map(dir => {
+    stop(absolute(dir), 'Invalid Windows ProgramData');
+    return path.join(dir, 'codex');
+  }) : ['/etc/codex'];
+  const layers = [...admin, ...dirs.map((dir) => path.join(dir, '.codex/config.toml')).filter((file) => file !== config)];
   const assembly = assemblyOptions?.assembly;
   if (hasAssemblyRequests(assembly)) {
     const extra = [...layers, path.join(root, 'requirements.toml'), ...dirs.map(dir => path.join(dir, '.git'))];
@@ -141,10 +152,10 @@ function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, c
     const { list, scan, nameOf } = findSkills();
     const delta = [];
     if (assembly.skills.length || assembly.workflows.length) {
-      scan(path.join(home, '.agents/skills'), 'personal');
+      scan(path.join(account, '.agents/skills'), 'personal');
       scan(path.join(root, 'skills'), 'personal');
       scan(path.join(root, 'skills/.system'), 'system');
-      dirs.forEach(dir => scan(path.join(dir, '.agents/skills'), 'project'));
+      dirs.filter(dir => dir !== account).forEach(dir => scan(path.join(dir, '.agents/skills'), 'project'));
       scan(path.join(root, 'plugins/cache'), 'plugin');
     }
     const rules = [...new Map([...base.skills, ...overlay.skills].map(row => [row.path, row])).values()];
@@ -161,7 +172,7 @@ function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, c
         'Skill 缺失、不是唯一可选择的个人原件或有同名原生来源');
       const skill = candidates[0];
       stop(!asset || skill.canonical === asset.file, '同名原生 Skill 与可信技能库原件不一致');
-      stop(skill.file === path.join(home, '.agents/skills', id, 'SKILL.md') ||
+      stop(skill.file === path.join(account, '.agents/skills', id, 'SKILL.md') ||
         skill.file === path.join(root, 'skills', id, 'SKILL.md'), 'Skill 不在已验证的个人入口');
       assemblyOptions.trust(skill.file);
       addStamp(skill.file);
@@ -200,11 +211,11 @@ function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, c
   const developerInstructions = guidance ? 'acm-selected' : hasDeveloperInstructions ? 'native-unchanged' : 'none';
   if (!items.length && !contract && !skillRows.length) return { args, matches: [], inventory: null, retainedRules: rules.length, developerInstructions };
   const { list, scan } = findSkills();
-  scan(path.join(home, '.agents/skills'), 'personal');
+  scan(path.join(account, '.agents/skills'), 'personal');
   scan(path.join(root, 'skills'), 'personal');
   scan(path.join(root, 'skills/.system'), 'system');
   // Include extra local roots for collision checks, not as candidates ACM is allowed to disable.
-  dirs.forEach((dir) => scan(path.join(dir, '.agents/skills'), 'project'));
+  dirs.filter(dir => dir !== account).forEach(dir => scan(path.join(dir, '.agents/skills'), 'project'));
   scan(path.join(root, 'plugins/cache'), 'plugin');
   const facts = [...list.values()];
   const byPath = inspectSkillRows(skillRows, { facts, rules, addStamp, contract, implicit: implicitCodex, real });
@@ -221,7 +232,7 @@ function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, c
     stop(!codexBundled.includes(item.id) && candidates.length === 1 && owned.length === 1 && owned[0].name === item.id,
       `Codex ${item.id} 必须是唯一、同名、已安装的个人原件；缺失或同名来源不明`);
     const f = owned[0];
-    stop(f.file === path.join(home, '.agents/skills', item.id, 'SKILL.md') || f.file === path.join(root, 'skills', item.id, 'SKILL.md'),
+    stop(f.file === path.join(account, '.agents/skills', item.id, 'SKILL.md') || f.file === path.join(root, 'skills', item.id, 'SKILL.md'),
       `Codex ${item.id} 不在已验证的一级原生位置`);
     addStamp(f.file);
     const matching = rules.filter((row) => row.path === f.file || row.path === f.canonical || real(row.path) === f.canonical);
@@ -327,12 +338,14 @@ function piReuseDiagnostic(root, home, dirs, items, sourceOf) {
     truncated: dirs.length > scopedDirs.length || selected.length > requests.length, requests };
 }
 
-export function nativePlan(engine, binding, workspace, items, sourceOf, guidance, ambient = process.env, home = ambient.HOME, projectOwns = () => false, profile, contract, contractSourceOf, skillRows, assemblyOptions) {
+export function nativePlan(engine, binding, workspace, items, sourceOf, guidance, ambient = process.env, home = windows ? ambient.USERPROFILE : ambient.HOME, projectOwns = () => false, profile, contract, contractSourceOf, skillRows, assemblyOptions) {
   const view = { mode: engine === 'codex' ? 'codex-default' : 'native-overlay', status: 'blocked',
     ...(profile ? { engineOption: { profile } } : {}),
     guarantee: '不迁移状态、不替换原生技能根；实机配置未启动验证' };
   try {
-    stop(process.platform === 'linux' && !ambient.WSL_DISTRO_NAME && !ambient.WSL_INTEROP && absolute(home), '原生按需装配目前仅验证本机 Linux');
+    stop((process.platform === 'linux' || (windows && process.arch === 'x64' && engine === 'codex')) &&
+      !ambient.WSL_DISTRO_NAME && !ambient.WSL_INTEROP && absolute(home), 'Unsupported native engine or home');
+    if (windows) stop(!ambient.HOME || path.resolve(ambient.HOME) === home, 'Conflicting HOME and USERPROFILE');
     stop(!ambient.NODE_OPTIONS && !ambient.NODE_PATH, '自定义 Node 启动环境可能改变原生发现；不清除也不猜测');
     const isCodex = engine === 'codex';
     stop(profile === undefined || (isCodex && isCodexProfile(profile)), '无效的可选 Codex 引擎配置名');
@@ -340,7 +353,7 @@ export function nativePlan(engine, binding, workspace, items, sourceOf, guidance
     const defaultRoot = path.join(home, isCodex ? '.codex' : '.pi/agent');
     const routed = ambient[variable];
     const root = isCodex ? routed ?? defaultRoot : binding.root;
-    stop(absolute(root) && root !== '/' && real(home) === home && stat(home)?.isDirectory(), '原生 HOME 和状态根必须使用本机规范路径');
+    stop(absolute(root) && root !== path.parse(root).root && real(home) === home && stat(home)?.isDirectory(), '原生 HOME 和状态根必须使用本机规范路径');
     if (isCodex) stop(!projectOwns(home) && !projectOwns(root), 'Codex HOME/状态根不能来自受管项目');
     if (stat(root, false) || !isCodex || routed !== undefined) {
       stop(real(root) === root && stat(root)?.isDirectory(), '原生状态根必须是存在的本机实体目录，不允许重定向');

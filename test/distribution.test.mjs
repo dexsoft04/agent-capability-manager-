@@ -29,7 +29,7 @@ function fixture(t) {
   put('agentic-config/example/device.toml', 'not distributed');
   put('skills/active/legacy/SKILL.md', 'not distributed');
   put('mcp/codex/config.toml', '[mcp_servers.demo]\ncommand="__ABSOLUTE_NPX__"\n');
-  put('hooks/codex/config.toml', 'script="__NATIVE_HOOK_SCRIPT__"\n');
+  put('hooks/codex/config.toml', '[[hooks.SessionStart]]\n[[hooks.SessionStart.hooks]]\ntype="command"\ncommand=\'python3 "__NATIVE_HOOK_SCRIPT__"\'\n');
   put('hooks/personal/session_start_audit.py', 'raise RuntimeError()\n');
   const device = id => {
     const home = path.join(tmp, id);
@@ -68,8 +68,8 @@ test('one local directory installs on two devices without transferring authority
     assert.equal(fs.realpathSync(path.join(d.home, '.agents/acm')), result.policyRoot);
     if (windows) {
       assert.ok(fs.readFileSync(path.join(d.home, '.local/bin/acm.cmd'), 'utf8').includes(cli));
-      assert.deepEqual(result.pendingBindings, ['hooks', 'mcp']);
-      assert.ok(!fs.existsSync(path.join(installed, 'bindings')));
+      assert.deepEqual(result.pendingBindings, ['mcp']);
+      assert.match(fs.readFileSync(path.join(installed, 'bindings/hooks/config.toml'), 'utf8'), /python\.exe.*session_start_audit\.py/i);
     } else {
       assert.equal(fs.realpathSync(path.join(d.home, '.local/bin/acm')), cli);
       assert.ok(fs.readFileSync(path.join(installed, 'bindings/hooks/config.toml'), 'utf8').includes(installed));
@@ -123,7 +123,7 @@ test('foreign links and out-of-tree entries fail before activation', supported, 
   assert.deepEqual(fs.readdirSync(b.home), []);
 });
 
-test('an update preserves installed skill discovery and rejects disappeared or renamed skills', { skip: process.platform !== 'linux' }, t => {
+test('an update preserves installed skill discovery and rejects disappeared or renamed skills', supported, t => {
   const { source, put, device } = fixture(t);
   const d = device('one');
   d.run('install', '--source', source);
@@ -177,4 +177,22 @@ test('source links, ambiguous paths and sensitive entries are rejected', support
     fs.unlinkSync(file);
   }
   assert.deepEqual(fs.readdirSync(d.home), []);
+});
+
+test('Windows resolves a vetted npx installation without invoking its cmd shim', { skip: !windows }, t => {
+  const { tmp, source, device } = fixture(t);
+  const d = device('bound'), folder = path.join(tmp, 'local node');
+  const shim = path.join(folder, 'npx.cmd'), main = path.join(folder, 'node_modules/npm/bin/npx-cli.js');
+  fs.mkdirSync(path.dirname(main), { recursive: true });
+  fs.writeFileSync(shim, '@exit /b 42');
+  d.refuse('install', '--source', source, '--npx', shim);
+  fs.writeFileSync(main, '');
+  fs.writeFileSync(path.join(folder, 'node.exe'), '');
+  const result = d.run('install', '--source', source, '--npx', shim);
+  assert.deepEqual(result.pendingBindings, []);
+  const config = fs.readFileSync(path.join(result.policyRoot, '../bindings/mcp/config.toml'), 'utf8');
+  assert.ok(config.includes(JSON.stringify(main)));
+  assert.ok(config.includes(JSON.stringify(path.join(folder, 'node.exe'))));
+  assert.doesNotMatch(config, /\.cmd|__ABSOLUTE_NPX__/);
+  assert.equal(d.run('update').status, 'unchanged');
 });

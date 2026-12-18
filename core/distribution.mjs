@@ -151,6 +151,38 @@ function verifyCandidate(root) {
   return { policy, profiles: profileFiles.length, externalSkills };
 }
 
+function windowsBinding(file, kind, value, marker) {
+  const source = readUserConfig(file, kind);
+  check(isLocalPath(value, 'win32') && path.resolve(value) === value, 'Invalid Windows binding');
+  if (kind === 'mcp') {
+    // Resolve the local npm launcher to argv. Never execute a cmd/bat shim.
+    check(path.basename(value).toLowerCase() === 'npx.cmd' && stat(value)?.isFile(), 'Expected local npx.cmd');
+    const node = path.join(path.dirname(value), 'node.exe');
+    const entry = path.join(path.dirname(value), 'node_modules/npm/bin/npx-cli.js');
+    check(stat(node)?.isFile() && stat(entry)?.isFile(), 'Missing local node.exe or npx-cli.js');
+    for (const server of Object.values(source.mcp_servers ?? {})) {
+      if (server.command !== marker) continue;
+      check(!server.args || Array.isArray(server.args), 'Invalid npx arguments');
+      server.command = node;
+      server.args = [entry, ...(server.args ?? [])];
+    }
+  } else {
+    const python = spawnSync('python.exe', ['-IBS', '-c', 'import sys; print(sys.executable)'],
+      { cwd: path.parse(file).root, encoding: 'utf8', windowsHide: true, timeout: 3000 });
+    const interpreter = python.stdout?.trim();
+    if (python.status !== 0 || !isLocalPath(interpreter, 'win32') || !fs.statSync(interpreter).isFile() ||
+      !/^[a-z]:[\\A-Za-z0-9_.-]+$/i.test(interpreter) || !/^[a-z]:[\\A-Za-z0-9_. -]+$/i.test(value)) return null;
+    for (const groups of Object.values(source.hooks ?? {})) for (const group of groups) {
+      for (const row of group.hooks) if (row.command === 'python3 "' + marker + '"') {
+        row.command = (interpreter + ' "' + value + '"').replaceAll('\\', '/');
+      }
+    }
+  }
+  const result = encodeToml(source);
+  check(!result.includes(marker), 'Unsupported Windows binding template');
+  return result;
+}
+
 function prepareBindings(root, installed, npx) {
   const roots = {};
   for (const [key, folder] of Object.entries({ rules: 'rules', instructions: 'instructions',
@@ -161,12 +193,15 @@ function prepareBindings(root, installed, npx) {
     ['mcp', '__ABSOLUTE_NPX__', npx],
     ['hooks', '__NATIVE_HOOK_SCRIPT__', path.join(installed, 'hooks/personal/session_start_audit.py')]
   ]) {
-    // Current native command templates are POSIX-only. Keep the sources on Windows.
-    if (windows) continue;
     const file = path.join(root, kind, 'codex/config.toml');
     if (!stat(file)) continue;
     let text = fs.readFileSync(file, 'utf8');
-    if (text.includes(marker)) {
+    if (windows && text.includes(marker)) {
+      if (!value) continue;
+      if (kind === 'hooks') check(stat(path.join(root, 'hooks/personal/session_start_audit.py'))?.isFile(), 'Missing audit script');
+      text = windowsBinding(file, kind, value, marker);
+      if (!text) continue;
+    } else if (text.includes(marker)) {
       if (!value) continue;
       check(/^\/[a-zA-Z0-9_./@+ -]+$/.test(value) && path.resolve(value) === value, 'Unsafe device binding');
       if (kind === 'mcp') {
@@ -251,7 +286,7 @@ export function distribute(action, opts) {
         `Release would remove a configured device root: ${key}`);
     }
     const tree = treeHash(candidate);
-    const pendingBindings = windows ? ['hooks', 'mcp'].filter(kind => stat(path.join(candidate, kind, 'codex/config.toml'))) : [];
+    const pendingBindings = ['hooks', 'mcp'].filter(kind => !roots[kind] && stat(path.join(candidate, kind, 'codex/config.toml')));
     const result = { source, sha256, pendingBindings, profiles, externalSkills, policyRoot, deviceFile, previous: before?.sha256, unboundRoots, executionAllowed: false };
     if (opts['dry-run']) return { ...result, status: 'preview', roots };
     for (const dir of [store, path.dirname(deviceFile), path.dirname(link), path.dirname(bin)]) secureDir(dir, true);

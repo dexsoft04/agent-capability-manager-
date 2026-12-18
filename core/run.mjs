@@ -7,6 +7,13 @@ import { SessionStore } from './store.mjs';
 
 function processExit(spec, args, options) {
   return new Promise((resolve, reject) => {
+    if (process.platform === 'win32') {
+      // CreateProcessW counts UTF-16 code units including quoting and the terminating NUL.
+      const quotedLength = arg => !arg || /[ \t"]/.test(arg)
+        ? 2 + arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1').length : arg.length;
+      requireThat([spec.file, ...spec.prefix, ...args].reduce((n, arg) => n + quotedLength(arg) + 1, 0) <= 32767,
+        'Windows command line exceeds the native launch limit', 'ENGINE_ARGS');
+    }
     const child = spawn(spec.file, [...spec.prefix, ...args], { ...options, shell: false, stdio: 'inherit' });
     const signals = ['SIGINT', 'SIGTERM'];
     const interrupt = (sig) => { if (child.exitCode === null && child.signalCode === null) child.kill(sig); };

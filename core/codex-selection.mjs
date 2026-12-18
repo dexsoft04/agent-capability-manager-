@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { AcmError, own, readConfig, readUserConfig, requireThat, tomlLiteral } from './config.mjs';
+import { AcmError, isLocalPath, own, readConfig, readUserConfig, requireThat, tomlLiteral } from './config.mjs';
 import { selectNativeHooks, verifyNativeHooks } from './codex-hooks.mjs';
 
 const check = (ok, message) => requireThat(ok, message, 'NATIVE_SELECTION');
@@ -12,6 +12,7 @@ const sha256 = value => createHash('sha256').update(value).digest('hex');
 const normalize = value => value.replaceAll('\r\n', '\n').trim();
 const present = file => fs.lstatSync(file, { throwIfNoEntry: false });
 export const canProjectStdio = server => table(server) && Boolean(text(server.command)) && path.isAbsolute(server.command) &&
+  (process.platform !== 'win32' || (isLocalPath(server.command, 'win32') && /\.exe$/i.test(server.command))) &&
   Object.keys(server).every(key => ['command', 'args', 'env_vars', 'enabled', 'required', 'startup_timeout_sec', 'tool_timeout_sec',
     'enabled_tools', 'disabled_tools'].includes(key)) &&
   ['args', 'env_vars', 'enabled_tools', 'disabled_tools'].every(key => !own(server, key) ||
@@ -267,7 +268,7 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
     let bindings = (assembly.hooks.require_native || resolutions.some(row => row.status === 'native-hook-matched')) ?
       verifyNativeHooks(sources, states) : [];
     if (Object.keys(data).length) {
-      const file = '/<session-flags>/config.toml';
+      const file = path.resolve('/<session-flags>/config.toml');
       bindings = verifyNativeHooks([...sources, { file, data, optional: true }], states);
     }
     for (const [event, groups] of Object.entries(data)) {

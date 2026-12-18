@@ -9,7 +9,10 @@ const checked = (condition, reason) => requireThat(condition, reason, 'NATIVE_HO
 const fields = (row, allowed) => row && typeof row === 'object' && !Array.isArray(row) &&
   Object.keys(row).every(key => allowed.includes(key));
 
-// Codex 0.178.0 hashes each normalized handler with its event and effective matcher.
+const effectiveCommand = row => process.platform === 'win32'
+  ? row.commandWindows ?? row.command_windows ?? row.command : row.command;
+
+// Codex hashes each normalized handler with its event and effective matcher.
 function declarationHash(event, matcher, row) {
   checked(fields(row, ['type', 'command', 'commandWindows', 'command_windows', 'timeout', 'async', 'statusMessage',
     'onFailure', 'includeWorkspaceRoots', 'additionalContextLimit']) && row.type === 'command' &&
@@ -26,7 +29,9 @@ function declarationHash(event, matcher, row) {
     'Hook 阻断策略或字段存在冲突');
   const shortEvent = event === 'SessionEnd' || event === 'Interrupt';
   const timeout = Math.max(1, shortEvent ? Math.min(3, row.timeout ?? 1) : row.timeout ?? 600);
-  const handler = { type: 'command', command: row.command, timeout, async: row.async ?? false };
+  const command = effectiveCommand(row);
+  checked(command.trim() && !command.includes('\0'), 'Invalid effective hook command');
+  const handler = { type: 'command', command, timeout, async: row.async ?? false };
   for (const key of ['statusMessage', 'onFailure']) if (own(row, key)) handler[key] = row[key];
   if (row.includeWorkspaceRoots) handler.includeWorkspaceRoots = true;
   checked(!own(row, 'additionalContextLimit'), 'Hook additionalContextLimit 尚无固定版本的归一化验收');
@@ -88,8 +93,11 @@ export function verifyNativeHooks(sources, states) {
 export function namedHookCommands(data) {
   return Object.entries(data).flatMap(([event, groups]) => Array.isArray(groups) ? groups.flatMap((group, index) =>
     Array.isArray(group?.hooks) ? group.hooks.flatMap(row => {
-      if (row?.type !== 'command' || typeof row.command !== 'string' || /[;&|<>`$\\\r\n]/.test(row.command)) return [];
-      const paths = (row.command.match(/"[^"]+"|'[^']+'|[^\s]+/g) ?? []).map(token => token.replace(/^["']|["']$/g, ''))
+      if (row?.type !== 'command') return [];
+      const command = effectiveCommand(row);
+      const unsafe = process.platform === 'win32' ? /[;&|<>`$%!\r\n]/ : /[;&|<>`$\\\r\n]/;
+      if (typeof command !== 'string' || unsafe.test(command)) return [];
+      const paths = (command.match(/"[^"]+"|'[^']+'|[^\s]+/g) ?? []).map(token => token.replace(/^["']|["']$/g, ''))
         .filter(file => path.isAbsolute(file) && /\.(?:py|sh|bash|js|mjs|ps1)$/i.test(file));
       if (paths.length !== 1) return [];
       return [{ id: path.parse(paths[0]).name, script: paths[0], event, index, group }];

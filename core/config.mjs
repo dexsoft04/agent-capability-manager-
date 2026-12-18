@@ -32,13 +32,14 @@ export function rejectLegacyBot(value, where) {
   requireThat(!own(value, 'bot') && !own(value, 'bots'),
     `${where} 含旧 Bot 配置；请先对照旧覆盖和限制，显式迁移到项目/角色/Profile，Orca 仅映射到选定环境。见 docs/configuration.md`, 'BOT_MIGRATION');
 }
+const userHome = env => process.platform === 'win32' ? env.USERPROFILE || env.HOME || '' : env.HOME || env.USERPROFILE || '';
 export function defaultPolicyPath(env = process.env) {
-  const root = env.ACM_CONFIG_DIR || path.join(env.HOME || env.USERPROFILE || '', '.agents/acm');
+  const root = env.ACM_CONFIG_DIR || path.join(userHome(env), '.agents/acm');
   requireThat(path.isAbsolute(root), 'ACM 配置根必须是本机绝对路径', 'CONFIG_TRUST');
   return path.join(root, 'config.toml');
 }
 export function defaultDevicePath(policyPath, { explicit = false, env = process.env } = {}) {
-  const local = path.join(env.XDG_CONFIG_HOME || path.join(env.HOME || env.USERPROFILE || '', '.config'), 'acm', 'device.toml');
+  const local = path.join(env.XDG_CONFIG_HOME || path.join(userHome(env), '.config'), 'acm', 'device.toml');
   const root = path.dirname(policyPath);
   // Retain the adjacent device file for explicit, physical legacy roots.
   const adjacent = path.join(root, 'device.toml');
@@ -239,8 +240,8 @@ function validateSkillConfig(skills) {
   schema(Array.isArray(skills.config) && skills.config.length <= 256, 'skills.config 需要 path/enabled 行数组');
   for (const row of skills.config) {
     object(row, 'skills.config', ['path', 'enabled']);
-    schema(typeof row.path === 'string' && row.path.length <= 4096 && row.path.endsWith('/SKILL.md') && !/[\x00-\x1f\x7f]/.test(row.path) &&
-      (isLocalPath(row.path, 'linux') || isRelative(row.path) || (row.path.startsWith('@') && isRelative(row.path.slice(1)))) && typeof row.enabled === 'boolean', 'skills.config 必须是 SKILL.md 路径和布尔 enabled');
+    schema(typeof row.path === 'string' && row.path.length <= 4096 && (row.path.endsWith('/SKILL.md') || (process.platform === 'win32' && row.path.endsWith('\\SKILL.md'))) && !/[\x00-\x1f\x7f]/.test(row.path) &&
+      (isLocalPath(row.path, process.platform) || isRelative(row.path) || (row.path.startsWith('@') && isRelative(row.path.slice(1)))) && typeof row.enabled === 'boolean', 'skills.config 必须是 SKILL.md 路径和布尔 enabled');
   }
 }
 const record = (entry) => entry !== null && typeof entry === 'object' && !Array.isArray(entry);
