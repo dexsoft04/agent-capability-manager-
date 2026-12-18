@@ -17,7 +17,9 @@ const tracedCalls = 'connect,sendto,sendmsg,sendmmsg,io_uring_setup';
 const traced = (spec, args) => ['-qq', '-f', '-o', '/dev/null', '-e', `trace=${tracedCalls}`, '-e', `inject=${tracedCalls}:error=EPERM`,
   spec.file, ...spec.prefix, ...args];
 function command(spec, args, options) {
-  const r = spawnSync(trace, traced(spec, args), { ...options, timeout: 8000, maxBuffer: 4 * 1024 * 1024, encoding: 'utf8' });
+  // Bound the whole traced process group, not just the strace process with inherited pipes.
+  const r = spawnSync('/usr/bin/timeout', ['--kill-after=1s', '8s', trace, ...traced(spec, args)],
+    { ...options, timeout: 10000, maxBuffer: 4 * 1024 * 1024, encoding: 'utf8' });
   assert.equal(r.status, 0, `Synthetic command ${args.at(-1)} failed (${r.error?.code ?? r.status}): ${(r.stderr ?? '').slice(-900)}`);
   return r.stdout;
 }
@@ -122,11 +124,9 @@ try {
     installedSyntheticPlugin: 1, baselineSkills: baseline.length, concurrentRoles: 2, instructionRenderings: 3, nativeControlsUnchanged: true, sameNameBlocked: true, rollback: true }));
 
   const piBase = { cwd: f.work, env: { ...f.ambient('pi'), PI_CODING_AGENT_DIR: f.pi } };
-  const getPi = async (options, args = []) => {
-    const commands = await rpc(pi, [...args, '--mode', 'rpc', '--offline'], options,
-      [{ id: 'catalog', type: 'get_commands' }], (msg) => msg.id === 'catalog' && msg.success ? msg.data.commands : undefined);
-    return commands.filter((x) => x.source === 'skill').map((x) => x.name).sort();
-  };
+  const piCommands = (options, args = []) => rpc(pi, [...args, '--mode', 'rpc', '--offline'], options,
+    [{ id: 'catalog', type: 'get_commands' }], (msg) => msg.id === 'catalog' && msg.success ? msg.data.commands : undefined);
+  const getPi = async (options, args = []) => (await piCommands(options, args)).filter((x) => x.source === 'skill').map((x) => x.name).sort();
   const piBaseline = await getPi(piBase);
   assert.deepEqual(piBaseline, ['skill:native-pi-explicit', 'skill:native-pi-keep', 'skill:pi-global', 'skill:project-native']);
   const pr = projection('pi', 'reviewer'), pd = projection('pi', 'developer'), pn = projection('pi', 'reviewer', 'notebook');
@@ -160,8 +160,11 @@ try {
   assert.match(planOf('pi').view.issues.join(), /同名/);
   fs.renameSync(path.dirname(piCollision), path.join(f.temp, 'pi-negative'));
   const extSkill = put(path.join(f.temp, 'extension-resource/SKILL.md'), '---\nname: pi-extension-skill\ndescription: Synthetic dynamic skill.\n---\nMarker.\n');
-  put(path.join(f.pi, 'extensions/fixture.js'), `export default (pi) => pi.on('resources_discover', async () => ({skillPaths:[${JSON.stringify(extSkill)}]}));`);
-  const withExtension = await getPi(piBase);
+  const extFile = path.join(f.pi, 'extensions/fixture.js');
+  const dynamicDiscovery = (...files) => put(extFile, `export default (pi) => pi.on('resources_discover', async () => ({skillPaths:${JSON.stringify(files)}}));`);
+  dynamicDiscovery(extSkill);
+  const oneSource = await piCommands(piBase);
+  const withExtension = oneSource.filter((x) => x.source === 'skill').map((x) => x.name).sort();
   assert.deepEqual(withExtension, [...piBaseline, 'skill:pi-extension-skill'].sort());
   assert.match(planOf('pi').view.issues.join(), /可能动态贡献技能/);
   const guidanceOnly = { ...f.policy, registry: {}, defaults: {}, platforms: {}, bots: { terminal: {}, 'orca-reviewer': {} },
@@ -171,9 +174,56 @@ try {
   const gs = store.apply(guidance);
   assert.deepEqual(await getPi(piBase, nativeLaunchArgs(gs.directory, guidance)), withExtension);
   store.rollback(gs.id);
+  const otherExtSkill = put(path.join(f.temp, 'other-extension-resource/SKILL.md'), '---\nname: pi-extension-skill\ndescription: Different same-name candidate.\n---\nMarker.\n');
+  dynamicDiscovery(extSkill, otherExtSkill);
+  // The native renderer can pick a winner: even sourceInfo for the winner does not attest that it was unique.
+  assert.deepEqual(await piCommands(piBase), oneSource);
+  assert.equal(planOf('pi').view.native.reuse.status, 'not-certified');
   assert.deepEqual(snapshot(nativeFiles), before);
   console.log(JSON.stringify({ engine: 'pi', version: pi.version, nativeSkills: piBaseline.length, explicitSDK: observed.explicit.length,
-    concurrentProfiles: 3, nativeContextAndAppend: true, sameNameBlocked: true, dynamicExtensionWithGuidanceOnly: 'preserved', dynamicExtensionWithSkills: 'blocked', rollback: true }));
+    concurrentProfiles: 3, nativeContextAndAppend: true, sameNameBlocked: true, dynamicExtensionWithGuidanceOnly: 'preserved',
+    dynamicExtensionWithSkills: 'blocked', dynamicDuplicateHiddenByRpcCatalog: true, rollback: true }));
+
+  // Compare the same native -p with and without the ACM skill overlay on one actual debug surface.
+  const workInHome = path.join(f.home, 'worktrees', 'microbeam');
+  put(path.join(workInHome, 'AGENTS.md'), 'NATIVE_NAMED_MICROBEAM_PROJECT\n');
+  put(path.join(f.codex, 'microbeam.config.toml'), 'model_reasoning_effort = "low"\ndeveloper_instructions = "NATIVE_MICROBEAM_DEVELOPER_GUIDANCE"\n');
+  put(path.join(f.home, '.agents/skills/gameplay-e2e-testing/agents/openai.yaml'), 'policy:\n  allow_implicit_invocation: true\n');
+  const namedInputs = [path.join(f.codex, 'config.toml'), path.join(f.codex, 'microbeam.config.toml'), path.join(workInHome, 'AGENTS.md')];
+  const namedBefore = snapshot(namedInputs);
+  const namedDevice = { ...f.device, workspaces: { ...f.device.workspaces, mcbeam: [workInHome] }, aliases: { 'mcbeam-main': workInHome } };
+  const baselineNamed = render({ args: ['-p', 'microbeam'], options: { ...cxOptions, cwd: workInHome } });
+  const namedPolicy = { ...f.policy, instructions: {}, workspaceSkills: { 'mcbeam-main': { 'gameplay-e2e-testing': 'universal' } } };
+  const rendered = new Map();
+  for (const role of ['reviewer', 'developer']) {
+    const ctx = { ...f.context('codex', role), workspace: workInHome };
+    const plan = prepare(namedPolicy, { ...namedDevice, instructionApprovals: {} }, ctx, { ambient: f.ambient('codex') });
+    assert.deepEqual(plan.view.issues, []);
+    assert.equal(plan.view.native.developerInstructions, 'native-unchanged');
+    assert.equal(plan.view.instructions.target, null);
+    const session = store.apply(plan);
+    const args = nativeLaunchArgs(session.directory, plan);
+    assert.deepEqual(args.slice(0, 3), ['--no-daemon', '-p', 'microbeam']);
+    assert.ok(!args.some((a) => a.startsWith('developer_instructions=')));
+    rendered.set(role, render({ args, options: { ...cxOptions, cwd: workInHome } }));
+    store.rollback(session.id);
+  }
+  for (const text of [baselineNamed, ...rendered.values()]) {
+    assert.match(text, /NATIVE_MICROBEAM_DEVELOPER_GUIDANCE/);
+    assert.match(text, /NATIVE_NAMED_MICROBEAM_PROJECT/);
+    assert.match(text, /native-codex-keep/);
+    assert.doesNotMatch(text, /native-codex-disabled|Development role|Review role/);
+  }
+  assert.match(baselineNamed, /gameplay-e2e-testing/);
+  assert.match(rendered.get('reviewer'), /gameplay-e2e-testing/);
+  assert.doesNotMatch(rendered.get('developer'), /gameplay-e2e-testing/);
+  assert.deepEqual(snapshot(namedInputs), namedBefore);
+  const conflictCtx = { ...f.context('codex', 'reviewer'), workspace: workInHome };
+  const required = structuredClone(f.policy);
+  required.instructions.reviewer.requiresNative = true;
+  assert.match(prepare(required, namedDevice, conflictCtx, { ambient: f.ambient('codex') }).view.issues.join(), /已有 developer_instructions/);
+  console.log(JSON.stringify({ engine: 'codex', namedProfile: 'microbeam', sameSurface: 'debug prompt-input', baselineAndRoleRenderings: 3,
+    namedDeveloperInstructionsPreserved: true, projectSkillSelectionObserved: true, requiredGuidanceConflictBlocked: true }));
   console.log(JSON.stringify({ liveModelCalls: 0, realHomeLaunches: 0 }));
 } finally {
   fs.rmSync(f.temp, { recursive: true, force: true });

@@ -2,6 +2,8 @@
 
 ACM 可以在**既有原生环境**上做一次性装配，不必换干净 HOME。设备文件明确选原生状态根；普通原生命令、旧会话和原有设置继续可用。`candidate` 意味着**当前输入符合本版试点合同**，不是已切流、已验证真实账号或桌面端已接管。
 
+实际 `codex -p microbeam` 请选择 [保留原生指令、只选择技能的配置与验收](microbeam-native.md)。旧试点策略的必需角色指令仍不能覆盖平台原指令；同页也列出 Pi 只读诊断和保持原入口的原因。
+
 ## Agent 最短试用
 
 ```sh
@@ -22,7 +24,7 @@ HOME="$H" node bin/acm.mjs preview --policy "$P" --device "$D" \
 
 | 引擎 | 支持的原生增量 | 停在原入口的情况 |
 |---|---|---|
-| Codex 0.178.0 | 保留 HOME、原生 AGENTS、命名 profile（若登记）、插件、规则、权限和 Hooks。只复用与登记原件一致且唯一的已发现个人技能；只为策略管理的未选原件追加路径级禁用，完整保留原有禁用。批准的角色指导用进程局部 `developer_instructions`，不占原生项目 AGENTS 的发现路径。 | 缺命名文件、同名、失效或未安装来源、已禁用项被请求启用、原生显式/隐式模式不匹配、项目/系统配置层或已有 `developer_instructions` 的冲突。不会用 `--add-dir` 放宽写范围，也不会临时安装技能。现有 `-p microbeam` 自带平台指令，**带 ACM 角色指导的叠加被拒绝**；继续使用该原生命令，不能把不带 `-p` 的候选当成等价替换。需要系统 Python 3.11+ 读取受限 TOML 字段。 |
+| Codex 0.178.0 | 保留 HOME、原生 AGENTS、命名 profile（若登记）、插件、规则、权限和 Hooks。只复用与登记原件一致且唯一的已发现个人技能；只为策略管理的未选原件追加路径级禁用，完整保留原有禁用。批准的角色指导用进程局部 `developer_instructions`，不占原生项目 AGENTS 的发现路径。 | 缺命名文件、同名、失效或未安装来源、已禁用项被请求启用、原生显式/隐式模式不匹配、项目/系统配置层或已有 `developer_instructions` 的冲突。不会用 `--add-dir` 放宽写范围，也不会临时安装技能。现有 `-p microbeam` 自带平台指令：可使用独立的技能选择策略，**带必需 ACM 角色指导的叠加仍被拒绝**；不带 `-p` 的候选不是等价替换。需要系统 Python 3.11+ 读取受限 TOML 字段。 |
 | Pi 1.10.0 | 保留用户/项目信任、设置、原生发现和原生 `APPEND_SYSTEM.md`；通过 `--skill` 追加不同名的私有技能，通过 `--append-system-prompt` 追加批准的角色指导。不抑制原生资源、MCP 或内置扩展，不让已禁用的同名原件重新出现。 | 选择技能时若有包、动态扩展、未知资源过滤、同名（包括已禁用）、不能确认既有发现源，则拒绝；需要项目级 `APPEND_SYSTEM.md` 信任判断时不猜测。单纯指导且没有选配技能的策略可以保留扩展，并非带扩展的选配验收。**本机现有 Pi 自定义扩展还不能进入技能试点**；保持现用 Pi。 |
 | Claude Code / dsh | 保留首期独立隔离适配、预览和限制说明。 | 不接管既有环境，不从 Orca 原生入口装配。 |
 
@@ -35,7 +37,7 @@ HOME="$H" node bin/acm.mjs preview --policy "$P" --device "$D" \
 | 本机真实元数据，只读 | `node scripts/native-metadata.mjs "$HOME/myspace/note-gen/07_AI-Assets"`：合成 cwd 对照实际公共技能原件与两套 Codex 根，原生 18 条/198 条规则保留；devops、notebook、microbeam 开发/审查 4 个候选。`-p microbeam` 角色增量因已有指令拒绝；真实 Pi 有自定义扩展而拒绝。 | 没用真实 cwd、真实账号运行引擎；扫描的是文件路径和有限元数据，不是有效目录。没有读认证文件、真实会话或 Pi 私有设置目标。 |
 | 真实 Codex，非空临时环境 | `skills/list` 对照 13 条，保留 6 个发行内置、1 个实际由临时 marketplace 安装的合成插件能力、项目项和用户原有禁用。两套角色同时变更各自选择，回滚后原生目录等于基线；真实负例目录能看到同名项，ACM 拒绝接入。`config/read` 的审批、沙箱、Hook 功能开关不变；`debug prompt-input` 看到 devops/notebook、microbeam/角色及原生项目标记。 | 命名 profile 和角色指令由 `debug prompt-input` 验证；`app-server` 不吃 `-p`，技能/控制对照单独用不带 `-p` 的同源 CLI 覆盖。显式项的原生 YAML 与目录可见性一致，未提交模型请求或验证实际自动/手动触发；未执行实际 Hook 拒绝。 |
 | 真实 Pi，非空临时环境 | RPC 看到 4 个既有技能，禁用的仍不出现；原生 RPC 能看到同名对照项，ACM 拒绝追加；并发三组角色/工作区的附加目录精确，回滚回到基线。真实 SDK 看到原生与 ACM 显式技能 2 项、用户/项目 context 及原生和角色的两段附加指导。合成动态扩展确实贡献额外技能；指导-only 不丢它，有选配技能时拒绝。 | 无模型、未执行技能正文、未改变真实安装包或 Hook，也未验证真实账号。 |
-| Core 与 Orca SDK | 31 项核心测试 + 8 项 SDK 测试；含缺 profile、禁用、同名、未知扩展/包、限制、漂移、并发和清理；临时副本 `validate/inspect/check/test` 成功。原生运行 argv 测试是模拟引擎；面板生成命令/自动入口保持原样由 SDK stand-in 验证。 | 未安装插件或启动真实桌面终端；不将 SDK 结果记作 Orca 桌面端到端。 |
+| Core 与 Orca SDK | 首轮 31 项核心测试 + 8 项 SDK 测试；含缺 profile、禁用、同名、未知扩展/包、限制、漂移、并发和清理；临时副本 `validate/inspect/check/test` 成功。原生运行 argv 测试是模拟引擎；面板生成命令/自动入口保持原样由 SDK stand-in 验证。 | 未安装插件或启动真实桌面终端；不将 SDK 结果记作 Orca 桌面端到端。 |
 
 ```sh
 node --test test/*.test.mjs

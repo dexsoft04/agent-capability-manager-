@@ -224,7 +224,7 @@ export function prepare(policy, device, context, { ambient, home } = {}) {
   const { contents, roots, issues } = filesFor(policy, device, selection, binding);
   const instruction = composeInstructions(selection, device, workspace, binding);
   if (instruction.bytes) contents.set(instruction.target, instruction.bytes);
-  const sourceOf = (id, enabled) => {
+  const sourceOf = (id, enabled, metadataOnly = false) => {
     const { source } = policy.registry[id];
     if (!['personal', 'legacy'].includes(source.kind) || !own(device.roots, source.root)) {
       requireThat(!enabled, `Codex ${id} 未登记可复用的个人来源`);
@@ -232,8 +232,14 @@ export function prepare(policy, device, context, { ambient, home } = {}) {
     }
     const base = canonicalDirectory(device.roots[source.root], '资产根');
     const file = `${source.path}/SKILL.md`;
-    try { readAsset(base, file); } catch (error) { if (!enabled && error.code === 'ENOENT') return null; throw error; }
-    return path.join(base, file);
+    const full = path.join(base, file);
+    try {
+      if (metadataOnly) {
+        const st = fs.lstatSync(full);
+        requireThat(st.isFile() && st.nlink === 1 && fs.realpathSync(full) === full, '不能核对原件身份');
+      } else readAsset(base, file);
+    } catch (error) { if (!enabled && error.code === 'ENOENT') return null; throw error; }
+    return full;
   };
   const native = binding ? nativePlan(context.engine, binding, workspace, selection.items, sourceOf,
     instruction.target && instruction.target !== instructionPreview, ambient, home) : null;

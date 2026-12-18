@@ -103,9 +103,14 @@ function explicitCodex(skill) {
   return explicit;
 }
 function codex(root, home, dirs, binding, items, sourceOf, guidance, addStamp) {
-  stop(!stat('/etc/codex', false) && dirs.every((dir) => !stat(path.join(dir, '.codex/config.toml'), false)),
-    'Codex 具有项目或系统配置层，不能安全重写 skills.config');
   const config = path.join(root, 'config.toml');
+  // A checkout beneath HOME can encounter the very same user config path during the
+  // conservative ancestor walk. It was already projected as `base`, not a second source.
+  // Do not exempt an alias, a different profile root, or any actual project config.
+  stop(!stat('/etc/codex', false) && dirs.every((dir) => {
+    const layer = path.join(dir, '.codex/config.toml');
+    return layer === config || !stat(layer, false);
+  }), 'Codex 具有项目或系统配置层，不能安全重写 skills.config');
   const named = binding.profile ? path.join(root, `${binding.profile}.config.toml`) : null;
   const base = codexConfig(config), overlay = named ? codexConfig(named, true) : emptyToml;
   stop(!overlay.hasSkillConfig, 'Codex 命名 profile 自带技能状态，尚未验证其合并');
@@ -155,7 +160,8 @@ function codex(root, home, dirs, binding, items, sourceOf, guidance, addStamp) {
     stop(Buffer.byteLength(override) < 100 * 1024, 'Codex 技能状态超过单个启动参数的安全长度');
     args.push('-c', override);
   }
-  return { args, matches, inventory: facts.length, retainedRules: base.skills.length };
+  const developerInstructions = guidance ? 'acm-added' : base.hasDeveloperInstructions || overlay.hasDeveloperInstructions ? 'native-unchanged' : 'none';
+  return { args, matches, inventory: facts.length, retainedRules: base.skills.length, developerInstructions };
 }
 function pi(root, home, dirs, items, guidance, addStamp) {
   const configFiles = [path.join(root, 'settings.json'), ...dirs.map((dir) => path.join(dir, '.pi/settings.json'))];
@@ -209,6 +215,35 @@ function pi(root, home, dirs, items, guidance, addStamp) {
   return { args: cli, matches: chosen.map(({ id }) => ({ id, action: 'private-addition' })), inventory: list.size };
 }
 
+// Metadata only. Directory/file names are hints, not the full pre-dedup skill catalog.
+// Do not follow settings/extension links, run the loader, or read skill bodies here.
+function piReuseDiagnostic(root, home, dirs, items, sourceOf) {
+  const kind = (file) => {
+    try {
+      const st = stat(file, false);
+      return !st ? 'absent' : st.isSymbolicLink() ? 'link-not-read' : st.isDirectory() ? 'directory' : st.isFile() ? 'file' : 'other';
+    } catch { return 'unreadable'; }
+  };
+  const scopedDirs = dirs.slice(0, 32);
+  const selected = items.filter(({ mode }) => mode !== 'disabled');
+  const project = (name) => scopedDirs.map((dir) => kind(path.join(dir, '.pi', name))).filter((k) => k !== 'absent');
+  const skillRoots = [...new Set([path.join(root, 'skills'), path.join(home, '.agents/skills'),
+    ...scopedDirs.flatMap((dir) => [path.join(dir, '.pi/skills'), path.join(dir, '.agents/skills')])])];
+  const requests = selected.slice(0, 32).map(({ id, mode }) => {
+    const candidates = skillRoots.flatMap((dir) => [path.join(dir, id, 'SKILL.md'), path.join(dir, `${id}.md`)]).filter((file) => kind(file) !== 'absent');
+    const sources = new Set(candidates.flatMap((file) => {
+      try { return real(file) ?? []; } catch { return []; }
+    }));
+    let registered;
+    try { registered = sourceOf(id, true, true); } catch { /* Not a canonical, bound personal source. */ }
+    return { id, requested: mode, literalPaths: candidates.length, distinctResolvedSources: sources.size,
+      registeredPathSeen: registered ? sources.has(registered) : null, enabled: 'unknown', effectiveInvocation: 'unknown' };
+  });
+  return { status: 'not-certified', userSettings: kind(path.join(root, 'settings.json')), userExtensions: kind(path.join(root, 'extensions')),
+    projectSettings: project('settings.json'), projectExtensions: project('extensions'), coverage: 'literal-paths-only-not-a-native-catalog',
+    truncated: dirs.length > scopedDirs.length || selected.length > requests.length, requests };
+}
+
 export function nativePlan(engine, binding, workspace, items, sourceOf, guidance, ambient = process.env, home = ambient.HOME) {
   const view = { mode: 'native-overlay', root: binding.root, profile: binding.profile ?? null, status: 'blocked',
     guarantee: '不迁移状态、不替换原生技能根；实机配置未启动验证' };
@@ -227,6 +262,7 @@ export function nativePlan(engine, binding, workspace, items, sourceOf, guidance
       stamps.push([file, s && fs.realpathSync(file), s?.ino, s?.size, s?.mtimeMs, s?.ctimeMs]);
     };
     const dirs = parentDirs(workspace);
+    if (engine === 'pi' && items.some(({ mode }) => mode !== 'disabled')) view.reuse = piReuseDiagnostic(root, home, dirs, items, sourceOf);
     const compiled = engine === 'codex' ? codex(root, home, dirs, binding, items, sourceOf, guidance, addStamp) : pi(root, home, dirs, items, guidance, addStamp);
     const envOverrides = { [vars[0]]: root };
     const fingerprint = createHash('sha256').update(JSON.stringify([root, home, workspace, stamps, compiled])).digest('hex');

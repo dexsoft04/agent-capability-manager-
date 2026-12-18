@@ -41,6 +41,32 @@ test('Codex 复用既有来源，只追加会话级已登记个人禁用；独�
   assert.equal(fs.readFileSync(base, 'utf8'), original);
 });
 
+test('Codex HOME 下的工作区认得同一用户层；命名原生指令不写进计划或 argv', linux, (t) => {
+  const f = fixture(t);
+  const workspace = path.join(f.home, 'worktrees', 'microbeam');
+  fs.mkdirSync(workspace, { recursive: true });
+  f.device.workspaces.mcbeam = [workspace];
+  f.device.aliases['mcbeam-main'] = workspace;
+  put(path.join(f.codex, 'microbeam.config.toml'), 'developer_instructions="NATIVE_VALUE_MUST_NOT_BE_EXPORTED"\n');
+  const ctx = { ...f.context('codex'), workspace };
+  f.policy.instructions.reviewer.requiresNative = true;
+  assert.match(prepare(f.policy, f.device, ctx, { ambient: f.ambient('codex') }).view.issues.join(), /已有 developer_instructions/);
+  const policy = { ...f.policy, instructions: {} };
+  const device = { ...f.device, instructionApprovals: {} };
+  const plan = prepare(policy, device, ctx, { ambient: f.ambient('codex') });
+  assert.deepEqual(plan.view.issues, []);
+  assert.equal(plan.view.native.developerInstructions, 'native-unchanged');
+  assert.doesNotMatch(JSON.stringify(plan), /NATIVE_VALUE_MUST_NOT_BE_EXPORTED/);
+  const applied = f.store.apply(plan);
+  const argv = nativeLaunchArgs(applied.directory, plan);
+  assert.deepEqual(argv.slice(0, 3), ['--no-daemon', '-p', 'microbeam']);
+  assert.ok(!argv.some((arg) => arg.startsWith('developer_instructions=')));
+  assert.equal(f.store.rollback(applied.id).removed, true);
+  fs.mkdirSync(path.join(workspace, '.codex'));
+  fs.symlinkSync(path.join(f.codex, 'config.toml'), path.join(workspace, '.codex/config.toml'));
+  assert.match(prepare(policy, device, ctx, { ambient: f.ambient('codex') }).view.issues.join(), /项目或系统配置层/);
+});
+
 test('Codex 缺 profile、指令重叠、原生禁用、作用面冲突及同名都拒绝，且不退回隔离', linux, (t) => {
   const f = fixture(t);
   const named = path.join(f.codex, 'microbeam.config.toml');
@@ -104,6 +130,20 @@ test('Pi 拒绝无法盘点的扩展和包、被禁用同名及原生指令覆�
   fs.writeFileSync(settings, original);
   const ext = put(path.join(f.pi, 'extensions', 'fixture.js'), 'throw new Error("metadata must not execute extensions");');
   assert.match(issues(), /自定义扩展/);
+  const installed = path.join(f.piHome, '.agents/skills/gameplay-e2e-testing');
+  fs.symlinkSync(path.join(f.device.roots.assets, f.policy.registry['gameplay-e2e-testing'].source.path), installed, 'dir');
+  const blocked = f.plan('pi').view;
+  assert.equal(blocked.native.status, 'blocked');
+  assert.equal(blocked.native.reuse.status, 'not-certified');
+  assert.deepEqual(blocked.native.reuse.requests.find((item) => item.id === 'gameplay-e2e-testing'), { id: 'gameplay-e2e-testing',
+    requested: 'explicit', literalPaths: 1, distinctResolvedSources: 1, registeredPathSeen: true, enabled: 'unknown', effectiveInvocation: 'unknown' });
+  fs.renameSync(installed, path.join(f.temp, 'observed-skill'));
+  const originalPath = path.join(f.temp, 'pi-settings-target');
+  fs.renameSync(settings, originalPath);
+  fs.symlinkSync(originalPath, settings);
+  assert.equal(f.plan('pi').view.native.reuse.userSettings, 'link-not-read');
+  fs.renameSync(settings, path.join(f.temp, 'pi-settings-link'));
+  fs.renameSync(originalPath, settings);
   fs.renameSync(ext, path.join(f.temp, 'fixture.js'));
   put(path.join(f.work, '.pi/APPEND_SYSTEM.md'), 'NATIVE_PROJECT_APPEND');
   assert.match(issues(), /生效取决于原生信任/);
