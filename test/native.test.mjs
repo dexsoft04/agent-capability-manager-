@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { encodeToml } from '../core/config.mjs';
+import { verifiedVersions } from '../core/adapters.mjs';
 import { nativeLaunchArgs } from '../core/native.mjs';
 import { prepare } from '../core/plan.mjs';
 import { SessionStore } from '../core/store.mjs';
@@ -13,6 +14,11 @@ import { nativeFixture, put } from '../scripts/native-fixture.mjs';
 
 const cli = fileURLToPath(new URL('../bin/acm.mjs', import.meta.url));
 const linux = { skip: process.platform !== 'linux' };
+test('Codex compatibility stays platform-specific and exact across Windows upgrades and rollback', () => {
+  assert.deepEqual(verifiedVersions('codex', 'win32'), ['0.179.0', '0.177.4']);
+  assert.deepEqual(verifiedVersions('codex', 'linux'), ['0.178.0']);
+  assert.ok(!verifiedVersions('codex', 'win32').includes('0.179.1'));
+});
 function fixture(t) {
   const f = nativeFixture(fs.mkdtempSync(path.join(os.tmpdir(), 'acm-native-test-')));
   t.after(() => fs.rmSync(f.temp, { recursive: true, force: true }));

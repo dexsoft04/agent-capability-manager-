@@ -5,8 +5,9 @@ import { spawnSync } from 'node:child_process';
 import { AcmError, codexProfileOption, isCodexProfile, isLocalPath, requireThat, own } from './config.mjs';
 
 // Exact versions with offline evidence. An unknown version is never silently treated as compatible.
+const codexVersions = platform => platform === 'win32' ? ['0.179.0', '0.177.4'] : ['0.178.0'];
 export const adapters = Object.freeze({
-  codex: { version: process.platform === 'win32' ? '0.177.4' : '0.178.0', skills: 'runtime/home/.agents/skills', explicit: 'agents/openai.yaml', auth: ['OPENAI_API_KEY'], limitations: [] },
+  codex: { version: codexVersions(process.platform)[0], skills: 'runtime/home/.agents/skills', explicit: 'agents/openai.yaml', auth: ['OPENAI_API_KEY'], limitations: [] },
   pi: { version: '1.10.0', skills: 'bundle/skills', explicit: 'SKILL.md', auth: ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'DEEPSEEK_API_KEY'], limitations: [] },
   claude: { version: '2.1.351', skills: 'runtime/claude/skills', explicit: 'SKILL.md', auth: ['ANTHROPIC_API_KEY'], limitations: ['Claude --bare 仍允许企业策略/内置能力；未验证本版实际技能调用目录'] },
   dsh: { version: '0.3.0-rc.3', skills: 'runtime/dsh/skills', explicit: 'SKILL.md', auth: ['DEEPSEEK_API_KEY'], limitations: ['仅验证 headless profile 的离线装配与解析；不会载入 upstream 官方插件提供者，不适合替换依赖它们的环境；不承诺 TUI 或端到端模型调用'] },
@@ -156,6 +157,11 @@ function parseVersion(engine, stdout) {
   return value && /^\d+\.\d+\.\d+(?:[-+][a-zA-Z0-9.-]+)?$/.test(value) ? value : null;
 }
 
+export function verifiedVersions(engine, platform = process.platform) {
+  if (engine === 'codex') return codexVersions(platform);
+  return [adapters[engine].version];
+}
+
 export function probeVersion(device, engine, { ambient = process.env, temp = os.tmpdir(), check } = {}) {
   const spec = executable(device, engine, ambient);
   check?.(spec.file, ...spec.prefix);
@@ -168,7 +174,8 @@ export function probeVersion(device, engine, { ambient = process.env, temp = os.
     });
     const version = result.status === 0 ? parseVersion(engine, result.stdout ?? '') : null;
     requireThat(version, `${engine} --version 离线探测未返回可信版本`, 'ENGINE_PROBE');
-    return { ...spec, version, expected: adapters[engine].version, compatible: version === adapters[engine].version };
+    const versions = verifiedVersions(engine);
+    return { ...spec, version, expected: versions.join(' / '), compatible: versions.includes(version) };
   } finally { fs.rmSync(session, { recursive: true, force: true }); }
 }
 

@@ -143,6 +143,6 @@ Codex 递归扫描用户和项目的 `agents/` 目录。每个角色名只保留
 
 Windows 从技能目录联接读取跨目录的相对文件链接时，可能在用户目录下找错共享文件。安装和更新时，ACM 将技能内已核验的文件链接按同一版快照中的目标内容写成普通文件。知识库仍维护单份原件。更新共享引用后运行 `acm update` 并重新启动会话。
 
-在 Windows x64 上使用 Codex CLI 0.177.4。用 `node --test test/distribution.test.mjs` 检查本地安装、目录联接和回退。用 `node scripts/windows-native-probe.mjs C:\` 在指定的可写父目录下创建随机测试目录。可以替换为其他本机目录，祖先路径应无额外 Codex 配置。测试需要本机 Python 3.11+，审计脚本使用的解释器绝对路径不能含空格。
+在 Windows x64 上使用 Codex CLI 0.179.0（兼容已验证的 0.177.4）。用 `node --test test/distribution.test.mjs` 检查本地安装、目录联接和回退。用 `node scripts/windows-native-probe.mjs C:\` 在指定的可写父目录下创建随机测试目录。可以替换为其他本机目录，祖先路径应无额外 Codex 配置。测试需要本机 Python 3.11+，审计脚本使用的解释器绝对路径不能含空格。
 
 探针以临时配置启动真实 CLI，用原生提示词渲染核对公共层、命名层与独立 `-p`。它通过本机诊断接口读取角色定义、检查技能列表、触发临时 Hook、调用本地测试 MCP。仅测试目录内模拟已审批状态，改动定义后再次确认阻断。登录账户已有的 Skill 仍可能被发现。该测试不替用户批准真实 Hook，也不执行真实子任务、连接业务 MCP 或请求模型。
