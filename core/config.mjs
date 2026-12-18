@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { pythonCommand } from './host.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
@@ -559,7 +560,7 @@ export function readUserConfig(file, label) {
     if (error instanceof AcmError) throw error;
     throw new AcmError('CONFIG_TOML', `无法读取 ${label} TOML 文件`);
   }
-  const python = process.platform === 'win32' ? 'python.exe' : process.platform === 'linux' ? '/usr/bin/python3' : 'python3';
+  const python = pythonCommand();
   const result = spawnSync(python, ['-IBS', userParser], { input: bytes, encoding: 'utf8', timeout: 1800, maxBuffer: 1024 * 1024,
     cwd: path.parse(file).root || undefined, windowsHide: true });
   if (result.status === 0) return JSON.parse(result.stdout);

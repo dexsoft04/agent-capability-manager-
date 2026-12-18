@@ -1,0 +1,45 @@
+name: macOS ACM
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/macos.yml'
+      - 'core/**'
+      - 'bin/**'
+      - 'scripts/install-acm.mjs'
+      - 'test/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            arch: arm64
+            codex: '0.178.0'
+          - os: macos-15-intel
+            arch: x64
+            codex: '0.179.0'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check native runtime and install the pinned test engine
+        run: |
+          node --input-type=module -e "import { mac, pythonCommand } from './core/host.mjs'; import { execFileSync } from 'node:child_process'; if (!mac || process.arch !== '${{ matrix.arch }}') throw Error('Unexpected host'); execFileSync(pythonCommand(), ['-IBS', '-c', 'import tomllib, ctypes'], {stdio:'inherit'});"
+          npm install --prefix "$RUNNER_TEMP/codex-test" --ignore-scripts --no-audit --no-fund @openai/codex@${{ matrix.codex }}
+          echo "$RUNNER_TEMP/codex-test/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Test installation, rollback, skills and Codex launch in disposable homes
+        env:
+          ACM_TEST_CODEX: '1'
+        run: node --test test/distribution.test.mjs test/assembly-only.test.mjs test/posix-native.test.mjs

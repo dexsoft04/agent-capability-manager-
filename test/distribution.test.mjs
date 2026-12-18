@@ -8,9 +8,9 @@ import { fileURLToPath } from 'node:url';
 
 const cli = fileURLToPath(new URL('../bin/acm.mjs', import.meta.url));
 const windows = process.platform === 'win32';
-const supported = { skip: !windows && process.platform !== 'linux' };
+const supported = { skip: !windows && !['linux', 'darwin'].includes(process.platform) };
 function fixture(t) {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'acm-distribute-'));
+  const tmp = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'acm-distribute-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   const source = path.join(tmp, 'source');
   const put = (file, content) => {
@@ -176,7 +176,9 @@ test('source links, ambiguous paths and sensitive entries are rejected', support
   const d = device('one');
   fs.symlinkSync(source, path.join(tmp, 'alias'), windows ? 'junction' : 'dir');
   d.refuse('install', '--source', 'alias');
-  for (const name of [...(windows ? [] : ['rules/agents.md']), 'mcp/auth.json', 'hooks/private.key']) {
+  // On a case-insensitive volume the lowercase path already names AGENTS.md.
+  const aliasesRule = fs.existsSync(path.join(source, 'rules/agents.md'));
+  for (const name of [...(aliasesRule ? [] : ['rules/agents.md']), 'mcp/auth.json', 'hooks/private.key']) {
     const file = put(name, 'test');
     d.refuse('install', '--source', source);
     fs.unlinkSync(file);

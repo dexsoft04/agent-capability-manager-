@@ -8,7 +8,7 @@
 
 将可信 ACM 程序放在固定位置，进入程序目录执行。依赖 Node.js 22+ 和 Python 3.11+。
 
-Linux 示例
+Linux 和 macOS 示例
 
 ```sh
 node bin/acm.mjs install --source "$HOME/myspace/note-gen/07_AI-Assets" --dry-run
@@ -16,7 +16,13 @@ node bin/acm.mjs install --source "$HOME/myspace/note-gen/07_AI-Assets"
 ~/.local/bin/acm preview
 ```
 
-Windows PowerShell 示例
+#### macOS 设备
+
+支持 Apple Silicon 和 Intel 的原生 Node.js 22+。设备平台由安装器写为 `darwin`。使用本地实体目录，首次安装前确认 `$HOME/.local/bin` 已加入 PATH。ACM 按架构优先检查 Homebrew 的 Python，再检查 python.org、`/usr/local/bin/python3` 和系统 Python。首个可用位置需提供 Python 3.11+ 和 `tomllib`。Hook 使用的 `python3` 也需在登录环境中可执行。
+
+安装后检查 `~/.config/acm/device.toml` 的工作区及命名授权。运行 `acm doctor --engine codex --workspace "$PWD"`。在获准目录用 `acm -- codex --version` 验证原生启动。命名选择使用 `acm --profile devops -- codex --version`。适配目标是 Codex CLI 0.178.0 和 0.179.0。每台设备单独审阅 Hook 并绑定 MCP。多机共享 TOML 不携带上述授权。
+
+#### Windows PowerShell 示例
 
 先核对目标设备上的 Python 3.11+、Node.js 22+ 和原生 codex.exe。ACM 优先使用设备指定的引擎或 PATH 中的可执行文件，也支持用户级 npm 的标准 x64 安装布局。引擎启动直接传递参数，无须启动 codex.cmd。使用 `acm doctor --engine codex --workspace <已授权目录>` 检查版本与来源，命名层另加 `--acm-profile NAME`。Windows 的用户 Skill 目录按登录账户发现，独立测试必须避开真实用户目录中的配置层。原生 Hook 审批仍由 Codex 完成。
 
@@ -27,10 +33,10 @@ node .\bin\acm.mjs install --source "$HOME\note-gen\07_AI-Assets"
 ```
 
 - 安装仅复制 `acm/` 的公共与命名 TOML、`rules/`、`instructions/`、`skills/{personal,third-party,references}/`、`agents/`、`hooks/`、`workflows/` 和 `mcp/`。排除旧 Profile、同步器、记忆和设备授权。最多 12000 个文件、64 MiB。修改原件请回本机知识库。
-- Linux 使用 `~/.local/bin/acm` 软链，Windows 使用 `~/.local/bin/acm.cmd`。将该目录加入用户 PATH 后可直接运行 `acm`。更新只处理资产，不升级 CLI。
-- `~/.agents/acm` 通过 Linux 软链或 Windows 目录联接固定到 `~/.local/share/acm/vault/07_AI-Assets/acm`。外置 `~/.config/acm/device.toml`（可用 `XDG_CONFIG_HOME` 指定配置基目录）固定真实路径和本机授权。初次只登记平台与根目录，保留既有授权。安装不接管原生 Codex。
-- 查看 `externalSkills` 中未随本机目录提供的技能，包括禁用项。检查 `unboundRoots` 中尚未由本机配置绑定的目录。Linux 可以用 `--npx` 指定已批准的绝对可执行路径。Windows x64 已验证原生 Codex CLI 0.179.0（兼容已验证的 0.177.4）。指定 `--npx (Get-Command npx.cmd).Source` 后，ACM 用同目录的 node.exe 和 npm 内的 npx-cli.js 生成 MCP 参数。审计 Hook 使用本机 Python 和已安装脚本。未能绑定的模板列入 `pendingBindings`。已安装设备核对 `unboundRoots` 后再补外置设备文件，更新不代授信任。
-- 安装不批量写原生发现目录。Linux 或 Windows 获准使用新技能时执行一次 `acm link-skill --kind third-party --id ID` 或使用 `--kind personal`。同路径更新沿用链接。直接启动引擎也可能发现已链接项。需要限定 ACM 选择时，在公共层禁用并用命名层覆盖。新增或更新后重新启动目标会话，无需热加载。
+- Linux 和 macOS 使用 `~/.local/bin/acm` 软链，Windows 使用 `~/.local/bin/acm.cmd`。将该目录加入用户 PATH 后可直接运行 `acm`。更新只处理资产，不升级 CLI。
+- `~/.agents/acm` 通过 Linux 或 macOS 软链或 Windows 目录联接固定到 `~/.local/share/acm/vault/07_AI-Assets/acm`。外置 `~/.config/acm/device.toml`（可用 `XDG_CONFIG_HOME` 指定配置基目录）固定真实路径和本机授权。初次只登记平台与根目录，保留既有授权。安装不接管原生 Codex。
+- 查看 `externalSkills` 中未随本机目录提供的技能，包括禁用项。检查 `unboundRoots` 中尚未由本机配置绑定的目录。Linux 和 macOS 可以用 `--npx` 指定已批准的绝对可执行路径。Windows x64 已验证原生 Codex CLI 0.179.0（兼容已验证的 0.177.4）。指定 `--npx (Get-Command npx.cmd).Source` 后，ACM 用同目录的 node.exe 和 npm 内的 npx-cli.js 生成 MCP 参数。审计 Hook 使用本机 Python 和已安装脚本。未能绑定的模板列入 `pendingBindings`。已安装设备核对 `unboundRoots` 后再补外置设备文件，更新不代授信任。
+- 安装不批量写原生发现目录。Linux、macOS 或 Windows 获准使用新技能时执行一次 `acm link-skill --kind third-party --id ID` 或使用 `--kind personal`。同路径更新沿用链接。直接启动引擎也可能发现已链接项。需要限定 ACM 选择时，在公共层禁用并用命名层覆盖。新增或更新后重新启动目标会话，无需热加载。
 
 ### 更新与恢复
 
@@ -43,7 +49,7 @@ acm preview --acm-profile mcbeam
 
 更新默认复用首次安装或上次显式提供的本地目录。换路径时加 `--source`。旧版来源记录为文件或网址时，首次更新须显式指定本地目录。可用 `--expect` 固定本次预览返回的 `sha256`，该摘要对应受管相对路径、文件内容和链接目标，不含设备生成的绑定。更新前检查来源和权限，避免与运行中会话或并发启动交叠。
 
-同源同版本且绑定未变返回 `unchanged`。本机副本被改写、链接冲突、发现入口失效或校验失败时停止。Linux 通过支持 `--exchange --no-copy` 的 `/usr/bin/mv` 和文件系统交换目录。Windows 在同卷先保留旧目录再切入新目录，切入失败会尝试恢复旧目录，切换期间存在短暂间隔。换版返回 `backup` 和 `previous`。回退时先预览，再执行 `acm update --source "<backup>/07_AI-Assets" --expect "<previous>"`。旧版压缩文件摘要不适用于目录校验。回退后下一次更新需重新指定知识库目录。设备授权、原生信任和凭据独立维护。
+同源同版本且绑定未变返回 `unchanged`。本机副本被改写、链接冲突、发现入口失效或校验失败时停止。Linux 通过支持 `--exchange --no-copy` 的 `/usr/bin/mv` 和文件系统交换目录。macOS 使用同卷的 `renamex_np(RENAME_SWAP)` 原子交换，文件系统不支持时保留原版本并报错。Windows 在同卷先保留旧目录再切入新目录，切入失败会尝试恢复旧目录，切换期间存在短暂间隔。换版返回 `backup` 和 `previous`。回退时先预览，再执行 `acm update --source "<backup>/07_AI-Assets" --expect "<previous>"`。旧版压缩文件摘要不适用于目录校验。回退后下一次更新需重新指定知识库目录。设备授权、原生信任和凭据独立维护。
 
 ## 独立终端
 

@@ -4,8 +4,12 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { AcmError, codexProfileOption, isCodexProfile, isLocalPath, requireThat, own } from './config.mjs';
 
-// Exact versions with offline evidence. An unknown version is never silently treated as compatible.
-const codexVersions = platform => platform === 'win32' ? ['0.179.0', '0.177.4'] : ['0.178.0'];
+// Pin native versions by host. Test macOS candidates in the native CI matrix.
+function codexVersions(platform) {
+  if (platform === 'win32') return ['0.179.0', '0.177.4'];
+  if (platform === 'darwin') return ['0.178.0', '0.179.0'];
+  return ['0.178.0'];
+}
 export const adapters = Object.freeze({
   codex: { version: codexVersions(process.platform)[0], skills: 'runtime/home/.agents/skills', explicit: 'agents/openai.yaml', auth: ['OPENAI_API_KEY'], limitations: [] },
   pi: { version: '1.10.0', skills: 'bundle/skills', explicit: 'SKILL.md', auth: ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'DEEPSEEK_API_KEY'], limitations: [] },

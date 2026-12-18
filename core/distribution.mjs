@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { mac, posixHost, swapMacRelease } from './host.mjs';
 import path from 'node:path';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
@@ -262,8 +263,8 @@ function assertLink(file, target, required) {
 export function distribute(action, opts) {
   check(['install', 'update'].includes(action), 'Unknown installation action');
   const home = windows ? process.env.USERPROFILE : process.env.HOME;
-  check((windows || process.platform === 'linux') && isLocalPath(home, process.platform) && fs.realpathSync(home) === home, 'Expected Linux or Windows with a physical home directory');
-  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'acm-check-'));
+  check((windows || posixHost) && isLocalPath(home, process.platform) && fs.realpathSync(home) === home, 'Expected Linux, macOS or Windows with a physical home directory');
+  const scratch = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'acm-check-'));
   let lock, stage;
   try {
     const store = path.join(home, '.local/share/acm'), current = path.join(store, 'vault');
@@ -354,8 +355,17 @@ export function distribute(action, opts) {
         }
         stage = saved;
       } else if (update) {
-        const exchanged = spawnSync('/usr/bin/mv', ['--exchange', '--no-copy', '-T', '--', stage, current]);
-        check(exchanged.status === 0, 'Atomic directory exchange unavailable. Previous version retained.');
+        const previous = fs.statSync(current, { bigint: true });
+        const exchanged = mac ? swapMacRelease(stage, current) :
+          spawnSync('/usr/bin/mv', ['--exchange', '--no-copy', '-T', '--', stage, current]);
+        // A helper may exit after the swap but before reporting success.
+        // Never clean up a stage that now holds the previous installation.
+        if (exchanged.status !== 0) {
+          const saved = fs.statSync(stage, { bigint: true, throwIfNoEntry: false });
+          if (saved?.dev !== previous.dev || saved.ino !== previous.ino) {
+            check(false, 'Atomic directory exchange unavailable. Previous version retained.');
+          }
+        }
       } else fs.renameSync(stage, current);
     } catch (error) {
       for (const file of created.reverse()) {

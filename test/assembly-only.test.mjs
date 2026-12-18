@@ -10,7 +10,7 @@ import { encodeToml } from '../core/config.mjs';
 
 const cli = fileURLToPath(new URL('../bin/acm.mjs', import.meta.url));
 const installer = fileURLToPath(new URL('../scripts/install-acm.mjs', import.meta.url));
-const linux = { skip: process.platform !== 'linux' };
+const unix = { skip: !['linux', 'darwin'].includes(process.platform) };
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const ok = result => {
   assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -23,7 +23,7 @@ const denied = (result, reason) => {
 };
 
 function fixture(t) {
-  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'acm-assembly-only-'));
+  const temp = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'acm-assembly-only-'));
   t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
   const put = (relative, bytes) => {
     const file = path.join(temp, relative);
@@ -44,7 +44,7 @@ function fixture(t) {
   const rules = put('library/rules/dev/AGENTS.md', 'Fixture global rules.\n');
   const instruction = 'Fixture independent developer text.\r\n';
   put('library/notes/sample.md', instruction);
-  const device = { version: 1, platform: 'linux', allowedWorkspaces: [work], acmProfiles: { sample: [work] },
+  const device = { version: 1, platform: process.platform, allowedWorkspaces: [work], acmProfiles: { sample: [work] },
     roots: { rules: abs('library/rules'), instructions: abs('library/notes') },
     instructionApprovals: { 'sample.md': hash(instruction) }, engines: { codex: { executable: process.execPath, nodeEntry: stub } } };
   const saveDevice = () => put('home/.config/acm/device.toml', encodeToml(device));
@@ -76,7 +76,7 @@ function fixture(t) {
   return { abs, put, call, env, invoke: (...args) => call(cli, ...args), home, nativeRoot, work, device, saveDevice, policy, profile, native, saveNative, hooks, instruction };
 }
 
-test('assembly v2 merges IDs and uses one controlled native invocation without copying AGENTS or engine settings', linux, t => {
+test('assembly v2 merges IDs and uses one controlled native invocation without copying AGENTS or engine settings', unix, t => {
   const f = fixture(t);
   f.put('home/.agents/acm/profiles/bad.toml', 'broken = true');
   const selected = ok(f.invoke('preview', '--acm-profile', 'sample'));
@@ -110,7 +110,7 @@ test('assembly v2 merges IDs and uses one controlled native invocation without c
   assert.notEqual(ok(f.invoke('preview', ...v2)).digest, view.digest);
 });
 
-test('missing, colliding, untrusted and unsupported required selections fail closed', linux, t => {
+test('missing, colliding, untrusted and unsupported required selections fail closed', unix, t => {
   const f = fixture(t);
   const launch = (...args) => f.invoke('--profile', 'sample', '--', 'codex', ...args);
   const profile = f.abs('home/.agents/acm/profiles/sample.toml');
@@ -147,7 +147,7 @@ test('missing, colliding, untrusted and unsupported required selections fail clo
   denied(f.invoke('--profile', 'sample', '--', 'pi'), /暂无 version = 2/);
 });
 
-test('default ACM HOME can link only to its pinned root and CLI install/remove is scoped to the current HOME', linux, t => {
+test('default ACM HOME can link only to its pinned root and CLI install/remove is scoped to the current HOME', unix, t => {
   const f = fixture(t);
   const logical = f.abs('home/.agents/acm'), truth = f.abs('library/acm');
   fs.renameSync(logical, truth);
@@ -183,7 +183,7 @@ test('default ACM HOME can link only to its pinned root and CLI install/remove i
   assert.equal(fs.readFileSync(command.path, 'utf8'), 'unrelated');
 });
 
-test('third-party installation and profile selection do not widen native discovery', linux, t => {
+test('third-party installation and profile selection do not widen native discovery', unix, t => {
   const f = fixture(t);
   const root = f.abs('library/third-party');
   fs.mkdirSync(root, { mode: 0o700 });
@@ -217,7 +217,7 @@ test('third-party installation and profile selection do not widen native discove
   denied(f.invoke('asset-path', '--kind', 'third-party', '--id', 'unseen'), /CONFIG_TRUST/);
 });
 
-test('common capabilities carry through an empty profile, with per-ID and whole-file overrides', linux, t => {
+test('common capabilities carry through an empty profile, with per-ID and whole-file overrides', unix, t => {
   const f = fixture(t);
   const common = { version: 2, rules: { file: 'dev/AGENTS.md' },
     hooks: { require_native: true, enabled: ['optional_gate', 'keep_gate'] },
@@ -248,7 +248,7 @@ test('common capabilities carry through an empty profile, with per-ID and whole-
   assert.ok(fs.existsSync(shared));
 });
 
-test('effective user override is reused by source identity without switching project rules', linux, t => {
+test('effective user override is reused by source identity without switching project rules', unix, t => {
   const f = fixture(t);
   const profile = () => f.invoke('preview', '--engine', 'codex', '--acm-profile', 'sample');
   assert.equal(ok(profile()).native.selection.rules.nativeEntry, 'AGENTS.md');
@@ -263,7 +263,7 @@ test('effective user override is reused by source identity without switching pro
   assert.equal(fs.readFileSync(f.abs('work/AGENTS.override.md'), 'utf8'), 'Fixture project override.\n');
 });
 
-test('asset placement refuses libraries reached through an existing native directory link', linux, t => {
+test('asset placement refuses libraries reached through an existing native directory link', unix, t => {
   const f = fixture(t);
   const library = path.dirname(f.put('isolated-library/inventory.txt', 'Synthetic.\n'));
   f.device.roots['skills-third-party'] = library;
@@ -277,7 +277,7 @@ test('asset placement refuses libraries reached through an existing native direc
   assert.ok(!fs.existsSync(path.join(library, 'new-skill')));
 });
 
-test('session sources preserve native approval, required tools and registered Hooks', linux, t => {
+test('session sources preserve native approval, required tools and registered Hooks', unix, t => {
   const f = fixture(t);
   f.device.roots.mcp = f.abs('library/mcp');
   f.device.roots.subagents = f.abs('library/subagents');
@@ -306,7 +306,7 @@ test('session sources preserve native approval, required tools and registered Ho
   denied(f.invoke('--profile', 'sample', '--', 'codex'), /已注册.*不禁用/);
 });
 
-test('explicit skill installation links one trusted package and survives later profile changes', linux, t => {
+test('explicit skill installation links one trusted package and survives later profile changes', unix, t => {
   const f = fixture(t);
   const id = 'new-skill';
   const source = f.put('library/vendor/new-skill/SKILL.md', '---\nname: new-skill\ndescription: Demo.\n---\n');
@@ -331,7 +331,7 @@ test('explicit skill installation links one trusted package and survives later p
   assert.equal(fs.existsSync(f.abs('home/.agents/skills/mismatch')), false);
 });
 
-test('skill links reject nested directories, duplicate IDs and reserved names', linux, t => {
+test('skill links reject nested directories, duplicate IDs and reserved names', unix, t => {
   const f = fixture(t);
   const add = (kind, id) => f.put(`lib/${kind}/${id}/SKILL.md`, `---\nname: ${id}\ndescription: Example.\n---\n`);
   for (const kind of ['personal', 'third-party']) {
@@ -348,7 +348,7 @@ test('skill links reject nested directories, duplicate IDs and reserved names', 
   }
 });
 
-test('installed direct role links retain their identity and reject other destinations', linux, t => {
+test('installed direct role links retain their identity and reject other destinations', unix, t => {
   const f = fixture(t);
   const role = f.abs('native/agents/fixture.toml');
   const source = f.put('library/agents/fixture.toml', fs.readFileSync(role));
@@ -364,7 +364,7 @@ test('installed direct role links retain their identity and reject other destina
   assert.equal(f.invoke(...args).status, 2);
 });
 
-test('native nested roles conflict even when two entries point to the same installed file', linux, t => {
+test('native nested roles conflict even when two entries point to the same installed file', unix, t => {
   const f = fixture(t);
   const role = f.abs('native/agents/fixture.toml');
   const source = f.put('library/agents/fixture.toml', fs.readFileSync(role));
@@ -385,7 +385,7 @@ test('native nested roles conflict even when two entries point to the same insta
   assert.equal(f.invoke(...args).status, 2);
 });
 
-test('plugin collisions only permit disabling verified personal paths', linux, t => {
+test('plugin collisions only permit disabling verified personal paths', unix, t => {
   const f = fixture(t);
   f.put('native/plugins/cache/sample/skills/beta/SKILL.md', '---\nname: beta\ndescription: Plugin.\n---\n');
   const args = ['--profile', 'sample', '--', 'codex'];
@@ -411,7 +411,7 @@ test('plugin collisions only permit disabling verified personal paths', linux, t
   assert.equal(f.invoke('--', 'codex').status, 2);
 });
 
-test('native trust includes the entire matcher and SessionStart context limit', linux, async () => {
+test('native trust includes the entire matcher and SessionStart context limit', unix, async () => {
   const { verifyNativeHooks } = await import('../core/codex-hooks.mjs');
   const matcher = '^(?:Agent|collaboration\\.spawn_agent)$';
   const command = '/usr/bin/true';

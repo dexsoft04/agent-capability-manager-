@@ -8,7 +8,7 @@
 | 命名 TOML | 公共文件同根的 `profiles/<name>.toml`，按显式名称定位 |
 | 设备 TOML | `--device FILE`、`ACM_DEVICE_FILE`、显式实体配置根下已存在的 `device.toml`（兼容旧入口）、`${XDG_CONFIG_HOME:-$HOME/.config}/acm/device.toml` |
 
-默认 ACM HOME 可作为**整目录软链**指向既有配置真源。Linux 下，使用经核对的绝对链接目标，并在外置设备 TOML 写相同的规范路径 `policyRoot`。ACM 核对链接所有者、链接终点和文件路径的写入权限。目标和入口均须位于已授权工作区及其 Git 根之外。内层 `config.toml`、`profiles/` 和具体 Profile 使用实体文件或目录。设备授权、凭据、缓存、锁和运行投影独立于共享配置根。只做静态预览时，读取整个链接根也需要固定目标的本机设备文件。
+默认 ACM HOME 可作为**整目录软链**指向既有配置真源。Linux 和 macOS 下，使用经核对的绝对链接目标，并在外置设备 TOML 写相同的规范路径 `policyRoot`。ACM 核对链接所有者、链接终点和文件路径的写入权限。目标和入口均须位于已授权工作区及其 Git 根之外。内层 `config.toml`、`profiles/` 和具体 Profile 使用实体文件或目录。设备授权、凭据、缓存、锁和运行投影独立于共享配置根。只做静态预览时，读取整个链接根也需要固定目标的本机设备文件。
 
 ```toml
 version = 1
@@ -100,7 +100,7 @@ v2 请求遇到无法证明的系统/项目配置层和链接 Git 工作树会�
 
 ## 第三方技能与隔离验证
 
-先审查上游来源、版本、许可、脚本与依赖。仅入库时不创建发现链接。已经审查并明确要在 Linux 或 Windows 设备安装使用时，先把原件放到查询返回的目录，再执行第二条命令。
+先审查上游来源、版本、许可、脚本与依赖。仅入库时不创建发现链接。已经审查并明确要在 Linux、macOS 或 Windows 设备安装使用时，先把原件放到查询返回的目录，再执行第二条命令。
 
 ```sh
 acm asset-path --kind third-party --id example-skill

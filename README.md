@@ -21,7 +21,7 @@ acm --profile foo -- codex -p dev
 
 **新增 Skill 后，请通过 ACM 重新启动 Codex 会话。** 使用公共配置运行 `acm -- codex`，使用命名配置运行 `acm --profile foo -- codex`。ACM 在启动时计算选择，无需热加载。直接运行 `codex` 由引擎自行加载。若重启后仍找不到技能，见[技能发现与重启](docs/configuration.md#技能发现与重启)。
 
-[ACM 多端安装与更新](docs/deploy.md#多端安装与更新) 只读取本地目录。首次使用 `node bin/acm.mjs install --source /path/to/note-gen/07_AI-Assets`，知识库更新后运行 `acm update`。原生 Codex CLI 装配验证版本为 Linux 0.178.0 和 Windows x64 0.179.0（兼容已验证的 0.177.4）。设备授权、资产来源和 Hook 信任按机器独立核对。
+[ACM 多端安装与更新](docs/deploy.md#多端安装与更新) 只读取本地目录。首次使用 `node bin/acm.mjs install --source /path/to/note-gen/07_AI-Assets`，知识库更新后运行 `acm update`。macOS（Apple Silicon 和 Intel）使用相同的本地目录安装命令，见[设备要求](docs/deploy.md#macos-设备)。原生 Codex CLI 装配验证版本为 Linux 0.178.0 和 Windows x64 0.179.0（兼容已验证的 0.177.4）。设备授权、资产来源和 Hook 信任按机器独立核对。
 
 - [配置查找、覆盖、授权与操作示例](docs/configuration.md)
 - [CLI 安装、Orca 接入及撤回](docs/deploy.md)

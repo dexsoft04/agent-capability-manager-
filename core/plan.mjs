@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { posixHost } from './host.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -211,7 +212,7 @@ function requireTrustedPath(device, directories, ...files) {
     requireThat((directories ? st.isDirectory() && file === canonical : st.isFile() && st.nlink === 1) &&
       !inProjects(roots, file) && !inProjects(roots, canonical),
       'ACM 策略与设备文件必须由操作者在受管工作区及其 Git 根之外明确指定；不能使用项目配置或文件链接', 'CONFIG_TRUST');
-    if (process.platform === 'linux') {
+    if (posixHost) {
       for (const origin of new Set([file, canonical])) {
         for (let p = origin;; p = path.dirname(p)) {
           const entry = fs.statSync(p);
@@ -293,7 +294,7 @@ export function skillDestination(device, kind, id, ambient = process.env) {
   }
   const codexRoot = ambient.CODEX_HOME ?? (path.isAbsolute(ambient.HOME ?? '') ? path.join(ambient.HOME, '.codex') : undefined);
   if (path.isAbsolute(codexRoot ?? '')) discovered.push(path.join(codexRoot, 'plugins/cache'));
-  if (process.platform === 'linux') discovered.push('/etc/codex/skills');
+  if (posixHost) discovered.push('/etc/codex/skills');
   for (const workspace of projectBoundaries(device)) {
     for (let dir = workspace; dir !== path.dirname(dir); dir = path.dirname(dir)) {
       discovered.push(path.join(dir, '.agents/skills'), path.join(dir, '.codex/skills'));
@@ -313,7 +314,7 @@ export function skillDestination(device, kind, id, ambient = process.env) {
 // Explicit installation only. Resolving or launching a Profile never writes HOME.
 export function linkSkill(device, kind, id, ambient = process.env) {
   if (process.platform === 'win32') ambient = { ...ambient, HOME: ambient.USERPROFILE };
-  requireThat(['linux', 'win32'].includes(process.platform) && isLocalPath(ambient.HOME, process.platform), 'Expected a local home directory', 'ASSET_ROOT');
+  requireThat((posixHost || process.platform === 'win32') && isLocalPath(ambient.HOME, process.platform), 'Expected a local home directory', 'ASSET_ROOT');
   const { destination, exists } = skillDestination(device, kind, id, ambient);
   requireThat(exists && !codexBundled.includes(id), 'Missing or reserved skill', 'ASSET_CONFLICT');
   const other = device.roots[kind === 'personal' ? 'skills-third-party' : 'skills-personal'];
@@ -349,7 +350,7 @@ export function verifyPolicyRoot(file, devicePath, device) {
   if (root !== target) {
     const stat = fs.lstatSync(root);
     requireThat(stat.isSymbolicLink() && fs.realpathSync(path.dirname(root)) === path.dirname(root) &&
-      ((process.platform === 'linux' && [process.getuid(), 0].includes(stat.uid)) ||
+      ((posixHost && [process.getuid(), 0].includes(stat.uid)) ||
         (process.platform === 'win32' && isLocalPath(target, 'win32') &&
           target === path.join(process.env.USERPROFILE, '.local/share/acm/vault/07_AI-Assets/acm') &&
           root === path.join(process.env.USERPROFILE, '.agents/acm'))) &&

@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { mac, pythonCommand } from './host.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -74,7 +75,7 @@ function codexConfig(file, contract) {
   const st = stat(file, false);
   if (!st) return emptyToml;
   stop(st.isFile() && st.nlink === 1 && st.size <= 512 * 1024, 'Codex 默认配置必须为可读的独立普通文件；不跟读配置链接');
-  const result = spawnSync(windows ? 'python.exe' : '/usr/bin/python3', ['-IBS', metadataScript, file, ...(contract ? ['contract'] : [])], { cwd: path.parse(file).root, windowsHide: true,
+  const result = spawnSync(pythonCommand(), ['-IBS', metadataScript, file, ...(contract ? ['contract'] : [])], { cwd: path.parse(file).root, windowsHide: true,
     env: windows ? { SystemRoot: process.env.SystemRoot, PATH: process.env.PATH } : { PATH: '/usr/bin:/bin' },
     encoding: 'utf8', timeout: 1500, maxBuffer: 512 * 1024 });
   stop(result.status === 0, 'Codex 配置仅支持可验证的 TOML 技能路径/状态（需要 Python 3.11+）');
@@ -351,7 +352,7 @@ export function nativePlan(engine, binding, workspace, items, sourceOf, guidance
     ...(profile ? { engineOption: { profile } } : {}),
     guarantee: '不迁移状态、不替换原生技能根；实机配置未启动验证' };
   try {
-    stop((process.platform === 'linux' || (windows && process.arch === 'x64' && engine === 'codex')) &&
+    stop((process.platform === 'linux' || ((mac || (windows && process.arch === 'x64')) && engine === 'codex')) &&
       !ambient.WSL_DISTRO_NAME && !ambient.WSL_INTEROP && absolute(home), 'Unsupported native engine or home');
     if (windows) stop(!ambient.HOME || path.resolve(ambient.HOME) === home, 'Conflicting HOME and USERPROFILE');
     stop(!ambient.NODE_OPTIONS && !ambient.NODE_PATH, '自定义 Node 启动环境可能改变原生发现；不清除也不猜测');
