@@ -14,7 +14,8 @@
 | 明确指令 | 从已盘点的原生 `<profile>.config.toml` 精确提取 `developer_instructions`，输出到 `roots.instructions/<profile>.md`。ACM 由人工逐内容批准后投递。模型等其他原生字段保持。知识库可分别提供 `mcbeam.md`、`izhangxin.md`、`zigo2048.md`，按真实旧层名称对照。 |
 | 规则原件 | 两份已生成的 AGENTS.md 原件保留。原生用户级 `AGENTS.override.md` 优先于同层 `AGENTS.md`；`rules.file` 可指定这两种固定文件名之一。指向已生效同一原件时只读复用；指向不同原件则阻断。项目按目录独立遵循其 override 和顺序，ACM 不写入或切换任何覆盖文件。 |
 | 已原生发现的 Skill | 保留原来的目录和链接。允许核对已发现的来源和受支持的会话禁用规则，保留原生强制禁用。裸启仍按原生规则发现这些既有资产。 |
-| ACM 专用 Skill / 独立 Workflow | 新资产只放在已确认的非扫描来源。禁止将新目录、软链或副本放入 `~/.agents/skills` 等扫描目录，默认禁用不能代替不被发现。未发现的新 Skill 和独立 Markdown Workflow 没有本版受支持的首次装配参数，保留原件和未迁出记录，所需选择阻断。原生显式 Skill 仍可充当已存在的同 ID Workflow 入口。 |
+| 新增 Skill | 安装时可规划固定的 Codex 发现入口，切换 Profile 时保持入口不变。完成安装和选择后[重新启动 ACM 会话](configuration.md#技能发现与重启)。迁出工具不创建链接。缺少可核验入口时保留原件并报告缺口。 |
+| 独立 Workflow | 纯参数无法首次装配独立 Markdown Workflow。保留原件和未迁出记录，所需选择阻断。已有同 ID 的原生显式 Skill 可作为 Workflow 入口。 |
 
 Codex 0.178.0 的离线 renderer 已确认，`skills.config` 的绝对路径启用项无法注册新 Skill；独立 `--workflow` 被拒绝；`model_instructions_file` 可改变模型指令，却仍同时保留原生用户和项目规则，因此不能用来切换用户级 AGENTS。同层 override 和项目规则的渲染顺序分别验证。 [固定版本 CLI 源码](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/cli/src/main.rs) · [AGENTS.md](https://learn.chatgpt.com/docs/agent-configuration/agents-md)
 

@@ -84,9 +84,15 @@ v2 请求遇到无法证明的系统/项目配置层和链接 Git 工作树会�
 
 ## 第三方技能与隔离验证
 
-使用受信设备的 `skills-third-party` 选择已确认的非扫描库，依据 `asset-path` 确认唯一目录。该命令拒绝已知自动发现目录及其目录链接可达的库。ACM 专用资产只留在非扫描来源，既有原生目录和链接保持原样。仅安装时保持 Profile TOML 原样。只有得到分配授权后才修改所选 Profile。
+使用设备授权的 `skills-third-party` 和 `acm asset-path --kind third-party --id example-skill` 核对安装目标。只安装时保持 Profile TOML 原样。需要分配时再修改公共层或指定 Profile。
 
-Codex 0.178.0 的路径规则作用于已有发现结果。离线测试中，首次安装到第三方库后，公共层、`bar` 和原生裸启动均未发现新 Skill。选入 `foo` 后，ACM 能解析出可信资产，但会以 `nativeDiscovery: "missing"` 拒绝启动。直接给 Codex 传该文件的 `skills.config enabled=true` 仍未进入渲染索引。**本版没有仅靠启动参数完成首次发现的入口。** 已有匹配的原生入口可复用，同名但指向其他原件会阻断。 [固定版本 CLI 源码](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/cli/src/main.rs)
+### 技能发现与重启
+
+1. **确认原生发现。** Codex 可通过 `~/.agents/skills/<id>/SKILL.md` 发现技能，包括指向可信原件的固定目录软链。安装时核对来源和重名，切换 Profile 时保持链接不变。直接运行 `codex` 也可能发现这些技能，其行为由 Codex 管理。
+2. **重新启动会话。** 新增 Skill 或修改装配选择后，退出需要更新的会话，用 `acm -- codex` 加载公共配置，或用 `acm --profile foo -- codex` 叠加 `profiles/foo.toml`。ACM 每次启动重新计算选择，无需向运行中的会话热加载。原生目录刷新不会重新计算 ACM 的启动参数。
+3. **核对结果。** 配置可信设备文件后，用 `acm preview --engine codex --acm-profile foo` 核查来源和冲突，再在新会话核对技能是否按预期可见或可显式调用。公共层预览省略 `--acm-profile foo`。两层均未声明的技能可能沿用原生状态，需要禁用时明确列入 `skills.disabled`。
+
+**当前版本限制。** `skills.config` 只作用于已发现的技能。遇到 `nativeDiscovery: "missing"` 时，先检查原生入口及其指向的原件。仅重启或指定 `enabled=true` 无法让 Codex 扫描任意库目录。当前 `asset-path` 只查询目标，仍拒绝与扫描目录或其链接目标重叠的资产库，也不会自动创建发现入口。
 
 ```sh
 node --test test/assembly-only.test.mjs

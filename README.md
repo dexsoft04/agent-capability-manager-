@@ -15,6 +15,8 @@ acm --profile foo -- codex -p dev
 
 前两条只解析示例，第三条核对本机装配，最后一条启动新会话。设备 TOML 需要独立授权实际工作区和所选名称。Codex 原生 `-p` 继续由 Codex 消费。
 
+**新增 Skill 后，请通过 ACM 重新启动 Codex 会话。** 使用公共配置运行 `acm -- codex`，使用命名配置运行 `acm --profile foo -- codex`。ACM 在启动时计算选择，无需热加载。直接运行 `codex` 由引擎自行加载。若重启后仍找不到技能，见[技能发现与重启](docs/configuration.md#技能发现与重启)。
+
 独立命令可通过 `node scripts/install-acm.mjs install` 安装到 `~/.local/bin/acm`，通过 `status` 检查，通过 `uninstall` 撤销。支持 Node.js 22+、Python 3.11+。当前 v2 装配适配在 Linux Codex 0.178.0 验证。
 
 - [配置查找、覆盖、授权与操作示例](docs/configuration.md)
