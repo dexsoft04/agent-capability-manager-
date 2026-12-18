@@ -1,0 +1,8 @@
+node_modules/
+.orca/
+.pi/
+.pi-glla/
+*.device.local.json
+.env
+.env.*
+*.log

@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "platform": "darwin",
+  "roots": {
+    "assets": "/private/tmp/acm-fixture-mac/assets"
+  },
+  "workspaces": {
+    "mcbeam": [
+      "/private/tmp/acm-fixture-mac/microbeam"
+    ],
+    "notebook": [
+      "/private/tmp/acm-fixture-mac/notebook"
+    ],
+    "film": [
+      "/private/tmp/acm-fixture-mac/film"
+    ]
+  },
+  "engines": {},
+  "orca": {
+    "example-workspace-id": {
+      "workspace": "/private/tmp/acm-fixture-mac/microbeam",
+      "project": "mcbeam",
+      "bot": "orca-reviewer",
+      "engines": [
+        "codex",
+        "pi"
+      ],
+      "role": "reviewer"
+    }
+  },
+  "id": "demo",
+  "aliases": {
+    "mcbeam-main": "/private/tmp/acm-fixture-mac/microbeam"
+  }
+}

@@ -1,0 +1,270 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { TextDecoder } from 'node:util';
+import { AcmError, isLocalPath, own, requireThat, resolveSelection } from './config.mjs';
+import { adapters, adapterInfo, codexBundled, contamination, generatedConfig, instructionPreview, instructionTargets, probeVersion } from './adapters.mjs';
+
+export const hash = (data) => createHash('sha256').update(data).digest('hex');
+const maxFile = 1024 * 1024;
+const maxBundle = 16 * maxFile;
+const secretFile = /(?:^|\/)(?:\.|auth(?:entication)?(?:\.|$)|credentials?(?:\.|$)|secrets?(?:\.|$)|id_(?:rsa|ed25519)(?:\.|$))|\.(?:key|pem|pfx|p12|kdbx)$/i;
+const secretText = /-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:sk-(?:ant-|proj-)?[a-zA-Z0-9_-]{24,}|gh[pousr]_[a-zA-Z0-9]{30,}|github_pat_[a-zA-Z0-9_]{30,}|AKIA[A-Z0-9]{16})\b|\b(?:api[-_]?key|access[-_]?token|password|client[-_]?secret)\s*[:=]\s*['"][A-Za-z0-9_./+-]{16,}/i;
+export const overlaps = (a, b) => {
+  const relative = (from, to) => path.relative(from, to);
+  const inside = (rel) => rel === '' || (!path.isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${path.sep}`));
+  return inside(relative(a, b)) || inside(relative(b, a));
+};
+
+export function canonicalDirectory(p, where) {
+  requireThat(isLocalPath(p, process.platform), `${where} 必须是本机绝对路径`);
+  try {
+    const final = fs.realpathSync(p);
+    requireThat(isLocalPath(final, process.platform) && fs.statSync(final).isDirectory(), `${where} 不是可验证的本机目录`);
+    return final;
+  } catch (error) {
+    if (error instanceof AcmError) throw error;
+    throw new AcmError('PATH', `${where} 不存在或不可读`);
+  }
+}
+export function bindWorkspace(device, project, workspace) {
+  requireThat(device.platform === process.platform, '不能在非本机平台使用设备配置', 'PLATFORM');
+  const cwd = canonicalDirectory(workspace, '工作区');
+  const matched = (device.workspaces?.[project] ?? []).some((entry) => {
+    try { return path.relative(canonicalDirectory(entry, '已登记工作区'), cwd) === ''; } catch { return false; }
+  });
+  requireThat(matched, '工作区的真实路径未在所选项目登记（不接受父子路径推断）', 'WORKSPACE_MISMATCH');
+  // The same canonical directory must not be assigned to two different project policies.
+  for (const [other, entries] of Object.entries(device.workspaces ?? {})) {
+    if (other === project) continue;
+    for (const entry of entries) {
+      let resolved;
+      try { resolved = canonicalDirectory(entry, '已登记工作区'); } catch { continue; }
+      requireThat(path.relative(resolved, cwd) !== '', '同一工作区对应多个项目策略', 'WORKSPACE_AMBIGUOUS');
+    }
+  }
+  return cwd;
+}
+
+function readAsset(base, relative) {
+  const segments = relative.split('/');
+  let current = base;
+  for (const [index, part] of segments.entries()) {
+    current = path.join(current, part);
+    const st = fs.lstatSync(current);
+    requireThat(!st.isSymbolicLink() && path.relative(current, fs.realpathSync(current)) === '', '资产不能经由符号链接或重解析点');
+    requireThat(index + 1 === segments.length ? st.isFile() && st.nlink === 1 : st.isDirectory(), '资产必须是普通文件或目录；禁止硬链接');
+  }
+  const fd = fs.openSync(current, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0));
+  try {
+    const st = fs.fstatSync(fd);
+    requireThat(st.isFile() && st.size <= maxFile && st.nlink === 1, '资产过大或并非独立普通文件');
+    const data = Buffer.alloc(st.size + 1);
+    let length = 0;
+    while (length < data.length) {
+      const n = fs.readSync(fd, data, length, data.length - length);
+      if (!n) break;
+      length += n;
+    }
+    requireThat(length === st.size, '资产在读取时发生变动');
+    return data.subarray(0, length);
+  } finally { fs.closeSync(fd); }
+}
+
+function safeBody(bytes) {
+  const content = new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/\r\n/g, '\n');
+  const metadata = /^---[ \t]*\n[\s\S]*?\n---[ \t]*(?:\n|$)/.exec(content);
+  requireThat(metadata, 'SKILL.md 需要完整的 YAML frontmatter');
+  requireThat(!secretText.test(content) && !content.includes('\0'), '检测到疑似密钥或二进制内容');
+  return content.slice(metadata[0].length);
+}
+
+// This is an allowlisted export, not a recursive package copy. Rebuild invocation metadata per engine.
+function filesFor(policy, device, selection) {
+  const engine = selection.context.engine;
+  const adapter = adapters[engine];
+  const contents = new Map(Object.entries(generatedConfig(engine)).map(([p, s]) => [p, Buffer.from(s)]));
+  const roots = new Set();
+  const locations = new Map();
+  const reserved = (id) => engine === 'codex' && codexBundled.includes(id);
+  const issues = selection.items.filter(({ id }) => reserved(id)).map(({ id }) => `${id}：能力稳定 ID 与实测 Codex 内置官方技能同名；ACM 不遮蔽或重新解释原生禁用规则`);
+  let totalBytes = 0;
+  for (const item of selection.items.filter((x) => x.mode !== 'disabled' && !reserved(x.id))) {
+    const { source, files } = policy.registry[item.id];
+    try {
+      requireThat(own(device.roots, source.root), `设备未配置资产根 ${source.root}`);
+      const base = canonicalDirectory(device.roots[source.root], '资产根');
+      roots.add(base);
+      const folder = `${adapter.skills}/${item.id}`;
+      const localContents = new Map();
+      const body = safeBody(readAsset(base, `${source.path}/SKILL.md`));
+      const asset = fs.realpathSync(path.join(base, source.path, 'SKILL.md'));
+      const key = process.platform === 'linux' ? asset : asset.toLowerCase();
+      requireThat(!locations.has(key), `来源冲突：${item.id} 和 ${locations.get(key)} 指向同一原件`, 'SOURCE_CONFLICT');
+      locations.set(key, item.id);
+      const explicit = item.mode === 'explicit';
+      localContents.set(`${folder}/SKILL.md`, Buffer.from(`---\nname: ${item.id}\ndescription: ${JSON.stringify(item.description)}\n${explicit && engine !== 'codex' ? 'disable-model-invocation: true\n' : ''}---\n${body}`));
+      if (explicit && engine === 'codex') localContents.set(`${folder}/agents/openai.yaml`, Buffer.from('policy:\n  allow_implicit_invocation: false\n'));
+      for (const f of files ?? []) {
+        requireThat(!secretFile.test(f) && !/(?:^|\/)SKILL\.md(?:\/|$)|(?:^|\/)openai\.ya?ml(?:\/|$)/i.test(f), '支持文件使用了私密、隐藏或保留的文件名');
+        const bytes = readAsset(base, `${source.path}/${f}`);
+        // For phase one intentionally reject binary assets; do not treat regex as a secret guarantee.
+        const decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+        requireThat(!decoded.includes('\0') && !secretText.test(decoded), '支持文件含二进制内容或疑似密钥');
+        localContents.set(`${folder}/${f}`, bytes);
+      }
+      const size = [...localContents.values()].reduce((sum, data) => sum + data.length, 0);
+      requireThat(totalBytes + size <= maxBundle, '装配内容超过 16 MiB');
+      totalBytes += size;
+      for (const entry of localContents) contents.set(...entry);
+    } catch (error) { issues.push(`${item.id}：${error instanceof AcmError ? error.message : '资产文件缺失、非 UTF-8 或不可读'}`); }
+  }
+  return { contents, roots: [...roots], issues };
+}
+
+function workspaceAlias(device, cwd) {
+  const matches = [];
+  for (const [id, p] of Object.entries(device.aliases ?? {})) {
+    let local;
+    try { local = canonicalDirectory(p, '工作区别名'); } catch { continue; }
+    if (path.relative(local, cwd) === '') matches.push(id);
+  }
+  requireThat(matches.length < 2, '工作区有多个别名，无法确定指令选择', 'WORKSPACE_AMBIGUOUS');
+  return matches[0] ?? null;
+}
+
+export function normalizedInstruction(bytes) {
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/\r\n/g, '\n').trim();
+  requireThat(text && Buffer.byteLength(text) <= 8192 && !text.includes('\0') && !secretText.test(text), '指令为空、过大或含疑似密钥');
+  return text;
+}
+
+function nativeCatalog(engine, workspace, combinedSize) {
+  if (engine !== 'codex') return true;
+  // Guard Codex's native discovery budget without reading or overriding repository instructions.
+  let size = combinedSize;
+  for (let p = workspace;; p = path.dirname(p)) {
+    for (const name of ['AGENTS.override.md', 'AGENTS.md']) {
+      try {
+        const st = fs.statSync(path.join(p, name));
+        if (!st.isFile()) return false;
+        size += st.size + 2;
+      } catch (error) { if (error.code !== 'ENOENT') return false; }
+    }
+    if (p === path.dirname(p)) break;
+  }
+  return size <= 30 * 1024;
+}
+
+function composeInstructions(selection, device, workspace) {
+  const result = { fragments: [], issues: [], limitations: [], roots: [], target: null, bytes: null };
+  if (!selection.instructions.length) return result;
+  const nativeTarget = instructionTargets[selection.context.engine];
+  const digestIds = new Map(), blocks = [];
+  const registered = Object.values(device.workspaces).flat().map((p) => {
+    try { return canonicalDirectory(p, '已登记工作区'); } catch { return null; }
+  }).filter(Boolean);
+  for (const { id, source, layer, requiresNative } of selection.instructions) {
+    try {
+      requireThat(own(device.roots, source.root), '设备未配置指令资产根');
+      const base = canonicalDirectory(device.roots[source.root], '指令资产根');
+      const candidate = path.join(base, source.path);
+      requireThat(!registered.some((registeredWorkspace) => overlaps(registeredWorkspace, candidate)), '指令原件不能来自已登记的业务工作区');
+      const text = normalizedInstruction(readAsset(base, source.path));
+      const sha256 = hash(text);
+      requireThat(!digestIds.has(sha256), `指令内容重复：${id} / ${digestIds.get(sha256)}`);
+      digestIds.set(sha256, id);
+      const approved = own(device.instructionApprovals, id) && device.instructionApprovals[id] === sha256;
+      blocks.push(`## ${id}\n\n${text}`);
+      result.roots.push(base);
+      result.fragments.push({ id, source, layer, sha256, approved, requiresNative: requiresNative === true });
+    } catch (error) { result.issues.push(`指令 ${id}：${error instanceof AcmError ? error.message : '原件缺失、非 UTF-8 或不可读'}`); }
+  }
+  if (!blocks.length) return result;
+  const text = `# ACM 已选工作约定\n\n这些片段不覆盖安全政策或仓库原生指令。\n\n${blocks.join('\n\n')}\n`;
+  const size = Buffer.byteLength(text);
+  if (size > 8192) { result.issues.push('合成指令超过 8 KiB，不截断或覆盖仓库原生指令'); return result; }
+  const reasons = [];
+  if (nativeTarget === instructionPreview) reasons.push('当前引擎没有保留原生发现的可靠注入方式');
+  if (result.fragments.some((f) => !f.approved)) reasons.push('有片段未获本设备逐内容批准');
+  if (!nativeCatalog(selection.context.engine, workspace, size)) reasons.push('无法保证 Codex 原生指令预算');
+  if (reasons.length) {
+    const message = `合成指令仅供预览：${reasons.join('；')}`;
+    result.limitations.push(message);
+    if (result.fragments.some((f) => f.requiresNative)) result.issues.push(`存在必需原生指令。${message}`);
+  }
+  result.target = reasons.length ? instructionPreview : nativeTarget;
+  result.bytes = Buffer.from(text);
+  return result;
+}
+
+export function prepare(policy, device, context, { ambient, home } = {}) {
+  // Validate the device before interpreting local path data.
+  resolveSelection(policy, device, { ...context, alias: null, platform: process.platform });
+  const workspace = bindWorkspace(device, context.project, context.workspace);
+  const selection = resolveSelection(policy, device, { ...context, alias: workspaceAlias(device, workspace), platform: process.platform });
+  const { contents, roots, issues } = filesFor(policy, device, selection);
+  const instruction = composeInstructions(selection, device, workspace);
+  if (instruction.bytes) contents.set(instruction.target, instruction.bytes);
+  const pollution = contamination(context.engine, workspace, ambient, home);
+  const { version, explicit, limitations } = adapterInfo(context.engine);
+  const files = [...contents].map(([name, bytes]) => ({ name, sha256: hash(bytes), bytes: bytes.length })).sort((a, b) => a.name.localeCompare(b.name, 'en'));
+  const blocks = [...selection.issues, ...issues, ...instruction.issues];
+  if (pollution.some((item) => item.blocked)) blocks.push('发现项目/系统/个人引擎配置、安全门禁或未隔离技能；拒绝装配和运行，不会修改这些目录');
+  const hookSourceStatus = (hook) => {
+    const root = device.roots[hook.source.root];
+    if (!root) return 'unmapped';
+    try {
+      const base = canonicalDirectory(root, 'Hook 资产根');
+      const candidate = path.join(base, hook.source.path);
+      return fs.statSync(candidate).isDirectory() && path.relative(fs.realpathSync(candidate), candidate) === '' ? 'present-unreviewed' : 'unsafe';
+    } catch { return 'missing'; }
+  };
+  const hooks = selection.hooks.map((hook) => ({ ...hook, sourceStatus: hookSourceStatus(hook),
+    missingDependencies: (hook.dependencies ?? []).filter((dep) => {
+      const local = device.hookDependencies?.[dep];
+      if (!local) return true;
+      try { fs.accessSync(local, fs.constants.R_OK); return false; } catch { return true; }
+    }) }));
+  const instructions = { fragments: instruction.fragments, target: instruction.target,
+    activation: !instruction.target ? 'none' : instruction.target === instructionPreview ? 'preview-only' : 'native-target-planned' };
+  const official = {
+    codex: { bundled: 'observed-in-clean-linux-profile', names: codexBundled, officialPlugins: 'not-loaded', installed: 'not-migrated' },
+    pi: { bundled: 'not-verified', extensionSkills: 'extension-discovery-off', installed: 'not-migrated' },
+    claude: { bundled: 'not-verified', officialPlugins: 'managed-policy-may-apply', installed: 'not-migrated' },
+    dsh: { bundled: 'not-verified', upstream: 'disabled-in-island-profile', installed: 'not-migrated' },
+  }[context.engine];
+  const snapshot = { ...selection, hooks, instructions, workspace, files, issues: blocks, pollution, official,
+    limitations: [...limitations, ...instruction.limitations], version, explicit };
+  // Digest binds generated bytes and effective selections; pollution is checked afresh separately.
+  const digest = hash(JSON.stringify({ context: selection.context, workspace, items: selection.items, hooks, instructions, files, version }));
+  return { view: { ...snapshot, digest }, contents, roots: [...new Set([...roots, ...instruction.roots])] };
+}
+
+export function doctor(policy, device, context, options) {
+  const { view } = prepare(policy, device, context, options);
+  let engine;
+  try {
+    const { version, expected, compatible } = probeVersion(device, context.engine, options);
+    engine = { version, expected, compatible };
+    if (!compatible) view.issues.push(`当前版本 ${version} 未验证；预期 ${expected}`);
+  } catch (error) {
+    engine = { compatible: false, code: error instanceof AcmError ? error.code : 'ENGINE_PROBE' };
+    view.issues.push(error instanceof AcmError ? error.message : '隔离探测失败');
+  }
+  return { ...view, engine };
+}
+
+export function compare(current, desired) {
+  const before = new Map((current?.files ?? []).map((entry) => [entry.name, entry.sha256]));
+  const after = new Map(desired.files.map((entry) => [entry.name, entry.sha256]));
+  const keys = [...new Set([...before.keys(), ...after.keys()])].sort();
+  const a = new Map((current?.items ?? []).map(({ id, mode }) => [id, mode]));
+  const b = new Map(desired.items.map(({ id, mode }) => [id, mode]));
+  const h1 = new Map((current?.hooks ?? []).map((hook) => [hook.id, JSON.stringify(hook)]));
+  const h2 = new Map((desired.hooks ?? []).map((hook) => [hook.id, JSON.stringify(hook)]));
+  return { previous: current?.digest ?? null, desired: desired.digest, issues: desired.issues,
+    hooks: [...new Set([...h1.keys(), ...h2.keys()])].sort().filter((id) => h1.get(id) !== h2.get(id)),
+    files: keys.filter((key) => before.get(key) !== after.get(key)).map((name) => ({ name, change: !before.has(name) ? 'add' : !after.has(name) ? 'remove' : 'modify' })),
+    modes: [...new Set([...a.keys(), ...b.keys()])].sort().filter((id) => a.get(id) !== b.get(id)).map((id) => ({ id, from: a.get(id) ?? null, to: b.get(id) ?? null })) };
+}
