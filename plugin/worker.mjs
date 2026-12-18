@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AcmError, codexProfileOption, defaultPolicyPath, engines, isCodexProfile, isId, isLocalPath, loadPolicy, own, readUserConfig, rejectLegacyBot, requireThat, validateDevice } from '../core/config.mjs';
-import { availableAcmProfiles, canonicalDirectory, compare, doctor, prepare, requireTrustedConfiguration, workspaceForSelection } from '../core/plan.mjs';
+import { AcmError, codexProfileOption, defaultDevicePath, defaultPolicyPath, engines, isCodexProfile, isId, isLocalPath, loadPolicy, own, readUserConfig, rejectLegacyBot, requireThat, validateDevice } from '../core/config.mjs';
+import { availableAcmProfiles, canonicalDirectory, compare, doctor, prepare, requireTrustedConfiguration, verifyPolicyRoot, workspaceForSelection } from '../core/plan.mjs';
 
 const cli = fileURLToPath(new URL('../bin/acm.mjs', import.meta.url));
 const quoted = (value) => `'${value.replaceAll("'", "'\\''")}'`;
@@ -38,17 +38,18 @@ function orcaBinding(device, workspaceId) {
     (!own(binding, 'role') || isId(binding.role)), 'Orca 工作区映射无效');
   return binding;
 }
-async function configuration(orca, { profile, allProfiles = false, workspaceId, engine } = {}) {
+async function configuration(orca, { profile, allProfiles = false, workspaceId, engine, useMapping = true } = {}) {
   const [policyInput, deviceInput] = await Promise.all([orca.settings.get('policyPath'), orca.settings.get('devicePath')]);
   const policyPath = policyInput || defaultPolicyPath();
-  const devicePath = deviceInput || path.join(path.dirname(policyPath), 'device.toml');
+  const devicePath = deviceInput || defaultDevicePath(policyPath, { explicit: Boolean(policyInput) });
   requireThat(isLocalPath(policyPath, process.platform) && isLocalPath(devicePath, process.platform), '请在 Orca 插件设置中配置策略和设备 TOML 绝对路径');
   const deviceConfig = readUserConfig(devicePath, 'device');
   const binding = orcaBinding(deviceConfig, workspaceId);
-  const mapped = binding?.engines.includes(engine) ? binding.acmProfile : undefined;
-  const { policy, profileFiles } = loadPolicy(policyPath, { profile: profile ?? mapped, allProfiles });
+  const mapped = useMapping && binding?.engines.includes(engine) ? binding.acmProfile : undefined;
+  const physicalPolicy = verifyPolicyRoot(policyPath, devicePath, deviceConfig);
+  const { policy, profileFiles, profileErrors } = loadPolicy(physicalPolicy, { profile: profile ?? mapped, allProfiles, listInvalid: allProfiles });
   const device = validateDevice(deviceConfig, policy, { platform: process.platform });
-  return { policyPath, devicePath, policy, device, profileFiles, binding };
+  return { policyPath, devicePath, policy, device, profileFiles, profileErrors, binding, configRoot: path.dirname(physicalPolicy) };
 }
 function bindingFor({ binding, device, policy }, row, engine, kind = row.kind) {
   if (!binding?.engines.includes(engine)) return null;
@@ -127,13 +128,18 @@ export default function activate(orca) {
       const registry = !input?.action || input.action === 'registry';
       const current = await orca.host.call('workspace.readContext');
       const row = current?.workspaceId ? localRow(await orca.host.call('workspace.list'), current.workspaceId) : null;
-      const config = await configuration(orca, { profile: input?.acmProfile || undefined, allProfiles: registry, workspaceId: row?.id,
-        engine: !registry && !input.project ? input.engine : undefined });
+      const intent = input?.selection ?? (input?.acmProfile ? 'profile' : input?.project ? 'project' : 'mapping');
+      requireThat(registry || (['shared', 'mapping', 'profile', 'project'].includes(intent) &&
+        (intent === 'profile' ? isId(input.acmProfile) : !input.acmProfile) &&
+        (intent === 'project' ? isId(input.project) : !input.project)), '面板选择意图与参数不一致');
+      const config = await configuration(orca, { profile: !registry && intent === 'profile' ? input.acmProfile : undefined,
+        allProfiles: registry, workspaceId: row?.id, engine: input?.engine, useMapping: !registry && intent === 'mapping' });
       const all = { launchEnabled,
         registry: Object.entries(config.policy.registry ?? {}).map(([id, entry]) => ({ id, description: entry.description, source: entry.source })),
         hooks: Object.entries(config.policy.hooks ?? {}).map(([id, hook]) => ({ id, surface: hook.surface, event: hook.event, required: hook.required })),
         tools: Object.keys(config.policy.tools ?? {}), instructions: Object.keys(config.policy.instructions ?? {}), roles: config.policy.roles?.length ? [...new Set(['default', ...config.policy.roles])] : [],
         projects: Object.keys(config.policy.projects ?? {}),
+        profileErrors: config.profileErrors ?? [],
       };
       if (!row) return { ...all, notice: '没有可验证的本机工作区（不读取远程路径）' };
       const { binding } = config;
@@ -142,11 +148,11 @@ export default function activate(orca) {
       requireThat(['preview', 'doctor', 'diff', 'local-command'].includes(input.action) && engines.includes(input.engine), '未知面板操作');
       if (input.codexProfile) requireThat(input.engine === 'codex' && isCodexProfile(input.codexProfile), '可选 Codex 引擎配置名无效');
       requireThat(!input.acmProfile || !input.project, 'ACM Profile 不能同时指定项目');
-      const mapped = !input.project && !input.acmProfile ? bindingFor(config, row, input.engine) : null;
+      const mapped = intent === 'mapping' ? bindingFor(config, row, input.engine) : null;
       const context = { project: input.project || mapped?.project, acmProfile: input.acmProfile || mapped?.acmProfile,
         engine: input.engine, workspace: row.path, role: input.role || mapped?.role, codexProfile: input.codexProfile || undefined };
       requireTrustedConfiguration(config.device, config.policyPath, config.devicePath, ...config.profileFiles);
-      const planOptions = { configRoot: path.dirname(config.policyPath) };
+      const planOptions = { configRoot: config.configRoot };
       const view = ['doctor', 'local-command'].includes(input.action) ? doctor(config.policy, config.device, context, planOptions) :
         prepare(config.policy, config.device, context, planOptions).view;
       let localCommand;

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
-import { AcmError, codexProfileOption, defaultPolicyPath, engines, isCodexProfile, loadPolicy, readUserConfig, requireThat, resolveSelection, validateDevice } from '../core/config.mjs';
-import { compare, doctor, prepare, requireTrustedConfiguration } from '../core/plan.mjs';
+import { AcmError, codexProfileOption, defaultDevicePath, defaultPolicyPath, engines, isCodexProfile, isId, loadPolicy, readUserConfig, requireThat, resolveSelection, validateDevice } from '../core/config.mjs';
+import { compare, doctor, prepare, requireTrustedConfiguration, skillDestination, verifyPolicyRoot } from '../core/plan.mjs';
 import { run } from '../core/run.mjs';
 import { SessionStore } from '../core/store.mjs';
 import { assembleCodex } from '../core/codex-assembly.mjs';
@@ -19,8 +19,10 @@ const usage = `Agent Capability Manager
   acm apply [selection flags] [--expect SHA256]
   acm run [selection flags] [--expect SHA256] [--native | --auth] [--allow-limited] [-- 'single prompt']
   acm rollback --session SESSION
+  acm asset-path --kind personal|third-party --id ID [--device FILE.toml]
 
-ACM 默认加载配置根 config.toml；--acm-profile NAME 才加载同目录 profiles/NAME.toml。
+ACM 默认加载 ~/.agents/acm/config.toml；--policy 或 ACM_CONFIG_DIR 可覆盖。
+--acm-profile NAME 才加载同根 profiles/NAME.toml。设备位置见 docs/configuration.md。
 没有引擎或 device.toml 时 resolve/preview 仅预览配置，不核对授权、不生成启动计划。
 启动语法在首个 -- 后接引擎及其原生 argv；Codex -p/--profile 在该边界之后属于 Codex。
 保留原生设置；可能变更信任、运行范围或加载器的参数会拒绝。选择仅影响新启动。
@@ -30,7 +32,8 @@ ACM 默认加载配置根 config.toml；--acm-profile NAME 才加载同目录 pr
 `;
 const contextFlags = ['policy', 'device', 'project', 'acm-profile', 'engine', 'workspace', 'role'];
 const flags = Object.freeze({ registry: ['policy'], resolve: [...contextFlags, 'simulate', 'alias'], doctor: contextFlags, preview: contextFlags,
-  diff: [...contextFlags, 'against'], apply: [...contextFlags, 'expect'], run: [...contextFlags, 'expect', 'auth', 'native', 'allow-limited'], rollback: ['session'] });
+  diff: [...contextFlags, 'against'], apply: [...contextFlags, 'expect'], run: [...contextFlags, 'expect', 'auth', 'native', 'allow-limited'], rollback: ['session'],
+  'asset-path': ['kind', 'id', 'device'] });
 const booleans = new Set(['simulate', 'auth', 'native', 'allow-limited']);
 function parse([action, ...args]) {
   if (!action || action === '--help' || action === 'help' || action === '-h') return { action: 'help' };
@@ -87,24 +90,34 @@ async function main() {
   if (action === 'help') return console.log(usage.trimEnd());
   if (action === 'rollback') return output(new SessionStore().rollback(opts.session));
   const policyPath = opts.policy ? path.resolve(opts.policy) : defaultPolicyPath();
-  const { policy, profileFiles } = loadPolicy(policyPath, { profile: opts['acm-profile'], allProfiles: action === 'registry' });
+  const devicePath = opts.device ? path.resolve(opts.device) : defaultDevicePath(policyPath, { explicit: Boolean(opts.policy) });
+  const hasDevice = Boolean(fs.lstatSync(devicePath, { throwIfNoEntry: false }));
+  if (action === 'asset-path') {
+    requireThat(isId(opts.id), '技能 ID 需要安全的目录名');
+    const device = readUserConfig(devicePath, 'device');
+    requireThat(device?.version === 1 && device.platform === process.platform, '设备 TOML 版本或平台无效');
+    requireTrustedConfiguration(device, devicePath);
+    return output(skillDestination(device, opts.kind, opts.id));
+  }
+  const linked = fs.realpathSync(path.dirname(policyPath)) !== path.dirname(policyPath);
+  const deviceInput = (linked && hasDevice) || opts.device ? readUserConfig(devicePath, 'device') : undefined;
+  const resolvedPolicy = verifyPolicyRoot(policyPath, devicePath, deviceInput);
+  const loadOptions = { profile: opts['acm-profile'], allProfiles: action === 'registry' };
+  const { policy, profileFiles } = loadPolicy(resolvedPolicy, loadOptions);
+  if (linked) requireTrustedConfiguration(deviceInput, ...profileFiles);
   if (action === 'registry') return output({ registry: policy.registry ?? {}, hooks: policy.hooks ?? {}, tools: policy.tools ?? {}, instructions: policy.instructions ?? {},
     projects: Object.keys(policy.projects ?? {}), roles: policy.roles ?? [],
+    ...(policy.version === 2 ? { version: 2, assembly: resolveSelection(policy, undefined, {}).assembly } : {}),
     ...(policy.codexContracts ? { codexContracts: Object.keys(policy.codexContracts) } : {}), acmProfiles: Object.keys(policy.acmProfiles ?? {}) });
   requireThat(!opts.project || !opts['acm-profile'], '--project 和 --acm-profile 不能并用', 'ACM_PROFILE');
   if (opts.expect) requireThat(/^[a-f0-9]{64}$/.test(opts.expect), '--expect 需要预览中的 64 位 SHA-256');
-  const devicePath = opts.device ? path.resolve(opts.device) : path.join(path.dirname(policyPath), 'device.toml');
-  let hasDevice = Boolean(opts.device);
-  if (!hasDevice) {
-    try { fs.lstatSync(devicePath); hasDevice = true; } catch (error) { if (error.code !== 'ENOENT') throw error; }
-  }
   const staticOnly = opts.simulate || (['resolve', 'preview'].includes(action) && (!hasDevice || !opts.engine));
   requireThat(staticOnly || !opts.alias, '--alias 仅用于静态模拟；本机真实工作区按规范路径匹配');
   requireThat(!opts.codexProfile || (opts.engine === 'codex' && !staticOnly), '引擎 profile 仅用于本机 Codex，不参与静态预览');
   const context = { project: opts.project, acmProfile: opts['acm-profile'], engine: opts.engine, role: opts.role,
     workspace: path.resolve(opts.workspace ?? process.cwd()), codexProfile: opts.codexProfile };
   if (staticOnly) {
-    const device = opts.device ? readUserConfig(devicePath, 'device') : undefined;
+    const device = opts.device ? deviceInput : undefined;
     const selection = resolveSelection(policy, device, { ...context, alias: opts.alias ?? null });
     if (selection.codex) selection.codexAssembly = assembleCodex(selection.codex).summary;
     output({ ...selection, simulation: true, authorization: 'not-checked', executionAllowed: false });
@@ -112,11 +125,21 @@ async function main() {
     return;
   }
   requireThat(hasDevice && opts.engine, '装配/运行需要 --engine 和可信设备 TOML 的工作区授权', 'DEVICE_REQUIRED');
-  const device = validateDevice(readUserConfig(devicePath, 'device'), policy, { platform: process.platform });
+  const device = validateDevice(deviceInput ?? readUserConfig(devicePath, 'device'), policy, { platform: process.platform });
   requireTrustedConfiguration(device, policyPath, devicePath, ...profileFiles);
-  const configRoot = path.dirname(policyPath);
+  const configRoot = path.dirname(resolvedPolicy);
   if (action === 'run') {
-    process.exitCode = await run(policy, device, context, { auth: opts.auth, native: opts.native, expect: opts.expect, allowLimited: opts['allow-limited'], prompt, agentArgv, configRoot });
+    const checkConfiguration = () => {
+      const nextDevice = readUserConfig(devicePath, 'device');
+      const nextPath = verifyPolicyRoot(policyPath, devicePath, nextDevice);
+      requireThat(nextPath === resolvedPolicy && JSON.stringify(nextDevice) === JSON.stringify(device),
+        '启动前配置根或设备授权已改变', 'CONFIG_DRIFT');
+      const next = loadPolicy(nextPath, loadOptions);
+      requireTrustedConfiguration(nextDevice, policyPath, devicePath, ...next.profileFiles);
+      requireThat(JSON.stringify(next.policy) === JSON.stringify(policy), '启动前公共或命名配置已改变', 'CONFIG_DRIFT');
+    };
+    process.exitCode = await run(policy, device, context, { auth: opts.auth, native: opts.native, expect: opts.expect, allowLimited: opts['allow-limited'],
+      prompt, agentArgv, configRoot, checkConfiguration });
     return;
   }
   if (action === 'doctor') {

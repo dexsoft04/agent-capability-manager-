@@ -18,7 +18,7 @@ function processExit(spec, args, options) {
   });
 }
 
-export async function run(policy, device, context, { expect, auth = false, native = false, allowLimited = false, prompt, agentArgv, store = new SessionStore(), ambient = process.env, configRoot } = {}) {
+export async function run(policy, device, context, { expect, auth = false, native = false, allowLimited = false, prompt, agentArgv, store = new SessionStore(), ambient = process.env, configRoot, checkConfiguration } = {}) {
   const { engine } = context;
   if (agentArgv !== undefined) {
     requireThat(prompt === undefined, '原生 argv 与管理命令的单提示模式不能并用', 'ENGINE_ARGS');
@@ -43,6 +43,7 @@ export async function run(policy, device, context, { expect, auth = false, nativ
   try {
     unlock = store.lock(session.id);
     store.verify(session.id);
+    checkConfiguration?.();
     const cwd = workspaceForSelection(device, context, policy);
     requireThat(cwd === plan.view.workspace, '启动前工作区改变', 'DISCOVERY_DRIFT');
     if (verifiedPlan.native) {

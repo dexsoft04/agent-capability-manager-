@@ -1,46 +1,103 @@
-# ACM 配置、Profile 与本机授权
+# ACM 装配与本机授权
 
-## 日常使用：只有共享基线，可选差异
+## 查找与设备信任
 
-只有 `version = 1` 的 `config.toml` 即可预览，不需要项目、角色、Bot、工作区标识、技能注册表或迁移合同。[最小示例](../examples/minimal/config.toml) 与[只写技能差异的 Profile](../examples/minimal/profiles/foo.toml)。不要把这里的 `config.toml` 当成 Codex 自己的配置。
-
-- 基线不读 `profiles/`；`--profile foo`（标准启动）或管理命令的 `--acm-profile foo` 才按文件名读取 `profiles/foo.toml`。用小写字母、数字和连字符。显式 `default` 也只是普通名称，不代表共享层。不得提供文件路径、内部 `id` 或链接。每次重新从共享层合并，未指定的能力保留，不从上一次会话继承。未知文件和键报错。
-- 通用 Profile 可按稳定键覆盖 `defaults`、`platforms`，以及 `[[skills.config]]` 按原件路径覆盖；不允许移除共享的必需 Hook、工具、指令、安全限制。用 `acm --profile foo -- codex -p dev` 启动；`-p dev` / Codex 的 `--profile dev` 属于首个 `--` 后面的引擎。老的显式 `--project` 和 `--role` 只用于数据驱动的旧作用域或专用迁移策略。
-- `preview` 或 `resolve` 没有引擎或设备时只返回配置解析，`executionAllowed: false`、无计划摘要。需要工作区核对再提供 `--engine codex` 与可信设备配置；标准启动不要求 `run` 或 `--engine`。
-
-## 本机权限与调用端
-
-在操作者独立控制的配置根维护 `device.toml`（建议目录 `0700`，文件 `0600`，不提交）。需要 `version = 1`、`platform` 和工作区授权。`allowedWorkspaces` 是共享基线及可信根中通用 Profile 的精确真实目录列表。一次授权后复制、改名无需二次登记；可用 `[acmProfiles]` 为给定名称配置更窄的授权，该键存在时只认其列表。已登记 `[workspaces]` 项目专属路径不能用普通授权取代；历史迁移需要独立的设备 Profile 授权及工作区登记。设备可另外映射资产 `roots`、本地引擎入口 `engines` 和按内容 SHA-256 的 `instructionApprovals`，这些不从 Profile 推导。
-
-`[orca]` 是同文件内可选的 **Orca 适配器**映射，不是核心权限。用 Orca Workspace ID 匹配本机目录，再选择 `acmProfile`（旧入口可传 `project`）和允许的 `engines`。Bot 路由由调用方自己转换成逻辑 Profile 名称；不向 ACM 传宿主身份充当授权。预览或启动都必须通过同一设备与可信配置检查。工作区及其 Git 根内的操作人配置、符号/硬链接文件和非受信路径不会用于运行。外置根、指令和执行入口的保护不随复制而转移。
-
-## 技能差异
-
-`[[skills.config]]` 每条只接受 `path` / `enabled`。相对路径以**共享配置根**为准而非 `profiles/` 或 cwd；`@资产根ID/…` 使用设备绑定；绝对路径须与唯一、已安装、可信的个人原件匹配。同一层的规范化重复拒绝。通用 `enabled = false` 只在不与原生明确启用及更高层冲突时生成会话级禁用；`true` 不安装、不解禁。资产冲突、项目同名、官方/插件来源、无法证明的引擎层和调用限制冲突拒绝。Codex sidecar 的 `allow_implicit_invocation` 与 Claude Code `disable-model-invocation` 按各自语义审查，`user-invocable=false` 不等于禁止模型调用。
-
-## 完整 Codex 配置的装配预览
-
-独立配置根在共享文件中设置 `version = 1`、`engines = ["codex"]` 和 `[codex]`。每份 `profiles/<name>.toml` 按表键递归叠加差异，数组整体替换，事件内的 Hook 顺序随数组保留。配置名只用于定位文件。设备授权、Orca 映射与旧目录审计使用独立入口。
-
-| 配置字段 | 装配结果 |
+| 对象 | 优先顺序 |
 | --- | --- |
-| `codex.instructions` | 依次拼接 `common`、`user` 得到原生 AGENTS，`developer` 单独进入开发者指令 |
-| `codex.skills.<id>` | 保存发现路径、源码和 sidecar 摘要。状态为 `inherit`、`visible`、`explicit` 或 `disabled`。仅把 `disabledPaths` 转为原生禁用规则，显式调用由原生 sidecar 控制 |
-| `codex.selectedSkills` | 保留原作者选定的子集，目录中的其他项继续按实际状态装配 |
-| `codex.settings`、`codex.nativeRefs` | 原生模型、功能开关、插件、记忆策略等进入配置预览。账号、信任、设备及其余原生设置按原位置引用 |
-| `codex.mcp.<id>` | 保存启动参数、工具环境变量名称、超时和启用状态。`environmentRefs` 指向原生设置，预览只列绑定，不获取凭据或启动服务 |
-| `codex.hookSource`、`codex.hooks` | 按来源生成内存中的 hooks.json 或 TOML 事件组，保留 matcher、命令与超时 |
-| `codex.participants`、`codex.workflows`、`codex.dependencies` | 生成参与者 TOML，检查显式工作流的参与者、入口与依赖摘要引用。脚本和工作流文件由原生根提供 |
+| 公共 TOML | `--policy FILE`、`ACM_CONFIG_DIR/config.toml`、`~/.agents/acm/config.toml` |
+| 命名 TOML | 公共文件同根的 `profiles/<name>.toml`，按显式名称定位 |
+| 设备 TOML | `--device FILE`、`ACM_DEVICE_FILE`、显式实体配置根下已存在的 `device.toml`（兼容旧入口）、`${XDG_CONFIG_HOME:-$HOME/.config}/acm/device.toml` |
 
-```sh
-node bin/acm.mjs preview --policy "$PRIVATE_ACM_DIR/config.toml"
-node bin/acm.mjs preview --policy "$PRIVATE_ACM_DIR/config.toml" --acm-profile "$NAME"
+默认 ACM HOME 可作为**整目录软链**指向既有配置真源。Linux 下，使用经核对的绝对链接目标，并在外置设备 TOML 写相同的规范路径 `policyRoot`。ACM 核对链接所有者、链接终点和文件路径的写入权限。目标和入口均须位于已授权工作区及其 Git 根之外。内层 `config.toml`、`profiles/` 和具体 Profile 使用实体文件或目录。设备授权、凭据、缓存、锁和运行投影独立于共享配置根。只做静态预览时，读取整个链接根也需要固定目标的本机设备文件。
+
+```toml
+version = 1
+platform = "linux"
+policyRoot = "/existing/controlled/acm"
+allowedWorkspaces = ["/authorized/workspace"]
+
+[acmProfiles]
+foo = ["/authorized/workspace"]
+
+[roots]
+rules = "/existing/rules-source"
+instructions = "/existing/instructions-source"
+skills-personal = "/existing/personal-library"
+skills-third-party = "/existing/third-party-library"
+mcp = "/existing/service-source"
+subagents = "/existing/native-agent-source"
+hooks = "/existing/native-hook-source"
+
+[instructionApprovals]
+"example.md" = "<sha256-of-the-exact-UTF-8-file>"
 ```
 
-输出中的 `codex` 是完整合并内容，可能包含私有指令和命令。`codexAssembly` 列出内存装配的文档摘要、技能状态计数和外部依赖。默认视图只含共享值，`inherit` 等待原生环境提供实际状态。完整装配处于 `preview-only`，缺少逐内容批准、原生服务及权限验证、工作流验收和受信放行时，不能用于替换原生配置。`apply`、`run` 和 Orca 本机启动均受门禁保护。
+`allowedWorkspaces` 精确授权共享入口。v2 每个命名 Profile 都需要设备 `[acmProfiles]` 精确授权，复制为另一名称不会继承。设备 `version = 1` 独立于装配版本。仅使用规则或独立指令时才需要对应 `[roots]` 条目。只需要本机默认路径时可省略 `policyRoot`。操作者在设备配置中维护现有引擎直接入口、工作区和内容批准。Orca 的 Workspace ID 映射仅负责选择。
 
-## 旧设置迁移与审计隔离
+## 维护和命令
 
-1. 不要为过校验直接删旧 `[bots]`、Hook `profiles[].bot`、指令 `when.bot` 或 `[orca].*.bot`。解析器/转换器拒绝旧字段并报 `BOT_MIGRATION`，不会静默移除。列出旧 Bot 实际启用、禁用、必需 Hook 及指令选择，用新的**调用端路由**选明确 Profile；将作用范围和能力限制保留在显式项目/角色/工作区策略。有禁用或专属限制（例如局限于某个项目的技能）时，用旧策略同时对授权与未授权入口做差异核对，不能把它变成无条件共享默认。
-2. 旧 JSON 可用 `node scripts/migrate-acm-config.mjs policy OLD.json NEW_DIRECTORY` 或 `… device OLD.json NEW.toml` 一次性转换，不覆盖旧文件、不创建授权、不自动补项目 Profile。旧普通 Profile 自带项目或角色限制时拒绝自动迁移，先由操作者明确保留该限制；只有专用迁移策略例外。
-3. 将[Codex 专用审计策略](../policies/codex-entry-parity/config.toml)放独立私有根，用显式 `--policy` 审计；不要与日常根混合。`codexContracts` 是可选专用数据，加载它必须选被合同覆盖的审计目标；只删条目、换 Profile 或退回共享层不能构成迁移验收。机器输出、运行投影、引擎协议不是用户维护的配置格式。
+共享 TOML 声明 `version = 2`。命名 TOML 只写需要覆盖的能力。同类同 ID 由命名层覆盖，空列表不会清除公共项。同层重复 ID 及坏名称报错。公共层与名为 `default` 的文件需要分别选择。兄弟文件错误不会阻断按单个名称加载。必需 Hook 从公共层继承后不能取消。两层均未声明的能力可继续按原生机制发现。
+
+| 意图 | 操作 |
+| --- | --- |
+| 查询或比较声明 | `acm preview`、`acm preview --acm-profile foo`。静态预览标记 `simulation: true`、`executionAllowed: false`。|
+| 核对来源及适配结果 | `acm preview --acm-profile foo --engine codex -p dev`。检查 `assembly`、`native.selection`、`issues` 和 `digest`。无问题的 `native.status: candidate` 表示静态装配候选。 `doctor` 额外调用隔离的 `--version`。|
+| 用同一摘要启动已授权的新会话 | `acm --profile foo --expect DIGEST -- codex -p dev`。启动前复核源、设备授权、装配摘要及引擎版本。引擎退出后回收 ACM 投影。|
+| 采用、覆盖或禁用能力 | 编辑公共文件或选定命名文件的对应状态列表。更换规则或显式指令时分别编辑 `rules.file` 或 `instructions.file`。|
+| 更新同一资产 | 维护其既有原件。ID 和引用路径稳定时无需改 Profile。独立指令新增投影或内容变更需要按原始字节更新设备批准。原生 Hook 定义变化由原生信任机制处理。|
+| 查询技能安装目标 | `acm asset-path --kind third-party --id example-skill` 或 `--kind personal`。响应含 `kind`、`id`、`root`、`destination`、`exists`，查询自身不写文件。|
+
+首个 `--` 后的 `-p dev` 或 `--profile dev` 是原生参数。管理命令用 `--acm-profile` 选择 ACM 名称。配置、审批、加载器、信任绕过、恢复及未知原生选项会被拒绝。受控计划失败时，ACM 退出且不会裸启动。
+
+## Codex 0.178.0 的适配范围
+
+| 请求 | 当前适配 |
+| --- | --- |
+| `rules.file` | 以设备 `[roots].rules` 指向的既有根为基准，核对引用的整份 AGENTS.md 与 Codex 原生用户规则入口是同一文件，并检查 override、预算及重复。规则由 Codex 原生加载。引用另一份尚未处于有效入口的 AGENTS.md 时拒绝。|
+| `instructions.file` | 独立 Markdown 以 `[roots].instructions` 为基准。原生 `developer_instructions` 和文件完全一致时复用；无冲突时，逐内容批准后用原生开发者指令通道传递原始文本。本地进程参数中可见该文本，应只引用指令。遇到已有指令冲突、缺文件或与 AGENTS 重复时拒绝。三份尚未从旧原生命名层拆出的私有指令仍缺真实文件。|
+| `skills.visible/explicit/disabled` | 核对唯一、可信、原生已发现的个人入口与原生路径禁用、显式 sidecar 规则。禁用支持安全的会话级路径增量。原生禁用、明确启用冲突、官方或插件同名、来源歧义及调用模式不匹配会阻断。|
+| `mcp.enabled/disabled` | 可复用有效原生定义，也可从设备 `[roots].mcp` 下既有原生 `config.toml` 的 `mcp_servers` 按 ID 装配会话级 stdio 服务。所选启用服务由 Codex 按 `required=true` 做会话启动核对。首次装配支持绝对命令、环境变量名称和工具限制，不接受内联凭据或未验证的传输/策略字段。未原生加载的可选服务可在命名层省略；已有原生启用服务不会被 ACM 压制。|
+| `subagents.enabled/disabled` | 可复用原生 `agents/*.toml` 或 `agents.<id>.config_file` 定义，也可从设备 `[roots].subagents` 的既有原生角色 TOML 按 `name` 投影单次会话引用。外置角色限于模型、描述和指令字段。未原生加载的外置角色可省略；已有原生角色不强制禁用。|
+| `workflows.explicit/disabled` | 当前只支持已有同 ID、由原生显式 Skill 提供入口的工作流。单独的 Markdown 工作流没有等价的 Codex CLI 按名加载入口，计划会阻断。|
+| `hooks.require_native` | 核对本机原生用户层 hooks.json 和当前默认/命名 TOML 的现有命令 Hook 注册，以及按定义、事件、匹配器和位置验证的原生信任。无法核对的定义、变更、禁用或重复注册会阻断。ACM 保留原生注册、审批和加载顺序。|
+| `hooks.enabled/disabled` | ID 对应既有原生命令中唯一绝对脚本路径的 basename 去扩展名。设备 `[roots].hooks` 指向既有原生 `config.toml` 或 `hooks.json` 的父目录。只有确认原生命令脚本身份、事件、分组及现有会话信任的可选项才投影，命名 `disabled` 省略尚未原生注册的可选项。原生已注册保护始终保留。|
+
+下面的合成公共配置从已存在的 Hook 源选择 `example_gate.py`。命名配置可独立省略该项，公共层约束继续生效。
+
+```toml
+# config.toml
+version = 2
+[hooks]
+require_native = true
+enabled = ["example_gate"]
+```
+
+```toml
+# profiles/foo.toml
+[hooks]
+disabled = ["example_gate"]
+```
+
+新增可选 Hook 的会话投影由 Codex 的 SessionFlags 源发现，信任绑定其精确事件、组位置和定义。第一次出现、变化或重排时，受管启动会在原生信任缺失的情况下拒绝。离线探针借助原生 TUI 审批合成定义，未写入任何持久 Hook 注册。当前 ACM 没有独立审阅入口；原生审批仍需通过可访问该会话定义的原生审阅流程完成。含多个处理器的可选分组和同名定义会拒绝，避免改变信任位置。没有可选 Hook 时可只使用 `require_native`。
+
+v2 请求遇到无法证明的系统/项目配置层和链接 Git 工作树会阻断。插件/项目自行发现的能力仍由引擎处理，直接选择这些入口、实机模型上下文、MCP 工具调用和完整工作流恢复暂无验收。Pi、Claude Code 和 dsh 的旧适配入口保留，非空 v2 选择会报告未适配。参见 [Codex AGENTS.md](https://learn.chatgpt.com/docs/agent-configuration/agents-md)、[Codex 原生 Hook](https://learn.chatgpt.com/docs/hooks)、[Codex 配置参考](https://learn.chatgpt.com/docs/config-file/config-reference)。
+
+## 第三方技能与隔离验证
+
+使用受信设备的 `skills-third-party` 选定现有库，依据 `asset-path` 确认唯一目录。先审阅固定版本源码，确认作用范围，再按原有资产发布机制落位。ACM 不创建库或写入引擎自动发现目录。仅安装时保持 Profile TOML 原样。只有得到分配授权后才修改所选 Profile。
+
+Codex 0.178.0 的路径规则作用于已有发现结果。离线测试中，首次安装到第三方库后，公共层、`bar` 和原生裸启动均未发现新 Skill。选入 `foo` 后，ACM 能解析出可信资产，但会以 `nativeDiscovery: "missing"` 拒绝启动。直接给 Codex 传该文件的 `skills.config enabled=true` 仍未进入渲染索引。**仅安装加 Profile 即能首次使用的自动桥接尚未实现。** 已有匹配的原生入口可复用，同名但指向其他原件会阻断。App Server 的实验性能力根属于另一入口，当前标准 CLI 没有等价参数。 [固定版本 CLI 源码](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/cli/src/main.rs) · [Codex App Server](https://learn.chatgpt.com/docs/app-server)
+
+```sh
+node --test test/assembly-only.test.mjs
+python3 scripts/codex-hook-workflow-probe.py
+node scripts/codex-mcp-contract-probe.mjs
+```
+
+第一条在临时 HOME 建立合成 AGENTS、独立指令、技能及设备授权，以模拟引擎核对最终 argv、环境、越权和回收。第二条使用本机 Codex 0.178.0、Python pexpect 和 libseccomp，在临时 HOME 及禁外网进程里核对规则渲染、Hook 信任、首次选用与隔离、外置子 Agent 渲染及第三方目录的发现边界。第三条使用相同 Codex 版本和 Linux strace 连接合成 stdio 服务，验证首次会话装配、并发选择隔离、工具 schema、读取及写工具拒绝。探针不调用模型。
+
+## 旧格式与迁移审计
+
+- 旧 `version = 1` 普通策略仍按原入口工作，包括路径型 `[[skills.config]]`，它不是 v2 的写法。旧 `[codex]` 快照是独立保真审阅格式，仅可预览，启动会拒绝。其快照可能含私有正文。启用 v2 后使用文件和 ID 引用，无需完整快照或模板。
+- 旧 JSON 用 `node scripts/migrate-acm-config.mjs` 显式转换，转换保留旧语义且不替设备授权。同名旧 JSON 会阻断所选 Profile，旧 Bot/作用域输入需要逐项迁移。
+- [专用迁移策略](../policies/codex-entry-parity/config.toml) 由显式 `--policy` 读取独立根。旧合同需要指向登记的审计项目、适用工作区和专用设备授权。不能靠改名、删除必需项或选择公共基线取得迁移通过。

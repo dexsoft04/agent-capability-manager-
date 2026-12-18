@@ -1,4 +1,3 @@
-# Synthetic example. Change the path to a unique installed personal original before device planning.
-[[skills.config]]
-path = "/example/personal-skill/SKILL.md"
-enabled = false
+# Synthetic ID. A device preview needs a matching, trusted native original.
+[skills]
+visible = ["example-skill"]

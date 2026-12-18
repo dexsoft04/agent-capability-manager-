@@ -120,10 +120,11 @@ void test('Orca accepts the same authorized TOML Profile and keeps native -p sep
   await scenario(async ({ child, row, fire, ambient, codex, policyPath, devicePath, config, work }) => {
     const folder = path.join(path.dirname(policyPath), 'profiles')
     fs.mkdirSync(folder, { mode: 0o700 })
-    fs.writeFileSync(policyPath, 'version=1\n', { mode: 0o600 })
+    fs.writeFileSync(policyPath, 'version=2\n', { mode: 0o600 })
     fs.writeFileSync(path.join(folder, 'writing.toml'), '', { mode: 0o600 })
     fs.copyFileSync(path.join(folder, 'writing.toml'), path.join(folder, 'denied.toml'))
-    const plain = { version: 1, platform: 'linux', allowedWorkspaces: [work], acmProfiles: { denied: [config.workspaces.notebook[0]] }, engines: config.engines,
+    fs.writeFileSync(path.join(folder, 'broken.toml'), '[sets]\nbad=true\n')
+    const plain = { version: 1, platform: 'linux', allowedWorkspaces: [work], acmProfiles: { writing: [work], denied: [config.workspaces.notebook[0]] }, engines: config.engines,
       orca: { [row.id]: { workspace: work, acmProfile: 'writing', engines: ['codex'] } } }
     fs.writeFileSync(devicePath, encodeToml(plain))
     const mapped = await fire({ agent: 'codex', command: 'codex' })
@@ -136,22 +137,30 @@ void test('Orca accepts the same authorized TOML Profile and keeps native -p sep
     const registry = await child.request('acm.inspect', { action: 'registry' }) as any
     assert.equal(registry.workspaceId, row.id)
     assert.deepEqual(registry.acmProfiles.map((p: any) => p.id), ['writing'])
+    assert.deepEqual(registry.profileErrors, [{ file: 'broken.toml', code: 'ASSEMBLY_CONFIG' }])
     const denied = await child.request('acm.inspect', { action: 'preview', engine: 'codex', acmProfile: 'denied' }) as any
     assert.match(denied.error, /未获准/)
     const former = { HOME: process.env.HOME, CODEX_HOME: process.env.CODEX_HOME }
     const env = ambient('codex')
     const tempSpec = [policyPath, devicePath] as const
-    let panel: any
+    let panel: any, shared: any, mappedPanel: any
     try {
       process.env.HOME = env.HOME
       delete process.env.CODEX_HOME
       panel = await child.request('acm.inspect', { action: 'local-command', engine: 'codex', acmProfile: 'writing', codexProfile: 'independent' }) as any
+      shared = await child.request('acm.inspect', { action: 'local-command', engine: 'codex', selection: 'shared', codexProfile: 'independent' }) as any
+      mappedPanel = await child.request('acm.inspect', { action: 'preview', engine: 'codex', selection: 'mapping', codexProfile: 'independent' }) as any
     } finally {
       for (const [key, value] of Object.entries(former)) if (value === undefined) delete process.env[key]; else process.env[key] = value
     }
     assert.ok(panel.localCommand, JSON.stringify(panel.error || panel.view?.issues))
     assert.match(panel.localCommand, /'--profile' 'writing'.*'--' 'codex' '-p' 'independent'/)
     assert.doesNotMatch(panel.localCommand, /'--project'/)
+    assert.ok(shared.localCommand, JSON.stringify(shared.error || shared.view?.issues))
+    assert.doesNotMatch(shared.localCommand, /'--profile'/)
+    assert.equal(shared.view.context.acmProfile, undefined)
+    assert.notEqual(shared.view.digest, panel.view.digest)
+    assert.equal(mappedPanel.view.digest, panel.view.digest)
     const cli = fileURLToPath(new URL('../bin/acm.mjs', import.meta.url))
     const direct = spawnSync(process.execPath, [cli, 'preview', '--policy', tempSpec[0], '--device', tempSpec[1],
       '--acm-profile', 'writing', '--engine', 'codex', '--workspace', work, '-p', 'independent'],

@@ -1,0 +1,77 @@
+import path from 'node:path';
+import { isId, isRelative, own, requireThat } from './config.mjs';
+
+const states = {
+  skills: ['visible', 'explicit', 'disabled'],
+  mcp: ['enabled', 'disabled'],
+  subagents: ['enabled', 'disabled'],
+  workflows: ['explicit', 'disabled'],
+  hooks: ['enabled', 'disabled'],
+};
+const nativeId = id => typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(id);
+const documentPath = (file, kind) => isRelative(file) &&
+  (kind === 'rules' ? path.posix.basename(file) === 'AGENTS.md' :
+    file.endsWith('.md') && !/^agents(?:\.override)?\.md$/i.test(path.posix.basename(file)));
+const keys = (data, allowed, label) => requireThat(data && typeof data === 'object' && !Array.isArray(data) &&
+  Object.keys(data).every(key => allowed.includes(key)), `${label} 含无效字段`, 'ASSEMBLY_CONFIG');
+
+export function validateAssemblyLayer(data, label, shared = false) {
+  keys(data, [...Object.keys(states), 'rules', 'instructions', ...(shared ? ['version'] : [])], label);
+  if (shared) requireThat(data.version === 2, '装配配置需要 version = 2', 'ASSEMBLY_CONFIG');
+  for (const kind of ['rules', 'instructions']) {
+    if (!own(data, kind)) continue;
+    keys(data[kind], ['file'], `${label}.${kind}`);
+    requireThat(documentPath(data[kind].file, kind), `${label}.${kind}.file 需要有效的相对 Markdown 路径`, 'ASSEMBLY_CONFIG');
+  }
+  if (own(data, 'hooks')) {
+    keys(data.hooks, [...states.hooks, 'require_native'], `${label}.hooks`);
+    requireThat(!own(data.hooks, 'require_native') || typeof data.hooks.require_native === 'boolean',
+      `${label}.hooks.require_native 需要布尔值`, 'ASSEMBLY_CONFIG');
+  }
+  for (const [kind, modes] of Object.entries(states)) {
+    if (!own(data, kind)) continue;
+    if (kind !== 'hooks') keys(data[kind], modes, `${label}.${kind}`);
+    const seen = new Set();
+    for (const [mode, ids] of Object.entries(data[kind])) {
+      if (mode === 'require_native') continue;
+      requireThat(Array.isArray(ids) && ids.length <= 256 && ids.every(kind === 'skills' || kind === 'workflows' ? isId : nativeId),
+        `${label}.${kind}.${mode} 需要有效的 ID 列表`, 'ASSEMBLY_CONFIG');
+      for (const id of ids) {
+        const key = id.toLowerCase();
+        requireThat(!seen.has(key), `${label}.${kind} 中 ID 重复或状态冲突：${id}`, 'ASSEMBLY_CONFLICT');
+        seen.add(key);
+      }
+    }
+  }
+  return data;
+}
+
+export function mergeAssembly(shared, profile = {}) {
+  const result = {};
+  for (const kind of ['rules', 'instructions']) {
+    const file = profile[kind]?.file ?? shared[kind]?.file;
+    if (file) result[kind] = { file };
+  }
+  for (const kind of Object.keys(states)) {
+    const selected = new Map();
+    for (const layer of [shared, profile]) {
+      for (const [mode, ids] of Object.entries(layer[kind] ?? {})) {
+        if (mode === 'require_native') continue;
+        for (const id of ids) {
+          const previous = selected.get(id.toLowerCase());
+          requireThat(!previous || previous.id === id, `${kind} 跨层 ID 大小写冲突：${id}`, 'ASSEMBLY_CONFLICT');
+          selected.set(id.toLowerCase(), { id, mode });
+        }
+      }
+    }
+    const rows = [...selected.values()].sort((a, b) => a.id.localeCompare(b.id, 'en'));
+    result[kind] = kind === 'hooks' ? { require_native: shared.hooks?.require_native === true || profile.hooks?.require_native === true,
+      ...(rows.length && { selection: rows }) } : rows;
+  }
+  return result;
+}
+
+export function hasAssemblyRequests(assembly) {
+  return assembly && (assembly.rules || assembly.instructions || assembly.hooks.require_native || assembly.hooks.selection?.length ||
+    Object.keys(states).some(kind => kind !== 'hooks' && assembly[kind].length));
+}

@@ -16,7 +16,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'acm-codex-mcp-'));
 try {
   const home = path.join(tmp, 'home'), cwd = path.join(tmp, 'workspace'), native = path.join(home, '.codex');
   const assets = path.join(home, '.agents/skills/md-fixture');
-  for (const dir of [assets, native, cwd]) fs.mkdirSync(dir, { recursive: true });
+  for (const dir of [assets, native, cwd]) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   fs.writeFileSync(path.join(native, 'AGENTS.md'), 'Synthetic local guidance only.\n');
   fs.writeFileSync(path.join(assets, 'SKILL.md'), '---\nname: md-fixture\ndescription: Discovery footprint only.\n---\n');
   const server = path.join(tmp, 'fixture-server.mjs');
@@ -115,7 +115,30 @@ try {
   fs.writeFileSync(config, '');
   assert.equal(prepare(policy, device, ctx, { ambient }).view.native.contract.mcp[0].status, 'not-configured');
   assert.ok(!(await inventory([], false)).some(x => x.name === 'fixture'));
+  const library = path.join(tmp, 'service-source');
+  fs.mkdirSync(library, { mode: 0o700 });
+  fs.writeFileSync(path.join(library, 'config.toml'), configured, { mode: 0o600 });
+  const assembly = { version: 2, acmProfiles: { foo: { mcp: { enabled: ['fixture'] } }, bar: {} } };
+  const localDevice = { version: 1, platform: 'linux', roots: { mcp: library },
+    allowedWorkspaces: [cwd], acmProfiles: { foo: [cwd], bar: [cwd] } };
+  const actual = profile => prepare(assembly, localDevice, { engine: 'codex', workspace: cwd, acmProfile: profile }, { ambient });
+  const selected = actual('foo');
+  assert.deepEqual(selected.view.issues, []);
+  assert.equal(selected.view.native.selection.mcp[0].status, 'session-mcp-configured');
+  const baseArgs = nativeLaunchArgs(tmp, actual());
+  const barArgs = nativeLaunchArgs(tmp, actual('bar'));
+  assert.deepEqual(baseArgs, []);
+  assert.deepEqual(barArgs, []);
+  const selectedArgs = nativeLaunchArgs(tmp, selected).filter(arg => arg !== '--no-daemon');
+  const [foo, base, bar] = await Promise.all([inventory(selectedArgs, true, true), inventory(baseArgs, false), inventory(barArgs, false)]);
+  assert.ok(!base.some(row => row.name === 'fixture') && !bar.some(row => row.name === 'fixture'));
+  const projected = foo.answer.find(row => row.name === 'fixture');
+  assert.deepEqual(Object.keys(projected.tools), ['catalog_marker']);
+  assert.deepEqual(projected.tools.catalog_marker.inputSchema, tool.inputSchema);
+  assert.deepEqual(foo.responses.map(row => row.result ?? row.error?.message), responses.map(row => row.result ?? row.error?.message));
+  assert.equal(fs.readFileSync(config, 'utf8'), '');
   console.log(JSON.stringify({ engine: spec.version, tool: tool.name, schemaSha256: hash(JSON.stringify(two.inputSchema)),
     missingRegistrationDetected: true, runtimeFixtureOnly: true, readPassed: true, invalidSchemaRejectedAtFixture: true,
-    writeHiddenAndRejectedByCodexBeforeService: true, fixtureCalls: 2, modelCalls: 0 }));
+    writeHiddenAndRejectedByCodexBeforeService: true, assembledFirstUse: true, sharedAndBarIsolated: true,
+    fixtureCalls: 4, modelCalls: 0 }));
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }

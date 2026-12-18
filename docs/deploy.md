@@ -4,8 +4,8 @@
 
 标准入口是 `acm [--profile NAME] -- AGENT [原生参数...]`。例如 `acm -- codex`、`acm --profile foo -- codex -p dev`。Codex 使用[调用者原生根](native-pilot.md)，不传 `--native`；Pi 的保留式试点仍需显式 `--native`。
 
-1. 将仓库放在可审阅的本机目录，用 Node.js 22+ 直接执行 `node /path/to/acm/bin/acm.mjs`；不需要 `npm install`。保持核心、CLI 和插件属于同一检出的版本。
-2. 在 Git 外准备可信设备 TOML，`allowedWorkspaces` 按真实目录授权；需要的资产根和引擎路径也可登记。默认使用当前目录和本机配置根，不从项目寻找配置。`doctor` 的引擎版本必须精确匹配。先审看 `preview --engine codex`，可用 `acm --expect <digest> -- codex` 或 `apply --expect <digest>` 在装配时复核。
+1. 将仓库放在可审阅的本机目录，用 Node.js 22+ 直接执行 `node /path/to/acm/bin/acm.mjs`。使用 `node scripts/install-acm.mjs install` 可创建 `~/.local/bin/acm` 的专用链接。已有命令或目录冲突时安装失败。用同一检出的 `status` 核对入口，迁移仓库前可用 `uninstall` 撤销该链接。
+2. 按[配置查找顺序](configuration.md#查找与设备信任)准备共享 TOML 和外置设备授权。共享启动使用 `allowedWorkspaces`，v2 命名启动还需以设备 `[acmProfiles]` 为该名称明确授权真实目录。先审看 `preview --engine codex`，可用 `acm --expect <digest> -- codex` 或 `apply --expect <digest>` 在装配时复核。
 3. 每次启动都核验生成物与来源，用参数数组（无 shell）启动引擎，退出后清理投影。Codex 保留原生权限、MCP、Hooks 和账号；新会话接受已验证的原生 Profile、模型/图片、展示参数和位置参数。`-c`、绕过审批或 Hooks、改 cwd、切云端/远程、恢复会话及未知选项不在受控新启动的支持范围，明确拒绝，不吞参数也不回退。隔离引擎的 `--auth` 须另行确认；非 Codex 原生参数尚未验证，可保留旧管理命令。遇到现有门禁，**不要通过关闭门禁或更换真实项目 HOME 来绕过**。
 
 临时生成根是操作系统临时目录下 `acm-sessions-v1-<本机用户标识>`；Unix 上核对所有者及 `0700`，Windows 依赖用户临时目录的系统 ACL（没有在 Windows 实机验收）。每个会话都有随机 ID；只有全部验证通过的 staging 目录才会原子发布。`apply` 只做装配，不隐含 `run`。普通引擎和工具进程仍运行在调用者的 OS 身份下：这不是文件系统沙箱，不阻止引擎或其工具写工作区；应保留原生权限设置/审批。在同一用户可主动篡改文件系统时，漂移检测不是防篡改边界。
@@ -23,7 +23,7 @@
 
 ## 本机终端与 Orca 切换
 
-CLI `preview --acm-profile NAME --engine codex --workspace DIR` 和 Orca 面板的 **ACM Profile（仅新启动）** 使用同一 TOML 解析和当前目录授权。`--project` 与 ACM Profile 二选一，原生 `-p` 可独立选择。面板切换只改变接下来预览或生成的本机命令，不热切、不修改自动启动默认或其他会话。缺少原生等价证据时只能查看诊断；不要通过手工删必需能力强行生成命令。设置路径留空时 CLI/Orca 按各自调用者的 ACM 配置根寻找 `config.toml` / `device.toml`，若宿主环境不同请指定同一组绝对路径。
+CLI `preview --acm-profile NAME --engine codex --workspace DIR` 和 Orca 面板使用同一 TOML 解析和当前目录授权。面板明确提供工作区映射、共享配置和指定名称三种选择。选共享时不读取映射的命名层，自动接入继续使用工作区映射。旧项目策略仍可在面板选择。原生 `-p` 可独立选择。生成命令保留同一次预览的授权和摘要要求。设置路径留空时 CLI 与 Orca 按各自调用者环境寻找共享和外置设备文件。
 
 ## 回滚与故障
 

@@ -7,6 +7,8 @@ import { AcmError, isCodexProfile, isLocalPath, requireThat, readConfig } from '
 import { codexBundled, instructionTargets } from './adapters.mjs';
 import { inspectCodexContract } from './codex-contract.mjs';
 import { inspectSkillRows } from './codex-skill-rules.mjs';
+import { inspectCodexSelection } from './codex-selection.mjs';
+import { hasAssemblyRequests } from './assembly.mjs';
 
 const off = '；请保留原生入口';
 const absolute = (value) => isLocalPath(value, 'linux') && path.resolve(value) === value;
@@ -58,7 +60,7 @@ function findSkills() {
       if (!list.has(root)) list.set(root, { file: root, canonical, name: names(root), scope });
     }
   }
-  return { list, scan };
+  return { list, scan, nameOf: names };
 }
 const metadataScript = fileURLToPath(new URL('./codex-metadata.py', import.meta.url));
 const emptyToml = { skills: [], hasDeveloperInstructions: false, mcp: {}, hookRefs: {}, hooksEnabled: null };
@@ -113,7 +115,7 @@ function implicitCodex(skill) {
   return implicit;
 }
 const explicitCodex = (skill) => implicitCodex(skill) === false;
-function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, contract, contractSourceOf, skillRows = []) {
+function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, contract, contractSourceOf, skillRows = [], assemblyOptions) {
   const config = path.join(root, 'config.toml');
   const base = codexConfig(config, contract);
   addStamp(config);
@@ -124,6 +126,65 @@ function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, c
   // No overwrite if another configuration layer might define either managed key.
   // An exact match for the user config in the ancestor walk is not a second layer.
   const layers = ['/etc/codex', ...dirs.map((dir) => path.join(dir, '.codex/config.toml')).filter((file) => file !== config)];
+  const assembly = assemblyOptions?.assembly;
+  if (hasAssemblyRequests(assembly)) {
+    const extra = [...layers, path.join(root, 'requirements.toml'), ...dirs.map(dir => path.join(dir, '.git'))];
+    stop(extra.every(file => {
+      addStamp(file);
+      const entry = stat(file, false);
+      // Linked Git worktrees may discover configuration from a second checkout.
+      return !entry || (path.basename(file) === '.git' && entry.isDirectory());
+    }), 'Codex 另有未纳入核对的策略层或链接工作树');
+    const { list, scan, nameOf } = findSkills();
+    const delta = [];
+    if (assembly.skills.length || assembly.workflows.length) {
+      scan(path.join(home, '.agents/skills'), 'personal');
+      scan(path.join(root, 'skills'), 'personal');
+      scan(path.join(root, 'skills/.system'), 'system');
+      dirs.forEach(dir => scan(path.join(dir, '.agents/skills'), 'project'));
+      scan(path.join(root, 'plugins/cache'), 'plugin');
+    }
+    const rules = [...new Map([...base.skills, ...overlay.skills].map(row => [row.path, row])).values()];
+    const skills = (id, mode) => {
+      const asset = assemblyOptions.locateSkill(id, addStamp);
+      stop(!asset || nameOf(asset.file) === id, '可信技能库目录名与 SKILL.md 的名称不一致');
+      const candidates = [...list.values()].filter(entry => entry.name.toLowerCase() === id);
+      if (!candidates.length && asset) {
+        const error = new AcmError('NATIVE_SKILL_UNDISCOVERED', 'ID 已解析到可信技能库，当前 Codex CLI 无会话级注册入口；需要独立的原生发现配置');
+        error.asset = asset.kind;
+        throw error;
+      }
+      stop(candidates.length === 1 && candidates[0].name === id && candidates[0].scope === 'personal' && !codexBundled.includes(id),
+        'Skill 缺失、不是唯一可选择的个人原件或有同名原生来源');
+      const skill = candidates[0];
+      stop(!asset || skill.canonical === asset.file, '同名原生 Skill 与可信技能库原件不一致');
+      stop(skill.file === path.join(home, '.agents/skills', id, 'SKILL.md') ||
+        skill.file === path.join(root, 'skills', id, 'SKILL.md'), 'Skill 不在已验证的个人入口');
+      assemblyOptions.trust(skill.file);
+      addStamp(skill.file);
+      const sidecar = path.join(path.dirname(skill.file), 'agents/openai.yaml');
+      addStamp(sidecar);
+      if (stat(sidecar, false)) assemblyOptions.trust(sidecar);
+      const matching = rules.filter(row => row.path === skill.file || real(row.path) === skill.canonical);
+      const disabled = matching.some(row => row.path === skill.file && !row.enabled);
+      if (mode === 'disabled') {
+        stop(!matching.some(row => row.enabled), 'Skill 有原生启用规则，不能安全覆盖');
+        if (!disabled) delta.push(skill.file);
+        return { status: disabled ? 'native-disabled' : 'session-disabled', ...(asset && { asset: asset.kind }) };
+      }
+      stop(!matching.some(row => !row.enabled), 'Skill 被原生禁用，不重新启用');
+      stop(explicitCodex(skill) === (mode === 'explicit'), 'Skill 原生调用方式与请求不一致');
+      return { status: 'native-skill-matched', ...(asset && { asset: asset.kind }) };
+    };
+    const selected = inspectCodexSelection(assembly, { ...assemblyOptions, root, dirs, config, named, addStamp, skills });
+    const args = ['--no-daemon', ...(profile ? ['--profile', profile] : []), ...selected.args];
+    if (delta.length) {
+      const override = `skills.config=[${delta.map(file => `{path=${tomlString(file)},enabled=false}`).join(',')}]`;
+      stop(Buffer.byteLength(override) < 100 * 1024, 'Codex 技能状态超过单个启动参数的安全长度');
+      args.push('-c', override);
+    }
+    return { args, selection: selected.results, selectionIssues: selected.issues, sourceDigests: selected.fingerprints };
+  }
   if (items.length || guidance || contract || skillRows.length) {
     stop(layers.every((file) => { addStamp(file); return !stat(file, false); }),
       'Codex 具有项目或系统配置层，不能证明技能或开发者指令叠加不覆盖保护');
@@ -263,7 +324,7 @@ function piReuseDiagnostic(root, home, dirs, items, sourceOf) {
     truncated: dirs.length > scopedDirs.length || selected.length > requests.length, requests };
 }
 
-export function nativePlan(engine, binding, workspace, items, sourceOf, guidance, ambient = process.env, home = ambient.HOME, projectOwns = () => false, profile, contract, contractSourceOf, skillRows) {
+export function nativePlan(engine, binding, workspace, items, sourceOf, guidance, ambient = process.env, home = ambient.HOME, projectOwns = () => false, profile, contract, contractSourceOf, skillRows, assemblyOptions) {
   const view = { mode: engine === 'codex' ? 'codex-default' : 'native-overlay', status: 'blocked',
     ...(profile ? { engineOption: { profile } } : {}),
     guarantee: '不迁移状态、不替换原生技能根；实机配置未启动验证' };
@@ -290,11 +351,12 @@ export function nativePlan(engine, binding, workspace, items, sourceOf, guidance
     };
     const dirs = parentDirs(workspace);
     if (engine === 'pi' && items.some(({ mode }) => mode !== 'disabled')) view.reuse = piReuseDiagnostic(root, home, dirs, items, sourceOf);
-    const compiled = isCodex ? codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, contract, contractSourceOf, skillRows) : pi(root, home, dirs, items, guidance, addStamp);
+    const compiled = isCodex ? codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, contract, contractSourceOf, skillRows, assemblyOptions) : pi(root, home, dirs, items, guidance, addStamp);
     const envOverrides = isCodex ? {} : { [variable]: root };
     const fingerprint = createHash('sha256').update(JSON.stringify([root, home, workspace, stamps, compiled])).digest('hex');
-    const { args, ...inventory } = compiled;
-    return { view: { ...view, ...inventory, root, fingerprint, status: 'candidate' }, args, home, envOverrides, issues: inventory.contract?.issues ?? [] };
+    const { args, selectionIssues, sourceDigests, ...inventory } = compiled;
+    return { view: { ...view, ...inventory, root, fingerprint, status: 'candidate' }, args, home, envOverrides,
+      issues: selectionIssues ?? inventory.contract?.issues ?? [] };
   } catch (error) {
     return { view, issues: [error instanceof AcmError ? error.message : `原生发现源不可读或不能可靠解析${off}`] };
   }
@@ -307,6 +369,7 @@ export function nativeLaunchArgs(session, plan, prompt, agentArgv) {
   const target = view.instructions.target;
   if (engine === 'codex') {
     if (agentArgv !== undefined && view.native.engineOption?.profile) args.splice(args.indexOf('--profile'), 2);
+    if (args[0] === '--no-daemon' && agentArgv?.slice(0, agentArgv.includes('--') ? agentArgv.indexOf('--') : undefined).includes('--no-daemon')) args.shift();
     if (target === instructionTargets.codex) args.push('-c', `developer_instructions=${tomlString(plan.contents.get(target).toString('utf8'))}`);
   } else {
     for (const item of view.items.filter(({ mode }) => mode !== 'disabled')) args.push('--skill', path.join(session, 'bundle/skills', item.id));

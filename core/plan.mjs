@@ -2,10 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { TextDecoder } from 'node:util';
-import { AcmError, isLocalPath, own, requireThat, resolveSelection } from './config.mjs';
+import { AcmError, isId, isLocalPath, own, requireThat, resolveSelection } from './config.mjs';
 import { adapters, adapterInfo, codexBundled, contamination, generatedConfig, instructionPreview, instructionTargets, probeVersion } from './adapters.mjs';
 import { nativePlan } from './native.mjs';
 import { assembleCodex } from './codex-assembly.mjs';
+import { hasAssemblyRequests } from './assembly.mjs';
 
 export const hash = (data) => createHash('sha256').update(data).digest('hex');
 const maxFile = 1024 * 1024;
@@ -56,7 +57,7 @@ export function workspaceForSelection(device, { project, acmProfile, workspace }
     try { return path.relative(canonicalDirectory(candidate, '已登记工作区'), cwd) === ''; } catch { return false; }
   };
   const audit = own(policy, 'codexContracts');
-  if (acmProfile !== undefined && (audit || own(device.acmProfiles, acmProfile))) {
+  if (acmProfile !== undefined && (audit || policy?.version === 2 || own(device.acmProfiles, acmProfile))) {
     requireThat(device.acmProfiles?.[acmProfile]?.some(exact), '当前工作区未获准启动此 ACM Profile', 'ACM_PROFILE_WORKSPACE');
   } else {
     requireThat(device.allowedWorkspaces?.some(exact), '当前工作区未获准启动普通共享基线或 Profile', 'WORKSPACE_MISMATCH');
@@ -201,12 +202,13 @@ const inProjects = (roots, file) => roots.some((root) => {
   const rel = path.relative(root, file);
   return rel === '' || (!path.isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${path.sep}`));
 });
-export function requireTrustedConfiguration(device, ...files) {
+function requireTrustedPath(device, directories, ...files) {
   const roots = projectBoundaries(device);
   for (const file of files) {
     const canonical = fs.realpathSync(file);
     const st = fs.lstatSync(file);
-    requireThat(st.isFile() && st.nlink === 1 && !inProjects(roots, file) && !inProjects(roots, canonical),
+    requireThat((directories ? st.isDirectory() && file === canonical : st.isFile() && st.nlink === 1) &&
+      !inProjects(roots, file) && !inProjects(roots, canonical),
       'ACM 策略与设备文件必须由操作者在受管工作区及其 Git 根之外明确指定；不能使用项目配置或文件链接', 'CONFIG_TRUST');
     if (process.platform === 'linux') {
       for (const origin of new Set([file, canonical])) {
@@ -220,6 +222,60 @@ export function requireTrustedConfiguration(device, ...files) {
       }
     }
   }
+}
+
+export function requireTrustedConfiguration(device, ...files) {
+  requireTrustedPath(device, false, ...files);
+}
+
+export function skillDestination(device, kind, id, ambient = process.env) {
+  requireThat(['personal', 'third-party'].includes(kind), '技能来源需选择 personal 或 third-party');
+  requireThat(isId(id), '技能 ID 需要安全的目录名');
+  const root = device.roots?.[`skills-${kind}`];
+  const opposite = device.roots?.[kind === 'personal' ? 'skills-third-party' : 'skills-personal'];
+  requireThat(root && canonicalDirectory(root, '既有技能库') === root, '技能库须由设备明确指向既有本机实体目录', 'ASSET_ROOT');
+  requireTrustedPath(device, true, root);
+  fs.accessSync(root, fs.constants.W_OK | fs.constants.X_OK);
+  if (opposite) requireThat(!overlaps(root, canonicalDirectory(opposite, '另一技能库')), '自研与第三方技能库不能重叠', 'ASSET_ROOT');
+  const discovered = [ambient.CODEX_HOME, ambient.PI_CODING_AGENT_DIR, ambient.CLAUDE_CONFIG_DIR, ambient.DSH_HOME]
+    .filter(value => path.isAbsolute(value ?? '')).map(value => path.join(value, 'skills'));
+  if (path.isAbsolute(ambient.HOME ?? '')) {
+    discovered.push(...['.agents/skills', '.codex/skills', '.claude/skills', '.pi/agent/skills', '.dsh/skills']
+      .map(value => path.join(ambient.HOME, value)));
+  }
+  requireThat(!/(?:^|\/)(?:\.agents|\.codex|\.claude|\.dsh|\.pi(?:\/agent)?)\/skills(?:\/|$)/i.test(root) &&
+    !discovered.some(value => overlaps(root, fs.existsSync(value) ? fs.realpathSync(value) : value)),
+    '资产库必须独立于引擎自动发现目录', 'ASSET_ROOT');
+  const destination = path.join(root, id);
+  const collisions = fs.readdirSync(root).filter(name => name.toLowerCase() === id.toLowerCase());
+  requireThat(!collisions.length || (collisions.length === 1 && collisions[0] === id), '技能目标含大小写冲突', 'ASSET_CONFLICT');
+  const current = fs.lstatSync(destination, { throwIfNoEntry: false });
+  if (current) requireTrustedPath(device, true, destination);
+  return { kind, id, root, destination, exists: Boolean(current) };
+}
+
+export function verifyPolicyRoot(file, devicePath, device) {
+  const root = path.dirname(file);
+  const target = fs.realpathSync(root);
+  if (root !== target) {
+    const stat = fs.lstatSync(root);
+    requireThat(stat.isSymbolicLink() && fs.realpathSync(path.dirname(root)) === path.dirname(root) &&
+      process.platform === 'linux' && [process.getuid(), 0].includes(stat.uid) &&
+      device?.policyRoot === target && fs.readlinkSync(root) === target,
+      'ACM HOME 整体软链必须指向设备 policyRoot 固定的绝对实体目录', 'CONFIG_TRUST');
+  }
+  if (root !== target || device?.policyRoot === target) {
+    const lexicalDevice = path.resolve(devicePath);
+    requireThat(!inProjects([root, target], lexicalDevice) && !inProjects([root, target], fs.realpathSync(lexicalDevice)),
+      '共享 ACM HOME 必须使用外置设备 TOML', 'CONFIG_TRUST');
+    requireTrustedConfiguration(device, lexicalDevice);
+  }
+  // Reject interior redirects even when the shared root itself was approved.
+  const physicalFile = path.join(target, path.basename(file));
+  requireThat(fs.lstatSync(physicalFile, { throwIfNoEntry: false })?.isFile(),
+    'ACM config.toml 必须是独立的实体文件', 'CONFIG_TRUST');
+  if (root !== target) requireTrustedConfiguration(device, file, physicalFile);
+  return physicalFile;
 }
 
 export function requireExecutableOutsideWorkspace(device, ...files) {
@@ -376,12 +432,53 @@ export function prepare(policy, device, context, { ambient, home, configRoot } =
     readAsset(contractRoot, relative);
     return file;
   };
+  const trust = file => requireTrustedConfiguration(device, file);
+  const readReference = (kind, relative) => {
+    requireThat(own(device.roots, kind), `设备未指向既有 ${kind} 来源`, 'ASSEMBLY_REFERENCE');
+    const root = device.roots[kind];
+    requireTrustedPath(device, true, root);
+    const canonical = path.join(root, relative);
+    trust(canonical);
+    const bytes = readAsset(root, relative);
+    if (kind === 'instructions') normalizedInstruction(bytes); // Validate only. Launch keeps the original text.
+    return { canonical, body: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes),
+      approval: own(device.instructionApprovals, relative) ? device.instructionApprovals[relative] : undefined };
+  };
+  const locateSkill = (id, addStamp) => {
+    const matches = [];
+    for (const kind of ['personal', 'third-party']) {
+      const dir = device.roots?.[`skills-${kind}`];
+      if (!dir) continue;
+      requireTrustedPath(device, true, dir);
+      const names = fs.readdirSync(dir).filter(name => name.toLowerCase() === id);
+      requireThat(!names.length || (names.length === 1 && names[0] === id), '可信技能库含同名目录冲突', 'ASSET_CONFLICT');
+      const folder = path.join(dir, id), file = path.join(folder, 'SKILL.md');
+      addStamp(folder);
+      if (!names.length) continue;
+      requireTrustedPath(device, true, folder);
+      requireThat(fs.lstatSync(file, { throwIfNoEntry: false })?.isFile(), '可信技能库条目缺少 SKILL.md', 'ASSEMBLY_REFERENCE');
+      trust(file);
+      addStamp(file);
+      matches.push({ kind, file });
+    }
+    requireThat(matches.length < 2, '自研与第三方技能库中存在同一 ID', 'ASSET_CONFLICT');
+    return matches[0];
+  };
+  const sourceRoot = key => {
+    if (!own(device.roots, key)) return null;
+    const dir = device.roots[key];
+    requireTrustedPath(device, true, dir);
+    return dir;
+  };
+  const assemblyOptions = selection.assembly ? { assembly: selection.assembly, trust, readReference, locateSkill, sourceRoot,
+    trustExecutable: file => requireExecutableOutsideWorkspace(device, file, fs.realpathSync(file)) } : undefined;
   const native = preserving ? nativePlan(context.engine, binding, workspace, selection.items, sourceOf,
-    instruction.target && instruction.target !== instructionPreview, ambient, home, projectOwns, context.codexProfile, selection.codexContract, contractSourceOf, skillRows) : null;
+    instruction.target && instruction.target !== instructionPreview, ambient, home, projectOwns, context.codexProfile, selection.codexContract, contractSourceOf, skillRows, assemblyOptions) : null;
   const pollution = native ? [] : contamination(context.engine, workspace, ambient, home);
   const { version, explicit, limitations } = adapterInfo(context.engine);
   const files = [...contents].map(([name, bytes]) => ({ name, sha256: hash(bytes), bytes: bytes.length })).sort((a, b) => a.name.localeCompare(b.name, 'en'));
   const blocks = [...selection.issues, ...issues, ...instruction.issues, ...(native?.issues ?? [])];
+  if (!isCodex && hasAssemblyRequests(selection.assembly)) blocks.push(`${context.engine} 暂无 version = 2 装配适配，不能忽略请求`);
   if (selection.codex) {
     selection.codexAssembly = assembleCodex(selection.codex).summary;
     blocks.push('完整 Codex 装配仅供预览，原生依赖、工作区授权、内容信任和运行等价尚需独立验收');
@@ -414,7 +511,7 @@ export function prepare(policy, device, context, { ambient, home, configRoot } =
   const snapshot = { ...selection, hooks, instructions, workspace, files, issues: blocks, pollution, official, ...(native ? { native: { ...native.view, status: blocks.length ? 'blocked' : native.view.status } } : {}),
     limitations: [...limitations, ...instruction.limitations], version, explicit };
   // Digest binds generated bytes and effective selections; pollution is checked afresh separately.
-  const digest = hash(JSON.stringify({ context: selection.context, workspace, items: selection.items, hooks, tools: selection.tools, skillConfig: selection.skillConfig, instructions, files, version, native: snapshot.native, codexContract: selection.codexContract, codex: selection.codex }));
+  const digest = hash(JSON.stringify({ context: selection.context, workspace, items: selection.items, hooks, tools: selection.tools, skillConfig: selection.skillConfig, instructions, files, version, native: snapshot.native, codexContract: selection.codexContract, codex: selection.codex, assembly: selection.assembly }));
   const nativeRoots = native?.envOverrides ? [native.view.root, canonicalDirectory(native.home, '原生 HOME')] : [];
   return { view: { ...snapshot, digest }, contents, native, roots: [...new Set([...roots, ...instruction.roots, ...nativeRoots, ...(contractRoot ? [contractRoot] : [])])] };
 }

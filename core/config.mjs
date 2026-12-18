@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { mergeAssembly, validateAssemblyLayer } from './assembly.mjs';
 
 export const engines = ['codex', 'pi', 'claude', 'dsh'];
 export const platforms = ['linux', 'darwin', 'win32'];
@@ -32,10 +33,19 @@ export function rejectLegacyBot(value, where) {
     `${where} 含旧 Bot 配置；请先对照旧覆盖和限制，显式迁移到项目/角色/Profile，Orca 仅映射到选定环境。见 docs/configuration.md`, 'BOT_MIGRATION');
 }
 export function defaultPolicyPath(env = process.env) {
-  const root = env.ACM_CONFIG_DIR || (env.XDG_CONFIG_HOME && path.join(env.XDG_CONFIG_HOME, 'acm')) ||
-    path.join(env.HOME || env.USERPROFILE || '', '.config/acm');
+  const root = env.ACM_CONFIG_DIR || path.join(env.HOME || env.USERPROFILE || '', '.agents/acm');
   requireThat(path.isAbsolute(root), 'ACM 配置根必须是本机绝对路径', 'CONFIG_TRUST');
   return path.join(root, 'config.toml');
+}
+export function defaultDevicePath(policyPath, { explicit = false, env = process.env } = {}) {
+  const local = path.join(env.XDG_CONFIG_HOME || path.join(env.HOME || env.USERPROFILE || '', '.config'), 'acm', 'device.toml');
+  const root = path.dirname(policyPath);
+  // Retain the adjacent device file for explicit, physical legacy roots.
+  const adjacent = path.join(root, 'device.toml');
+  const physical = fs.existsSync(root) && fs.realpathSync(root) === root;
+  const device = env.ACM_DEVICE_FILE || ((explicit || env.ACM_CONFIG_DIR) && physical && fs.existsSync(adjacent) ? adjacent : local);
+  requireThat(path.isAbsolute(device), '设备 TOML 必须使用本机绝对路径', 'CONFIG_TRUST');
+  return device;
 }
 const portablePart = /^[a-zA-Z0-9._-]{1,96}$/;
 const reserved = /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i;
@@ -69,6 +79,15 @@ function indexed(objectValue, where, predicate, visit) {
 }
 export function validatePolicy(policy) {
   rejectLegacyBot(policy, '共享配置');
+  if (policy?.version === 2) {
+    const { acmProfiles, ...shared } = policy;
+    validateAssemblyLayer(shared, 'config.toml', true);
+    indexed(values(acmProfiles), 'ACM Profile', isId, (layer, id) => {
+      validateAssemblyLayer(layer, `profiles/${id}.toml`);
+      mergeAssembly(shared, layer);
+    });
+    return policy;
+  }
   object(policy, 'policy', ['version', 'registry', 'defaults', 'platforms', 'projects', 'engines', 'hooks', 'instructions', 'tools', 'roles', 'roleSkills', 'workspaceSkills', 'codexContracts', 'acmProfiles', 'skills', 'codex']);
   schema(policy.version === 1, 'policy.version');
   list(policy.engines, 'policy.engines', (engine) => engines.includes(engine));
@@ -133,12 +152,14 @@ export function validatePolicy(policy) {
   return policy;
 }
 export function validateDevice(device, policy, { platform = device?.platform } = {}) {
-  object(device, 'device', ['version', 'id', 'platform', 'roots', 'workspaces', 'aliases', 'engines', 'overrides', 'orca', 'hookDependencies', 'instructionApprovals', 'native', 'acmProfiles', 'allowedWorkspaces']);
+  object(device, 'device', ['version', 'id', 'platform', 'roots', 'workspaces', 'aliases', 'engines', 'overrides', 'orca', 'hookDependencies', 'instructionApprovals', 'native', 'acmProfiles', 'allowedWorkspaces', 'policyRoot']);
   schema(device.version === 1 && platforms.includes(device.platform) && device.platform === platform, 'device.version/platform 与当前设备不符');
   const localPath = (p) => isLocalPath(p, platform);
+  if (own(device, 'policyRoot')) schema(localPath(device.policyRoot), 'policyRoot 需要预先核对的本机实体目录');
   if (own(device, 'id')) schema(isId(device.id), 'device.id');
   indexed(values(device.aliases), 'aliases', isId, (p) => schema(localPath(p), 'aliases 需要本机绝对路径'));
-  indexed(values(device.instructionApprovals), 'instructionApprovals', (id) => own(policy.instructions, id),
+  indexed(values(device.instructionApprovals), 'instructionApprovals', (id) =>
+    policy.version === 2 ? isRelative(id) && id.endsWith('.md') : own(policy.instructions, id),
     (digest) => schema(typeof digest === 'string' && /^[a-f0-9]{64}$/.test(digest), 'instructionApprovals 内容 SHA-256'));
   indexed(values(device.roots), 'roots', isId, (p) => schema(localPath(p), 'roots 需要本机绝对路径'));
   indexed(values(device.hookDependencies), 'hookDependencies', isId, (p) => schema(localPath(p), 'hookDependencies 需要本机绝对路径'));
@@ -351,6 +372,15 @@ export function resolveSelection(policy, device, selection) {
   let { project, engine, role, alias = null, platform = device?.platform, acmProfile } = selection;
   validatePolicy(policy);
   if (device) validateDevice(device, policy, { platform });
+  if (policy.version === 2) {
+    requireThat(project === undefined && (role === undefined || role === 'default'), '装配配置只接受 ACM Profile 和引擎选择', 'ASSEMBLY_SCOPE');
+    requireThat(acmProfile === undefined || own(policy.acmProfiles, acmProfile), '指定的 ACM Profile 不存在', 'ACM_PROFILE');
+    requireThat(engine === undefined || engines.includes(engine), '未知引擎');
+    const assembly = mergeAssembly(policy, acmProfile === undefined ? undefined : policy.acmProfiles[acmProfile]);
+    const context = { ...(engine && { engine }), ...(platform && { platform }), workspace: alias, device: device?.id ?? null,
+      ...(acmProfile && { acmProfile }) };
+    return { context, assembly, items: [], hooks: [], instructions: [], tools: [], skillConfig: { shared: [], profile: [] }, issues: [] };
+  }
   const sharedSkillConfig = policy.skills?.config ?? [];
   let environmentSkillConfig = [];
   if (acmProfile !== undefined) {
@@ -456,9 +486,10 @@ function rejectDuplicateKeys(text, label) {
   }
 }
 
-export function loadPolicy(file, { profile, allProfiles = true } = {}) {
-  const raw = validatePolicy(readUserConfig(file, 'policy'));
-  requireThat(!own(raw, 'acmProfiles'), '共享 TOML 不再内联 acmProfiles；请使用同目录 profiles/<id>.toml', 'ACM_PROFILE_SOURCE');
+export function loadPolicy(file, { profile, allProfiles = true, listInvalid = false } = {}) {
+  const input = readUserConfig(file, 'policy');
+  requireThat(!own(input, 'acmProfiles'), '共享 TOML 不再内联 acmProfiles；请使用同目录 profiles/<id>.toml', 'ACM_PROFILE_SOURCE');
+  const raw = validatePolicy(input);
   if (profile === undefined && !allProfiles) return { policy: raw, profileFiles: [] };
   requireThat(profile === undefined || isId(profile), '指定的 ACM Profile 名称无效', 'ACM_PROFILE_SOURCE');
   const folder = path.join(path.dirname(file), 'profiles');
@@ -472,16 +503,21 @@ export function loadPolicy(file, { profile, allProfiles = true } = {}) {
   if (profile !== undefined) requireThat(!fs.lstatSync(path.join(folder, `${profile}.json`), { throwIfNoEntry: false }),
     '指定的 ACM Profile 存在同名旧 JSON，请先完成迁移并归档旧文件', 'CONFIG_MIGRATION');
   const names = profile === undefined ? fs.readdirSync(folder).sort() : [`${profile}.toml`];
-  requireThat(!names.some((name) => name.endsWith('.json')), 'profiles/ 存在旧 JSON，请先一次性迁移，不能混用旧、新环境文件', 'CONFIG_MIGRATION');
+  const legacy = names.filter(name => name.endsWith('.json'));
+  requireThat(listInvalid || !legacy.length, 'profiles/ 存在旧 JSON，请先一次性迁移，不能混用旧、新环境文件', 'CONFIG_MIGRATION');
   const tomlNames = names.filter((name) => name.endsWith('.toml'));
   requireThat(tomlNames.length <= 64, 'profiles/ 最多列出 64 个 TOML 环境文件', 'ACM_PROFILE_SOURCE');
-  const profileFiles = tomlNames.map((name) => path.join(folder, name));
-  const profiles = Object.fromEntries(profileFiles.map((file) => {
+  const profileFiles = [], profileErrors = legacy.map(file => ({ file, code: 'CONFIG_MIGRATION' }));
+  function readProfile(file) {
     const id = path.basename(file, '.toml'), st = fs.lstatSync(file, { throwIfNoEntry: false });
     requireThat(st, '指定的 ACM Profile 文件不存在，不退回共享层', 'ACM_PROFILE_SOURCE');
     requireThat(isId(id) && st.isFile() && st.nlink === 1, 'ACM Profile 文件名无效或文件是链接/特殊类型', 'ACM_PROFILE_SOURCE');
     const row = readUserConfig(file, `ACM Profile ${id}`);
     rejectLegacyBot(row, `ACM Profile ${id}`);
+    if (raw.version === 2) {
+      validatePolicy({ ...raw, acmProfiles: { [id]: row } });
+      return [id, row];
+    }
     checkScopedProfile(row, raw);
     requireThat(!own(row, 'id'), `ACM Profile ${id} 以文件名为唯一逻辑名称；移除重复的内部 id`, 'ACM_PROFILE_SOURCE');
     object(row, `ACM Profile ${id}`, ['version', ...scopedProfileKeys, 'skills', ...profileKeys(raw)]);
@@ -492,8 +528,22 @@ export function loadPolicy(file, { profile, allProfiles = true } = {}) {
       ...(Object.keys(layer).length ? { layer } : {}) };
     if (own(raw, 'codexContracts')) requireThat(own(raw.projects, selection.project), `迁移 Profile ${id} 引用的审计项目不存在`, 'ACM_PROFILE_SOURCE');
     return [id, selection];
+  }
+  const profiles = Object.fromEntries(tomlNames.flatMap(name => {
+    const file = path.join(folder, name);
+    try {
+      requireThat(!legacy.includes(name.replace(/\.toml$/, '.json')), 'Profile 存在同名旧 JSON', 'CONFIG_MIGRATION');
+      const entry = readProfile(file);
+      if (listInvalid && raw.version !== 2) validatePolicy({ ...raw, acmProfiles: Object.fromEntries([entry]) });
+      profileFiles.push(file);
+      return [entry];
+    } catch (error) {
+      if (!listInvalid || profile !== undefined) throw error;
+      profileErrors.push({ file: name, code: error instanceof AcmError ? error.code : 'IO' });
+      return [];
+    }
   }));
-  return { policy: validatePolicy({ ...raw, acmProfiles: profiles }), profileFiles };
+  return { policy: validatePolicy({ ...raw, acmProfiles: profiles }), profileFiles, profileErrors };
 }
 
 const userParser = fileURLToPath(new URL('./acm-toml.py', import.meta.url));
@@ -520,27 +570,27 @@ export function readUserConfig(file, label) {
   throw new AcmError('CONFIG_TOML_RUNTIME', '解析本机 ACM 配置需 Python 3.11+ 的 tomllib');
 }
 
+const tomlQuoted = value => JSON.stringify(value).replaceAll('\x7f', '\\u007f');
+const tomlKey = value => /^[a-zA-Z0-9_-]+$/.test(value) ? value : tomlQuoted(value);
+export function tomlLiteral(value) {
+  if (typeof value === 'string') return tomlQuoted(value);
+  if (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))) return String(value);
+  if (Array.isArray(value)) return `[${value.map(tomlLiteral).join(', ')}]`;
+  if (record(value)) return `{ ${Object.entries(value).map(([name, entry]) => `${tomlKey(name)} = ${tomlLiteral(entry)}`).join(', ')} }`;
+  throw new AcmError('CONFIG_MIGRATION', '配置包含 TOML 不支持的空值或其他类型');
+}
+
 // One-time legacy migration and synthetic fixture output only; users edit TOML directly.
 export function encodeToml(data) {
-  const quoted = (value) => JSON.stringify(value).replaceAll('\x7f', '\\u007f');
-  const key = (value) => /^[a-zA-Z0-9_-]+$/.test(value) ? value : quoted(value);
-  const table = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
-  function inline(value) {
-    if (typeof value === 'string') return quoted(value);
-    if (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))) return String(value);
-    if (Array.isArray(value)) return `[${value.map(inline).join(', ')}]`;
-    if (table(value)) return `{ ${Object.entries(value).map(([name, entry]) => `${key(name)} = ${inline(entry)}`).join(', ')} }`;
-    throw new AcmError('CONFIG_MIGRATION', '旧 JSON 包含 TOML 不支持的空值或其他类型');
-  }
   const lines = [];
   function emit(obj, prefix) {
     if (prefix) lines.push(`[${prefix}]`);
-    for (const [name, value] of Object.entries(obj)) if (!table(value)) {
-      const encoded = inline(value);
-      lines.push(Array.isArray(value) && encoded.length > 140 ? `${key(name)} = [\n${value.map(item => `  ${inline(item)},`).join('\n')}\n]` : `${key(name)} = ${encoded}`);
+    for (const [name, value] of Object.entries(obj)) if (!record(value)) {
+      const encoded = tomlLiteral(value);
+      lines.push(Array.isArray(value) && encoded.length > 140 ? `${tomlKey(name)} = [\n${value.map(item => `  ${tomlLiteral(item)},`).join('\n')}\n]` : `${tomlKey(name)} = ${encoded}`);
     }
     lines.push('');
-    for (const [name, value] of Object.entries(obj)) if (table(value)) emit(value, prefix ? `${prefix}.${key(name)}` : key(name));
+    for (const [name, value] of Object.entries(obj)) if (record(value)) emit(value, prefix ? `${prefix}.${tomlKey(name)}` : tomlKey(name));
   }
   emit(data, '');
   return `${lines.join('\n').trim()}\n`;

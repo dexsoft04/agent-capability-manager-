@@ -1,0 +1,277 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import { AcmError, own, readConfig, readUserConfig, requireThat, tomlLiteral } from './config.mjs';
+import { selectNativeHooks, verifyNativeHooks } from './codex-hooks.mjs';
+
+const check = (ok, message) => requireThat(ok, message, 'NATIVE_SELECTION');
+const text = value => typeof value === 'string' && value.trim() && !value.includes('\0');
+const table = value => value && typeof value === 'object' && !Array.isArray(value);
+const sha256 = value => createHash('sha256').update(value).digest('hex');
+const normalize = value => value.replaceAll('\r\n', '\n').trim();
+const present = file => fs.lstatSync(file, { throwIfNoEntry: false });
+const merge = (a, b) => {
+  if (!table(a) || !table(b)) return b;
+  return Object.fromEntries([...new Set([...Object.keys(a), ...Object.keys(b)])].map(key =>
+    [key, own(b, key) ? merge(own(a, key) ? a[key] : undefined, b[key]) : a[key]]));
+};
+
+function nativeToml(file, trust, addStamp) {
+  addStamp(file);
+  if (!present(file)) return {};
+  trust(file);
+  return readUserConfig(file, 'Codex native config');
+}
+
+function document(file, limit = 1024 * 1024) {
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+  try {
+    const st = fs.fstatSync(fd);
+    check(st.isFile() && st.size <= limit, '原生指令源不可核对或超出大小限制');
+    const bytes = Buffer.alloc(st.size + 1);
+    const length = fs.readSync(fd, bytes);
+    check(length === st.size, '读取指令时来源改变');
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes.subarray(0, length));
+  } finally { fs.closeSync(fd); }
+}
+
+export function inspectCodexSelection(assembly, { root, dirs, config, named, addStamp, trust, readReference, skills, sourceRoot, trustExecutable }) {
+  const results = {}, args = [], issues = [], fingerprints = [];
+  function inspect(group, fn) {
+    try { return fn(); } catch (error) {
+      issues.push(`${group}：${error instanceof AcmError ? error.message : '来源缺失或不可读取'}`);
+      return { status: 'blocked', ...(error?.code === 'NATIVE_SKILL_UNDISCOVERED' && { asset: error.asset, nativeDiscovery: 'missing' }) };
+    }
+  }
+  const base = nativeToml(config, trust, addStamp);
+  const overlay = named ? nativeToml(named, trust, addStamp) : {};
+  const effective = merge(base, overlay);
+  if (assembly.rules || assembly.instructions) {
+    const guide = inspect('原生 AGENTS 发现', () => {
+      const budget = effective.project_doc_max_bytes ?? 32768;
+      check(Number.isSafeInteger(budget) && budget > 0, '原生 AGENTS 字节预算无效');
+      const fallback = effective.project_doc_fallback_filenames ?? [];
+      check(Array.isArray(fallback) && fallback.every(name => typeof name === 'string' && /^[\w.-]+$/.test(name)),
+        '原生备用规则文件名不可核对');
+      const markers = effective.project_root_markers ?? ['.git'];
+      check(Array.isArray(markers) && markers.every(name => typeof name === 'string' && /^[\w.-]+$/.test(name) && !['.', '..'].includes(name)),
+        '原生项目根标记不可核对');
+      const rootIndex = dirs.findIndex(dir => markers.some(marker => {
+        const file = path.join(dir, marker);
+        addStamp(file);
+        return present(file);
+      }));
+      const findGuide = (dir, names) => {
+        for (const name of names) {
+          const file = path.join(dir, name);
+          addStamp(file);
+          if (!present(file)) continue;
+          const body = document(file);
+          fingerprints.push(sha256(body));
+          if (normalize(body)) return { file, body };
+        }
+        return null;
+      };
+      const names = ['AGENTS.override.md', 'AGENTS.md'];
+      const user = findGuide(root, names);
+      const project = dirs.slice(0, rootIndex + 1 || 1).reverse().filter(dir => dir !== root)
+        .map(dir => findGuide(dir, [...names, ...fallback])).filter(Boolean);
+      return { user, files: [user, ...project].filter(Boolean), budget };
+    });
+    if (assembly.rules) results.rules = inspect('rules.file', () => {
+      const ref = readReference('rules', assembly.rules.file);
+      check(guide.user && fs.realpathSync(guide.user.file) === ref.canonical &&
+        Buffer.byteLength(ref.body) <= guide.budget, '引用未匹配完整的原生用户级 AGENTS（检查入口、override 和预算）');
+      check(normalize(ref.body) && guide.files.filter(entry => normalize(entry.body) === normalize(ref.body)).length === 1,
+        '同一整份规则在多个原生入口重复出现');
+      return { file: assembly.rules.file, status: 'native-file-matched', sha256: sha256(ref.body) };
+    });
+    if (assembly.instructions) results.instructions = inspect('instructions.file', () => {
+      const ref = readReference('instructions', assembly.instructions.file);
+      check(guide.files && !guide.files.some(entry => normalize(entry.body).includes(normalize(ref.body))),
+        '独立指令与原生 AGENTS 内容重复或原生发现不可核对');
+      const digest = sha256(ref.body);
+      check(text(ref.body) && Buffer.byteLength(ref.body) <= 8192, '独立指令为空或过大');
+      if (own(effective, 'developer_instructions')) {
+        check(effective.developer_instructions === ref.body, '原生 developer_instructions 与选定独立文件冲突');
+        return { file: assembly.instructions.file, sha256: digest, status: 'native-instructions-matched' };
+      }
+      check(!own(effective, 'model_instructions_file'), '原生 model_instructions_file 存在，无法核对重复指令');
+      check(ref.approval === digest, '独立指令未获本设备逐内容批准或内容已更新');
+      // Preserve all original bytes. This is a session override with the native developer role.
+      args.push('-c', `developer_instructions=${JSON.stringify(ref.body).replaceAll('\x7f', '\\u007f')}`);
+      return { file: assembly.instructions.file, sha256: digest, status: 'session-instructions' };
+    });
+  }
+  if (assembly.skills.length || assembly.workflows.length) {
+    const requested = new Map(assembly.skills.map(row => [row.id, row.mode]));
+    results.skills = assembly.skills.map(({ id, mode }) => ({
+      id, mode, ...inspect(`技能 ${id}`, () => skills(id, mode)),
+    }));
+    results.workflows = assembly.workflows.map(({ id, mode }) => ({
+      id, mode, ...inspect(`工作流 ${id}`, () => {
+        const invocation = mode === 'disabled' ? 'disabled' : 'explicit';
+        check(!requested.has(id) || requested.get(id) === invocation, '同名 Skill 与工作流请求冲突');
+        if (requested.has(id)) {
+          const result = results.skills.find(row => row.id === id);
+          check(result.status !== 'blocked', '工作流依赖的原生显式 Skill 未通过核对');
+          return { status: result.status, via: 'native-skill' };
+        }
+        try { return { ...skills(id, invocation), via: 'native-skill' }; }
+        catch (error) {
+          throw new AcmError('NATIVE_WORKFLOW', `没有可用的原生同 ID 工作流入口（显式 Skill）：${error instanceof AcmError ? error.message : '来源不可读'}`);
+        }
+      }),
+    }));
+  }
+  let externalMcp;
+  if (assembly.mcp.length) results.mcp = assembly.mcp.map(({ id, mode }) => ({
+    id, mode, ...inspect(`MCP ${id}`, () => {
+      if (!externalMcp) {
+        const location = sourceRoot('mcp');
+        const file = location && path.join(location, 'config.toml');
+        check(!file || present(file), '可信 MCP 来源中缺少原生 config.toml');
+        externalMcp = file ? nativeToml(file, trust, addStamp).mcp_servers : {};
+        check(table(externalMcp), '可信 MCP 来源缺少原生 mcp_servers 表');
+      }
+      const native = effective.mcp_servers ?? {};
+      const names = [...new Set([...Object.keys(native), ...Object.keys(externalMcp)])].filter(name => name.toLowerCase() === id.toLowerCase());
+      check(names.length === 1 && names[0] === id, '原生 mcp_servers 缺少该 ID 或大小写冲突');
+      const fromNative = own(native, id);
+      check(!fromNative || !own(externalMcp, id) || isDeepStrictEqual(native[id], externalMcp[id]),
+        '原生 MCP 与可信来源同名但定义不同');
+      const server = fromNative ? native[id] : externalMcp[id];
+      check(table(server) && Boolean(text(server.command)) !== Boolean(text(server.url)) &&
+        (!own(server, 'enabled') || typeof server.enabled === 'boolean'), '原生 MCP 传输或状态不可核对');
+      const enabled = server.enabled !== false;
+      if (!fromNative && mode === 'disabled') {
+        check(server.required !== true, 'MCP 来源将此服务标记为原生必需');
+        return { status: 'session-omitted' };
+      }
+      check(enabled === (mode === 'enabled'), enabled ?
+        '当前适配器不能可靠禁用已有 MCP（可能约束原生 Hook 或策略）' : '服务被原生禁用，不重新启用');
+      if (fromNative) {
+        if (enabled && server.required !== true) args.push('-c', `mcp_servers.${id}.required=true`);
+        return { status: enabled ? 'native-configured' : 'native-disabled' };
+      }
+      const allowed = ['command', 'args', 'env_vars', 'enabled', 'required', 'startup_timeout_sec', 'tool_timeout_sec',
+        'enabled_tools', 'disabled_tools'];
+      check(Object.keys(server).every(key => allowed.includes(key)) && path.isAbsolute(server.command ?? '') &&
+        ['args', 'env_vars', 'enabled_tools', 'disabled_tools'].every(key => !own(server, key) ||
+          (Array.isArray(server[key]) && server[key].every(value => typeof value === 'string' && !value.includes('\0')))) &&
+        (!own(server, 'required') || typeof server.required === 'boolean') &&
+        ['startup_timeout_sec', 'tool_timeout_sec'].every(key => !own(server, key) || (Number.isFinite(server[key]) && server[key] > 0)),
+        '首次装配仅支持绝对命令的原生 stdio 定义、环境变量名称与可保留的工具限制；不会转送未知字段或内联凭据');
+      trustExecutable(server.command);
+      fs.accessSync(server.command, fs.constants.X_OK);
+      check(fs.statSync(server.command).isFile(), 'MCP 命令入口不是普通文件');
+      addStamp(server.command);
+      const override = `mcp_servers.${id}=${tomlLiteral({ ...server, required: true })}`;
+      check(Buffer.byteLength(override) < 32 * 1024, 'MCP 会话定义超出参数预算');
+      args.push('-c', override);
+      return { status: 'session-mcp-configured' };
+    }),
+  }));
+  if (assembly.subagents.length) results.subagents = inspect('原生子代理', () => {
+    const candidates = new Map();
+    const add = (id, file, external) => {
+      const key = id.toLowerCase();
+      if (!assembly.subagents.some(row => row.id.toLowerCase() === key)) return;
+      const rows = candidates.get(key) ?? [];
+      if (!rows.some(row => row.id === id && row.file === file)) rows.push({ id, file, external });
+      candidates.set(key, rows);
+    };
+    const dirsToScan = [path.join(root, 'agents'), ...dirs.map(dir => path.join(dir, '.codex/agents'))];
+    const library = sourceRoot('subagents');
+    for (const folder of new Set([...dirsToScan, ...(library ? [library] : [])])) {
+      addStamp(folder);
+      if (!present(folder)) continue;
+      check(fs.statSync(folder).isDirectory(), '原生 agents 入口不是目录');
+      for (const name of fs.readdirSync(folder).sort()) {
+        if (!name.endsWith('.toml') || name.startsWith('.')) continue;
+        const file = path.join(folder, name);
+        // Native discovery uses the definition name; an arbitrary filename is not an ID.
+        const definition = nativeToml(file, trust, addStamp);
+        check(text(definition.name) && text(definition.description) && text(definition.developer_instructions), '存在不能核对的原生子代理定义');
+        add(definition.name, file, library === folder && !dirsToScan.includes(folder) ? definition : null);
+      }
+    }
+    for (const [id, role] of Object.entries(effective.agents ?? {})) {
+      if (!assembly.subagents.some(row => row.id.toLowerCase() === id.toLowerCase())) continue;
+      check(table(role) && text(role.config_file), '子代理缺少已支持的原生 config_file');
+      const overlayRole = own(overlay.agents, id) ? overlay.agents[id] : undefined;
+      const file = path.resolve(path.dirname(own(overlayRole, 'config_file') ? named : config), role.config_file);
+      check(present(file) && fs.lstatSync(file).isFile(), '子代理 config_file 不存在');
+      const definition = nativeToml(file, trust, addStamp);
+      check(text(definition.developer_instructions) && text(role.description ?? definition.description), '原生子代理定义不完整');
+      add(id, file);
+    }
+    return assembly.subagents.map(({ id, mode }) => ({
+      id, mode, ...inspect(`子代理 ${id}`, () => {
+        check(!['default', 'worker', 'explorer'].includes(id.toLowerCase()), '该名称与原生内置角色冲突');
+        const rows = candidates.get(id.toLowerCase()) ?? [];
+        check(rows.length === 1 && rows[0].id === id, '子代理定义缺失或同名冲突');
+        const role = rows[0];
+        if (mode === 'disabled') {
+          check(role.external, '当前 Codex 无可核验的原生按角色禁用方式');
+          return { status: 'session-omitted' };
+        }
+        check(effective.features?.multi_agent !== false && effective.agents?.enabled !== false &&
+          effective.agents?.max_depth !== 0, '原生子代理功能被关闭');
+        if (!role.external) return { status: 'native-definition-matched' };
+        const safeSettings = ['name', 'description', 'developer_instructions', 'model', 'model_reasoning_effort'];
+        check(Object.keys(role.external).every(key => safeSettings.includes(key)), '首次装配的角色含未验证的运行或权限覆盖');
+        args.push('-c', `agents.${id}.config_file=${tomlLiteral(role.file)}`,
+          '-c', `agents.${id}.description=${tomlLiteral(role.external.description)}`);
+        return { status: 'session-agent-configured' };
+      }),
+    }));
+  });
+  if (assembly.hooks.require_native || assembly.hooks.selection?.length) results.hooks = inspect('原生 Hooks', () => {
+    check(effective.features?.hooks !== false && effective.allow_managed_hooks_only !== true, '原生配置禁止此类 Hook');
+    for (const dir of dirs) {
+      const file = path.join(dir, '.codex/hooks.json');
+      addStamp(file);
+      check(dir === path.dirname(root) && path.basename(root) === '.codex' || !present(file), '有项目 Hook 来源，无法核对其有效信任链');
+    }
+    const json = path.join(root, 'hooks.json');
+    addStamp(json);
+    const sources = [{ file: config, data: base.hooks ?? {} }];
+    if (named) sources.push({ file: named, data: overlay.hooks ?? {} });
+    const readHooks = file => {
+      trust(file);
+      const declaration = readConfig(file, 'Codex hooks.json');
+      check(table(declaration?.hooks) && !own(declaration.hooks, 'state') &&
+        Object.keys(declaration).every(key => ['description', 'hooks'].includes(key)), 'hooks.json 声明无效');
+      return declaration.hooks;
+    };
+    if (present(json)) sources.push({ file: json, data: readHooks(json) });
+    const states = effective.hooks?.state ?? {};
+    if (!assembly.hooks.selection?.length) return { bindings: verifyNativeHooks(sources, states), status: 'native-trust-matched' };
+    const library = sourceRoot('hooks');
+    const external = [];
+    if (library) for (const name of ['config.toml', 'hooks.json']) {
+      const file = path.join(library, name);
+      addStamp(file);
+      if (!present(file) || sources.some(source => source.file === file)) continue;
+      const data = name === 'config.toml' ? nativeToml(file, trust, addStamp).hooks ?? {} : readHooks(file);
+      check(table(data), '可选原生 Hook 来源的事件表无效');
+      external.push({ file, data });
+    }
+    const { resolutions, data } = selectNativeHooks(assembly.hooks.selection, sources, external, trust, addStamp);
+    let bindings = (assembly.hooks.require_native || resolutions.some(row => row.status === 'native-hook-matched')) ?
+      verifyNativeHooks(sources, states) : [];
+    if (Object.keys(data).length) {
+      const file = '/<session-flags>/config.toml';
+      bindings = verifyNativeHooks([...sources, { file, data, optional: true }], states);
+    }
+    for (const [event, groups] of Object.entries(data)) {
+      const override = `hooks.${event}=${tomlLiteral(groups)}`;
+      check(Buffer.byteLength(override) < 32 * 1024, 'Hook 会话定义超出参数预算');
+      args.push('-c', override);
+    }
+    return { bindings, selection: resolutions, status: Object.keys(data).length ? 'session-hook-trust-matched' : 'native-hook-selection-matched' };
+  });
+  return { results, args, issues, fingerprints };
+}
