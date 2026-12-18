@@ -10,7 +10,7 @@ const states = {
 };
 const nativeId = id => typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(id);
 const documentPath = (file, kind) => isRelative(file) &&
-  (kind === 'rules' ? path.posix.basename(file) === 'AGENTS.md' :
+  (kind === 'rules' ? ['AGENTS.md', 'AGENTS.override.md'].includes(path.posix.basename(file)) :
     file.endsWith('.md') && !/^agents(?:\.override)?\.md$/i.test(path.posix.basename(file)));
 const keys = (data, allowed, label) => requireThat(data && typeof data === 'object' && !Array.isArray(data) &&
   Object.keys(data).every(key => allowed.includes(key)), `${label} 含无效字段`, 'ASSEMBLY_CONFIG');

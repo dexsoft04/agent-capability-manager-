@@ -11,6 +11,15 @@ const table = value => value && typeof value === 'object' && !Array.isArray(valu
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 const normalize = value => value.replaceAll('\r\n', '\n').trim();
 const present = file => fs.lstatSync(file, { throwIfNoEntry: false });
+export const canProjectStdio = server => table(server) && Boolean(text(server.command)) && path.isAbsolute(server.command) &&
+  Object.keys(server).every(key => ['command', 'args', 'env_vars', 'enabled', 'required', 'startup_timeout_sec', 'tool_timeout_sec',
+    'enabled_tools', 'disabled_tools'].includes(key)) &&
+  ['args', 'env_vars', 'enabled_tools', 'disabled_tools'].every(key => !own(server, key) ||
+    (Array.isArray(server[key]) && server[key].every(value => typeof value === 'string' && !value.includes('\0')))) &&
+  ['enabled', 'required'].every(key => !own(server, key) || typeof server[key] === 'boolean') &&
+  ['startup_timeout_sec', 'tool_timeout_sec'].every(key => !own(server, key) || (Number.isFinite(server[key]) && server[key] > 0));
+export const canProjectAgent = role => table(role) && ['name', 'description', 'developer_instructions'].every(key => text(role[key])) &&
+  Object.keys(role).every(key => ['name', 'description', 'developer_instructions', 'model', 'model_reasoning_effort'].includes(key) && text(role[key]));
 const merge = (a, b) => {
   if (!table(a) || !table(b)) return b;
   return Object.fromEntries([...new Set([...Object.keys(a), ...Object.keys(b)])].map(key =>
@@ -41,7 +50,8 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
   function inspect(group, fn) {
     try { return fn(); } catch (error) {
       issues.push(`${group}：${error instanceof AcmError ? error.message : '来源缺失或不可读取'}`);
-      return { status: 'blocked', ...(error?.code === 'NATIVE_SKILL_UNDISCOVERED' && { asset: error.asset, nativeDiscovery: 'missing' }) };
+      return { status: 'blocked', ...(error?.code === 'NATIVE_SKILL_UNDISCOVERED' && { asset: error.asset, nativeDiscovery: 'missing' }),
+        ...(error?.code === 'NATIVE_HOOK_REVIEW_REQUIRED' && { nativeReview: error.review }) };
     }
   }
   const base = nativeToml(config, trust, addStamp);
@@ -81,11 +91,12 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
     });
     if (assembly.rules) results.rules = inspect('rules.file', () => {
       const ref = readReference('rules', assembly.rules.file);
-      check(guide.user && fs.realpathSync(guide.user.file) === ref.canonical &&
-        Buffer.byteLength(ref.body) <= guide.budget, '引用未匹配完整的原生用户级 AGENTS（检查入口、override 和预算）');
+      check(guide.user, '未找到生效的原生用户级 AGENTS.override.md 或 AGENTS.md');
+      check(fs.realpathSync(guide.user.file) === ref.canonical, `引用与生效的原生用户级 ${path.basename(guide.user.file)} 指向不同原件`);
+      check(Buffer.byteLength(ref.body) <= guide.budget, '原生规则原件超出当前预算');
       check(normalize(ref.body) && guide.files.filter(entry => normalize(entry.body) === normalize(ref.body)).length === 1,
         '同一整份规则在多个原生入口重复出现');
-      return { file: assembly.rules.file, status: 'native-file-matched', sha256: sha256(ref.body) };
+      return { file: assembly.rules.file, status: 'native-file-matched', nativeEntry: path.basename(guide.user.file), sha256: sha256(ref.body) };
     });
     if (assembly.instructions) results.instructions = inspect('instructions.file', () => {
       const ref = readReference('instructions', assembly.instructions.file);
@@ -155,13 +166,7 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
         if (enabled && server.required !== true) args.push('-c', `mcp_servers.${id}.required=true`);
         return { status: enabled ? 'native-configured' : 'native-disabled' };
       }
-      const allowed = ['command', 'args', 'env_vars', 'enabled', 'required', 'startup_timeout_sec', 'tool_timeout_sec',
-        'enabled_tools', 'disabled_tools'];
-      check(Object.keys(server).every(key => allowed.includes(key)) && path.isAbsolute(server.command ?? '') &&
-        ['args', 'env_vars', 'enabled_tools', 'disabled_tools'].every(key => !own(server, key) ||
-          (Array.isArray(server[key]) && server[key].every(value => typeof value === 'string' && !value.includes('\0')))) &&
-        (!own(server, 'required') || typeof server.required === 'boolean') &&
-        ['startup_timeout_sec', 'tool_timeout_sec'].every(key => !own(server, key) || (Number.isFinite(server[key]) && server[key] > 0)),
+      check(canProjectStdio(server),
         '首次装配仅支持绝对命令的原生 stdio 定义、环境变量名称与可保留的工具限制；不会转送未知字段或内联凭据');
       trustExecutable(server.command);
       fs.accessSync(server.command, fs.constants.X_OK);
@@ -220,8 +225,7 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
         check(effective.features?.multi_agent !== false && effective.agents?.enabled !== false &&
           effective.agents?.max_depth !== 0, '原生子代理功能被关闭');
         if (!role.external) return { status: 'native-definition-matched' };
-        const safeSettings = ['name', 'description', 'developer_instructions', 'model', 'model_reasoning_effort'];
-        check(Object.keys(role.external).every(key => safeSettings.includes(key)), '首次装配的角色含未验证的运行或权限覆盖');
+        check(canProjectAgent(role.external), '首次装配的角色含未验证的运行或权限覆盖');
         args.push('-c', `agents.${id}.config_file=${tomlLiteral(role.file)}`,
           '-c', `agents.${id}.description=${tomlLiteral(role.external.description)}`);
         return { status: 'session-agent-configured' };

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { own, requireThat } from './config.mjs';
+import { AcmError, own, requireThat } from './config.mjs';
 
 const events = new Set(['PreModelRequest', 'PostModelRequest', 'PreToolUse', 'PermissionRequest', 'PostToolUse',
   'PreCompact', 'PostCompact', 'SessionStart', 'SessionEnd', 'UserPromptSubmit', 'SubagentStart', 'SubagentStop', 'Stop', 'Interrupt']);
@@ -37,8 +37,8 @@ function declarationHash(event, matcher, row) {
 }
 
 export function verifyNativeHooks(sources, states) {
-  const hooks = [], seen = new Set(), checkedKeys = new Set();
-  for (const { file, data, keyFile = file } of sources) {
+  const hooks = [], seen = new Set(), checkedKeys = new Set(), pending = [];
+  for (const { file, data, keyFile = file, optional } of sources) {
     checked(data && typeof data === 'object' && !Array.isArray(data), '原生 Hook 来源不能可靠解析');
     for (const [event, groups] of Object.entries(data)) {
       if (event === 'state') continue;
@@ -56,27 +56,36 @@ export function verifyNativeHooks(sources, states) {
           const { eventKey, hash } = declarationHash(event, matcher, row);
           const key = `${keyFile}:${eventKey}:${groupIndex}:${index}`;
           const state = own(states, key) ? states[key] : undefined;
-          checked(state?.trusted_hash === hash && (state.enabled === undefined || state.enabled === true),
-            `原生 Hook ${event} 缺少当前定义的信任或已禁用`);
           checked(!seen.has(hash), `原生 Hook ${event} 存在重复注册`);
           seen.add(hash);
           checkedKeys.add(key);
+          const enabled = state?.enabled === undefined || state.enabled === true;
+          if (optional && enabled && state?.trusted_hash !== hash) {
+            pending.push({ event, group: groupIndex, index, status: 'native-review-required' });
+            continue;
+          }
+          checked(state?.trusted_hash === hash && enabled, `原生 Hook ${event} 缺少当前定义的信任或已禁用`);
           hooks.push({ event, source: file, group: groupIndex, index, status: 'native-trust-matched' });
         }
       }
     }
   }
-  checked(hooks.length, '目标入口没有可验证的必需原生 Hook');
+  checked(hooks.length || pending.length, '目标入口没有可验证的必需原生 Hook');
   for (const key of Object.keys(states)) {
     // A stale user registration can otherwise disappear while the remaining hooks still pass.
     if (sources.some(({ file, keyFile = file, optional }) => !optional && key.startsWith(keyFile + ':'))) {
       checked(checkedKeys.has(key), '目标入口有失去原生注册的 Hook 信任记录');
     }
   }
+  if (pending.length) {
+    const error = new AcmError('NATIVE_HOOK_REVIEW_REQUIRED', '已选会话 Hook 缺少当前定义的信任；先在 Codex 原生界面审阅，退出后重新预览');
+    error.review = pending;
+    throw error;
+  }
   return hooks;
 }
 
-function namedCommands(data) {
+export function namedHookCommands(data) {
   return Object.entries(data).flatMap(([event, groups]) => Array.isArray(groups) ? groups.flatMap((group, index) =>
     Array.isArray(group?.hooks) ? group.hooks.flatMap(row => {
       if (row?.type !== 'command' || typeof row.command !== 'string' || /[;&|<>`$\\\r\n]/.test(row.command)) return [];
@@ -89,7 +98,7 @@ function namedCommands(data) {
 
 export function selectNativeHooks(selection, nativeSources, externalSources, trust, addStamp) {
   const candidates = [...nativeSources, ...externalSources].flatMap(source =>
-    namedCommands(source.data).map(entry => ({ ...entry, source })));
+    namedHookCommands(source.data).map(entry => ({ ...entry, source })));
   const selected = new Set();
   const resolutions = selection.map(({ id, mode }) => {
     const matches = candidates.filter(row => row.id.toLowerCase() === id.toLowerCase());

@@ -78,15 +78,15 @@ enabled = ["example_gate"]
 disabled = ["example_gate"]
 ```
 
-新增可选 Hook 的会话投影由 Codex 的 SessionFlags 源发现，信任绑定其精确事件、组位置和定义。第一次出现、变化或重排时，受管启动会在原生信任缺失的情况下拒绝。离线探针借助原生 TUI 审批合成定义，未写入任何持久 Hook 注册。当前 ACM 没有独立审阅入口；原生审批仍需通过可访问该会话定义的原生审阅流程完成。含多个处理器的可选分组和同名定义会拒绝，避免改变信任位置。没有可选 Hook 时可只使用 `require_native`。
+新增可选 Hook 的会话投影由 Codex 的 SessionFlags 源发现，信任绑定其精确事件、组位置和定义。第一次出现、变化或重排时，受管启动会在原生信任缺失的情况下拒绝。`native.selection.hooks.nativeReview` 标记需审阅的事件和位置。含多个处理器的可选分组和同名定义会拒绝，避免改变信任位置。正常审阅、退出、重新预览和一次性迁出见 [Codex 迁出演练](codex-native-migration.md)。
 
 v2 请求遇到无法证明的系统/项目配置层和链接 Git 工作树会阻断。插件/项目自行发现的能力仍由引擎处理，直接选择这些入口、实机模型上下文、MCP 工具调用和完整工作流恢复暂无验收。Pi、Claude Code 和 dsh 的旧适配入口保留，非空 v2 选择会报告未适配。参见 [Codex AGENTS.md](https://learn.chatgpt.com/docs/agent-configuration/agents-md)、[Codex 原生 Hook](https://learn.chatgpt.com/docs/hooks)、[Codex 配置参考](https://learn.chatgpt.com/docs/config-file/config-reference)。
 
 ## 第三方技能与隔离验证
 
-使用受信设备的 `skills-third-party` 选定现有库，依据 `asset-path` 确认唯一目录。先审阅固定版本源码，确认作用范围，再按原有资产发布机制落位。ACM 不创建库或写入引擎自动发现目录。仅安装时保持 Profile TOML 原样。只有得到分配授权后才修改所选 Profile。
+使用受信设备的 `skills-third-party` 选择已确认的非扫描库，依据 `asset-path` 确认唯一目录。该命令拒绝已知自动发现目录及其目录链接可达的库。ACM 专用资产只留在非扫描来源，既有原生目录和链接保持原样。仅安装时保持 Profile TOML 原样。只有得到分配授权后才修改所选 Profile。
 
-Codex 0.178.0 的路径规则作用于已有发现结果。离线测试中，首次安装到第三方库后，公共层、`bar` 和原生裸启动均未发现新 Skill。选入 `foo` 后，ACM 能解析出可信资产，但会以 `nativeDiscovery: "missing"` 拒绝启动。直接给 Codex 传该文件的 `skills.config enabled=true` 仍未进入渲染索引。**仅安装加 Profile 即能首次使用的自动桥接尚未实现。** 已有匹配的原生入口可复用，同名但指向其他原件会阻断。App Server 的实验性能力根属于另一入口，当前标准 CLI 没有等价参数。 [固定版本 CLI 源码](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/cli/src/main.rs) · [Codex App Server](https://learn.chatgpt.com/docs/app-server)
+Codex 0.178.0 的路径规则作用于已有发现结果。离线测试中，首次安装到第三方库后，公共层、`bar` 和原生裸启动均未发现新 Skill。选入 `foo` 后，ACM 能解析出可信资产，但会以 `nativeDiscovery: "missing"` 拒绝启动。直接给 Codex 传该文件的 `skills.config enabled=true` 仍未进入渲染索引。**本版没有仅靠启动参数完成首次发现的入口。** 已有匹配的原生入口可复用，同名但指向其他原件会阻断。 [固定版本 CLI 源码](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/cli/src/main.rs)
 
 ```sh
 node --test test/assembly-only.test.mjs

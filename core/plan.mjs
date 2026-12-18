@@ -228,6 +228,34 @@ export function requireTrustedConfiguration(device, ...files) {
   requireTrustedPath(device, false, ...files);
 }
 
+function overlapsDiscovery(root, directories) {
+  const pending = [...directories], seen = new Set(), links = new Set();
+  let budget = 24000;
+  while (pending.length) {
+    requireThat(--budget >= 0, '无法在预算内核对原生技能发现目录的链接', 'ASSET_ROOT');
+    const candidate = pending.pop();
+    if (overlaps(root, candidate)) return true;
+    const entry = fs.lstatSync(candidate, { throwIfNoEntry: false });
+    if (entry?.isSymbolicLink() && !links.has(candidate)) {
+      links.add(candidate);
+      const target = path.resolve(path.dirname(candidate), fs.readlinkSync(candidate));
+      let parent = target;
+      while (!fs.existsSync(parent)) parent = path.dirname(parent);
+      if (overlaps(root, path.join(fs.realpathSync(parent), path.relative(parent, target)))) return true;
+      pending.push(target);
+    }
+    if (!fs.existsSync(candidate)) continue;
+    const real = fs.realpathSync(candidate);
+    if (overlaps(root, real)) return true;
+    if (seen.has(real) || !fs.statSync(real).isDirectory()) continue;
+    seen.add(real);
+    for (const entry of fs.readdirSync(real, { withFileTypes: true })) {
+      if (entry.isDirectory() || entry.isSymbolicLink()) pending.push(path.join(real, entry.name));
+    }
+  }
+  return false;
+}
+
 export function skillDestination(device, kind, id, ambient = process.env) {
   requireThat(['personal', 'third-party'].includes(kind), '技能来源需选择 personal 或 third-party');
   requireThat(isId(id), '技能 ID 需要安全的目录名');
@@ -243,8 +271,16 @@ export function skillDestination(device, kind, id, ambient = process.env) {
     discovered.push(...['.agents/skills', '.codex/skills', '.claude/skills', '.pi/agent/skills', '.dsh/skills']
       .map(value => path.join(ambient.HOME, value)));
   }
+  const codexRoot = ambient.CODEX_HOME ?? (path.isAbsolute(ambient.HOME ?? '') ? path.join(ambient.HOME, '.codex') : undefined);
+  if (path.isAbsolute(codexRoot ?? '')) discovered.push(path.join(codexRoot, 'plugins/cache'));
+  if (process.platform === 'linux') discovered.push('/etc/codex/skills');
+  for (const workspace of projectBoundaries(device)) {
+    for (let dir = workspace; dir !== path.dirname(dir); dir = path.dirname(dir)) {
+      discovered.push(path.join(dir, '.agents/skills'), path.join(dir, '.codex/skills'));
+    }
+  }
   requireThat(!/(?:^|\/)(?:\.agents|\.codex|\.claude|\.dsh|\.pi(?:\/agent)?)\/skills(?:\/|$)/i.test(root) &&
-    !discovered.some(value => overlaps(root, fs.existsSync(value) ? fs.realpathSync(value) : value)),
+    !overlapsDiscovery(root, new Set(discovered)),
     '资产库必须独立于引擎自动发现目录', 'ASSET_ROOT');
   const destination = path.join(root, id);
   const collisions = fs.readdirSync(root).filter(name => name.toLowerCase() === id.toLowerCase());

@@ -133,7 +133,7 @@ test('missing, colliding, untrusted and unsupported required selections fail clo
   denied(launch(), /同名/);
   fs.rmSync(projectSkill);
   f.put('native/AGENTS.override.md', 'Other user rule.\n');
-  denied(launch(), /完整的原生用户级 AGENTS/);
+  denied(launch(), /AGENTS\.override\.md.*不同原件/);
   fs.rmSync(f.abs('native/AGENTS.override.md'));
   delete f.native.mcp_servers['fixture-server'];
   f.saveNative();
@@ -196,7 +196,7 @@ test('third-party installation and profile selection do not widen native discove
   const before = ok(f.invoke('preview'));
   const target = ok(f.invoke('asset-path', '--kind', 'third-party', '--id', 'unseen'));
   assert.equal(target.exists, false);
-  const candidate = f.put('library/third-party/unseen/SKILL.md', '---\nname: unseen\ndescription: Fixture.\n---\nUnseen.\n');
+  f.put('library/third-party/unseen/SKILL.md', '---\nname: unseen\ndescription: Fixture.\n---\nUnseen.\n');
   assert.equal(ok(f.invoke('asset-path', '--kind', 'third-party', '--id', 'unseen')).exists, true);
   assert.deepEqual(ok(f.invoke('preview')), before);
   f.put('home/.agents/acm/profiles/foo.toml', '[skills]\nvisible=["unseen"]\n');
@@ -208,9 +208,7 @@ test('third-party installation and profile selection do not widen native discove
   denied(f.invoke('--profile', 'foo', '--', 'codex'), /ID 已解析到可信技能库/);
   assert.deepEqual(ok(f.invoke('--', 'codex')).argv, []);
   assert.deepEqual(ok(f.invoke('--profile', 'bar', '--', 'codex')).argv, []);
-  fs.symlinkSync(path.dirname(candidate), f.abs('home/.agents/skills/unseen'));
-  const activated = ok(f.invoke('preview', '--acm-profile', 'foo', '--engine', 'codex'));
-  assert.equal(activated.native.selection.skills[0].status, 'native-skill-matched');
+  assert.ok(!fs.existsSync(f.abs('home/.agents/skills/unseen')));
   fs.symlinkSync(f.work, path.join(root, 'escape'));
   denied(f.invoke('asset-path', '--kind', 'third-party', '--id', 'escape'), /CONFIG_TRUST/);
   denied(f.invoke('asset-path', '--kind', 'third-party', '--id', '../work'), /技能 ID/);
@@ -248,6 +246,35 @@ test('common capabilities carry through an empty profile, with per-ID and whole-
   denied(f.invoke('--policy', explicitPath, '--', 'codex'), /WORKSPACE_MISMATCH/);
   assert.deepEqual(ok(f.invoke('--policy', explicitPath, '--device', f.abs('home/.config/acm/device.toml'), '--', 'codex')).argv, []);
   assert.ok(fs.existsSync(shared));
+});
+
+test('effective user override is reused by source identity without switching project rules', linux, t => {
+  const f = fixture(t);
+  const profile = () => f.invoke('preview', '--engine', 'codex', '--acm-profile', 'sample');
+  assert.equal(ok(profile()).native.selection.rules.nativeEntry, 'AGENTS.md');
+  const override = f.put('library/rules/dev/AGENTS.override.md', 'Selected user override.\n');
+  fs.symlinkSync(override, f.abs('native/AGENTS.override.md'));
+  const conflict = profile();
+  assert.equal(conflict.status, 2);
+  assert.match(conflict.stdout, /AGENTS\.override\.md.*不同原件/);
+  f.profile.rules.file = 'dev/AGENTS.override.md';
+  f.put('home/.agents/acm/profiles/sample.toml', encodeToml(f.profile));
+  assert.equal(ok(profile()).native.selection.rules.nativeEntry, 'AGENTS.override.md');
+  assert.equal(fs.readFileSync(f.abs('work/AGENTS.override.md'), 'utf8'), 'Fixture project override.\n');
+});
+
+test('asset placement refuses libraries reached through an existing native directory link', linux, t => {
+  const f = fixture(t);
+  const library = path.dirname(f.put('isolated-library/inventory.txt', 'Synthetic.\n'));
+  f.device.roots['skills-third-party'] = library;
+  f.saveDevice();
+  // Models an inherited native alias, not an installation fallback.
+  fs.symlinkSync(library, f.abs('home/.agents/skills/existing-native-alias'));
+  denied(f.invoke('asset-path', '--kind', 'third-party', '--id', 'new-skill'), /ASSET_ROOT/);
+  fs.unlinkSync(f.abs('home/.agents/skills/existing-native-alias'));
+  fs.symlinkSync(path.join(library, 'new-skill'), f.abs('home/.agents/skills/dangling-native-alias'));
+  denied(f.invoke('asset-path', '--kind', 'third-party', '--id', 'new-skill'), /ASSET_ROOT/);
+  assert.ok(!fs.existsSync(path.join(library, 'new-skill')));
 });
 
 test('session sources preserve native approval, required tools and registered Hooks', linux, t => {
