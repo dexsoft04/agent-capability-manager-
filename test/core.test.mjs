@@ -95,7 +95,7 @@ test('工作区错配、同一目录多个项目以及只登记父目录均拒�
   assert.throws(() => bindWorkspace(device, 'mcbeam', context.workspace), { code: 'WORKSPACE_AMBIGUOUS' });
 });
 
-for (const engine of ['codex', 'pi', 'claude', 'dsh']) test(`${engine}: 原生显式字段、禁用不装配和回滚`, (t) => {
+for (const engine of ['pi', 'claude', 'dsh']) test(`${engine}: 原生显式字段、禁用不装配和回滚`, (t) => {
   const { plan, store, root } = fixture(t, engine);
   const prepared = plan();
   assert.deepEqual(prepared.view.issues, []);
@@ -103,8 +103,7 @@ for (const engine of ['codex', 'pi', 'claude', 'dsh']) test(`${engine}: 原生�
   const { id, directory } = store.apply(prepared, { expect: prepared.view.digest });
   const manual = prepared.view.files.find((f) => f.name.endsWith('gameplay-e2e-testing/SKILL.md'));
   const content = fs.readFileSync(path.join(directory, manual.name), 'utf8');
-  assert.equal(content.includes('disable-model-invocation: true'), engine !== 'codex');
-  if (engine === 'codex') assert.match(fs.readFileSync(path.join(directory, path.dirname(manual.name), 'agents/openai.yaml'), 'utf8'), /allow_implicit_invocation: false/);
+  assert.ok(content.includes('disable-model-invocation: true'));
   assert.ok(prepared.view.files.some((f) => f.name.endsWith('references/checklist.md')));
   assert.ok(!prepared.view.files.some((f) => f.name.includes('notebook-review') || f.name.includes('film-index')));
   assert.deepEqual(store.rollback(id), { id, removed: true });
@@ -147,7 +146,7 @@ test('来源别名冲突；禁止符号链接、密钥路径及不完整资产',
 });
 
 test('发现既有全局或项目技能均拒绝切换，保留原先官方/用户调用策略', (t) => {
-  for (const engine of ['pi', 'codex', 'claude', 'dsh']) {
+  for (const engine of ['pi', 'claude', 'dsh']) {
     const { plan, context, home } = fixture(t, engine);
     fs.mkdirSync(path.join(context.workspace, '.agents/skills/unmanaged'), { recursive: true });
     assert.ok(plan().view.pollution.some((p) => p.kind === 'project' && p.blocked));

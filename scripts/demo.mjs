@@ -17,7 +17,7 @@ export function demo(parent = os.tmpdir()) {
   }
   const policyPath = path.join(root, 'policy.json');
   const devicePath = path.join(root, 'demo.device.local.json');
-  fs.copyFileSync(path.join(example, 'policy.json'), policyPath);
+  fs.writeFileSync(policyPath, fs.readFileSync(path.join(example, 'policy.json')), { mode: 0o600 });
   const known = JSON.parse(fs.readFileSync(policyPath, 'utf8')).instructions;
   // These are the repository's known synthetic fixtures. Never auto-approve real asset changes this way.
   const instructionApprovals = Object.fromEntries(Object.entries(known).map(([id, { source }]) =>

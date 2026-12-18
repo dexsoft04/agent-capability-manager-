@@ -12,6 +12,8 @@ export class AcmError extends Error {
 export function requireThat(value, message, code = 'INVALID') {
   if (!value) throw new AcmError(code, message);
 }
+export const isCodexProfile = (value) => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(value);
+export const codexProfileOption = (token) => /^(?:--profile(?:=(.*))?|-p(?:(?:=)?(.+))?)$/.exec(token);
 const portablePart = /^[a-zA-Z0-9._-]{1,96}$/;
 const reserved = /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i;
 const identifier = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -43,8 +45,10 @@ function indexed(objectValue, where, predicate, visit) {
   }
 }
 export function validatePolicy(policy) {
-  object(policy, 'policy', ['version', 'registry', 'defaults', 'platforms', 'bots', 'projects', 'hooks', 'instructions', 'roles', 'roleSkills', 'workspaceSkills']);
+  object(policy, 'policy', ['version', 'registry', 'defaults', 'platforms', 'bots', 'projects', 'engines', 'hooks', 'instructions', 'tools', 'roles', 'roleSkills', 'workspaceSkills']);
   schema(policy.version === 1, 'policy.version');
+  list(policy.engines, 'policy.engines', (engine) => engines.includes(engine));
+  schema(policy.engines === undefined || policy.engines.length > 0, 'policy.engines 不能为空');
   const modeMap = (map) => indexed(map, '选择规则', (id) => own(policy.registry, id), (mode) => schema(modes.includes(mode), '模式'));
   const registeredLocations = new Set();
   indexed(policy.registry, 'registry', isId, (entry, id) => {
@@ -71,6 +75,10 @@ export function validatePolicy(policy) {
   indexed(values(policy.roleSkills), 'roleSkills', (key) => key === 'default' || (Array.isArray(policy.roles) && policy.roles.includes(key)), modeMap);
   validateHooks(policy);
   validateInstructions(policy);
+  indexed(values(policy.tools), 'tools', isId, (tool) => {
+    object(tool, 'tool', ['kind', 'project', 'required']);
+    schema(tool.kind === 'native-mcp' && own(policy.projects, tool.project) && typeof tool.required === 'boolean', 'tool kind/project/required');
+  });
   return policy;
 }
 export function validateDevice(device, policy, { platform = device?.platform } = {}) {
@@ -93,13 +101,13 @@ export function validateDevice(device, policy, { platform = device?.platform } =
     if (own(entry, 'nodeEntry')) schema(localPath(entry.nodeEntry) && /\.[cm]?js$/i.test(entry.nodeEntry) &&
       /^node(?:\.exe)?$/i.test(pathFor(platform).basename(entry.executable ?? '')), 'nodeEntry 需要绝对路径和显式 Node 可执行文件');
   });
-  // Presence of a workspace binding is an opt-in, never a fallback from a failed native plan.
+  // Pi retains its explicit pilot. Codex always uses the caller's ordinary state root.
   indexed(values(device.native), 'native', (project) => own(device.workspaces, project), (bindings) => {
-    object(bindings, 'native engines', ['codex', 'pi']);
-    for (const [engine, binding] of Object.entries(bindings)) {
-      object(binding, 'native binding', engine === 'codex' ? ['root', 'profile'] : ['root']);
+    requireThat(!own(bindings, 'codex'), '旧 device.native.<项目>.codex 已停用。先把旧平台指令登记、审阅并批准为 ACM 必需指令，再移除旧绑定；普通 Codex 使用当前账号的默认配置。见 docs/microbeam-migration.md', 'CODEX_MIGRATION');
+    object(bindings, 'native engines', ['pi']);
+    for (const binding of Object.values(bindings)) {
+      object(binding, 'native binding', ['root']);
       schema(localPath(binding.root), 'native.root 需要本机绝对路径');
-      if (own(binding, 'profile')) schema(isId(binding.profile), 'native.profile');
     }
   });
   indexed(values(device.overrides), 'overrides', (project) => own(policy.projects, project), (map) =>
@@ -181,6 +189,7 @@ export function resolveSelection(policy, device, { project, bot, engine, role = 
   validateDevice(device, policy, { platform });
   requireThat(own(policy.projects, project) && own(policy.bots, bot) && engines.includes(engine) && (role === 'default' || policy.roles?.includes(role)) &&
     (alias === null || own(device.aliases, alias)), '未知 project、bot、engine、role 或 workspace alias');
+  requireThat(!policy.engines || policy.engines.includes(engine), '此业务策略未批准所选引擎，不能忽略仅对已批准引擎配置的必需能力', 'POLICY_ENGINE');
   const scopes = [
     ['defaults', policy.defaults], ['platform', policy.platforms?.[platform]], ['bot', policy.bots[bot]],
     ['project', policy.projects[project]], ['workspace', alias && policy.workspaceSkills?.[alias]],
@@ -237,7 +246,10 @@ export function resolveSelection(policy, device, { project, bot, engine, role = 
     }
     for (const id of instruction.conflicts ?? []) if (instructionIds.has(id)) issues.add(`指令冲突：${[instruction.id, id].sort().join(' / ')}`);
   }
-  return { context, items, hooks, instructions, issues: [...issues].sort() };
+  const tools = Object.entries(values(policy.tools)).filter(([, tool]) => tool.project === project)
+    .map(([id, tool]) => ({ id, ...tool, status: 'declared-not-verified' }));
+  for (const tool of tools.filter(({ required }) => required)) issues.add(`必需工具 ${tool.id} 尚未验证会话装配；不启动或回退为缺少工具的会话`);
+  return { context, items, hooks, instructions, tools, issues: [...issues].sort() };
 }
 
 function rejectDuplicateKeys(text, label) {

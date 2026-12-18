@@ -2,16 +2,25 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { mockHost, mountWorker, test } from 'orca/testing'
 import * as worker from './worker.mjs'
 import { demo } from '../scripts/demo.mjs'
+import { nativeFixture, put } from '../scripts/native-fixture.mjs'
 
-async function scenario(fn: (f: any) => Promise<void>, { enabled = true, hostId = 'local', truncated = false, native = false } = {}) {
+async function scenario(fn: (f: any) => Promise<void>, { enabled = true, hostId = 'local', truncated = false, native = false, codex = false } = {}) {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'acm-orca-hooks-'))
   try {
-    const f = demo(temp)
+    const f = codex ? nativeFixture(temp) : demo(temp)
+    if (codex) {
+      const stub = put(path.join(temp, 'codex-stub.mjs'), `
+        if (process.argv[2] === '--version') console.log('codex-cli 0.178.0');
+        else console.log(JSON.stringify({ argv: process.argv.slice(2), home: process.env.HOME, cwd: process.cwd() }));`)
+      f.config.engines.codex = { executable: process.execPath, nodeEntry: stub }
+    }
     const workspace = f.workspaces.mcbeam[0]
-    f.config.orca.example = { workspace, project: 'mcbeam', bot: 'orca-reviewer', engines: ['pi', 'dsh'], role: 'reviewer' }
+    f.config.orca.example = { workspace, project: 'mcbeam', bot: 'orca-reviewer', engines: ['pi', 'dsh', 'codex'], role: 'reviewer' }
     if (native) {
       const stub = path.join(temp, 'version-stub.mjs')
       const root = path.join(temp, 'native-pi')
@@ -70,6 +79,45 @@ void test('local match rewrites only exact bare argv, preserving the selected ro
   assert.equal((await fire({ workspaceKind: 'folder' })).kind, 'deny')
   assert.equal((await fire({ command: 'dsh', agent: 'dsh' })).kind, 'deny')
 }))
+
+void test('Codex hook uses the ordinary CLI command and preserves independently chosen -p', () => scenario(async ({ fire, event }) => {
+  if (process.platform === 'win32' || process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP) return
+  const ordinary = await fire({ agent: 'codex', command: 'codex' })
+  assert.equal(ordinary.kind, 'continue')
+  assert.match(ordinary.event.command, /'--engine' 'codex'.*'--role' 'reviewer'/)
+  assert.doesNotMatch(ordinary.event.command, /--native|--auth|--profile|NODE_OPTIONS|CODEX_HOME/)
+  const named = await fire({ agent: 'codex', command: 'codex -p personal' })
+  assert.equal(named.kind, 'continue')
+  assert.equal(named.event.command, `${ordinary.event.command} '--profile' 'personal'`)
+  const custom = { ...event, agent: 'codex', command: 'codex resume --last', env: { CODEX_HOME: 'external-transport' } }
+  assert.deepEqual(await fire(custom), { kind: 'continue', event: custom })
+}))
+
+void test('Orca-produced Codex argv and standalone CLI produce the same selection and cleanup', async () => {
+  if (process.platform !== 'linux' || process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP) return
+  await scenario(async ({ fire, ambient, codex, policyPath, devicePath, work }) => {
+    put(path.join(codex, 'independent.config.toml'), 'model_reasoning_effort="low"\n')
+    const cli = fileURLToPath(new URL('../bin/acm.mjs', import.meta.url))
+    const opts = { env: ambient('codex'), encoding: 'utf8' as const, timeout: 6000 }
+    for (const profile of [undefined, 'independent']) {
+      const result = await fire({ agent: 'codex', command: profile ? `codex -p ${profile}` : 'codex' })
+      assert.equal(result.kind, 'continue')
+      const integrated = spawnSync('/bin/sh', ['-c', result.event.command], opts)
+      const direct = spawnSync(process.execPath, [cli, 'run', '--policy', policyPath, '--device', devicePath, '--project', 'mcbeam',
+        '--bot', 'orca-reviewer', '--engine', 'codex', '--workspace', work, '--role', 'reviewer', ...(profile ? ['-p', profile] : [])], opts)
+      assert.equal(integrated.status, 0, integrated.stderr)
+      assert.equal(direct.status, 0, direct.stderr)
+      assert.deepEqual(JSON.parse(integrated.stdout), JSON.parse(direct.stdout))
+    }
+    assert.ok(fs.readdirSync(ambient('codex').TMPDIR).filter((n: string) => n.startsWith('acm-sessions-'))
+      .every((n: string) => fs.readdirSync(path.join(ambient('codex').TMPDIR, n)).length === 0))
+  }, { codex: true })
+})
+
+void test('Codex when disabled never rewrites a user-selected profile', () => scenario(async ({ fire, event }) => {
+  const optional = { ...event, agent: 'codex', command: 'codex --profile=personal' }
+  assert.deepEqual(await fire(optional), { kind: 'continue', event: optional })
+}, { enabled: false }))
 
 void test('registered ID with path drift refuses; WSL-shaped workspaces remain untouched', () => scenario(async ({ host, row, workspaces, event, fire }) => {
   if (process.platform === 'win32' || process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP) return

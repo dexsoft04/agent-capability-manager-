@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
-import { codexBundled, engineArgs, engineEnvironment, probeVersion } from '../core/adapters.mjs';
+import { engineArgs, engineEnvironment, probeVersion } from '../core/adapters.mjs';
 import { readConfig } from '../core/config.mjs';
 import { prepare } from '../core/plan.mjs';
 import { SessionStore } from '../core/store.mjs';
@@ -56,7 +56,8 @@ try {
   if (process.env.ACM_PI_ENTRY) device.engines.pi = { executable: process.execPath, nodeEntry: process.env.ACM_PI_ENTRY };
   const policy = readConfig(fixture.policyPath, 'policy');
   const cwd = fixture.workspaces.mcbeam[0];
-  for (const engine of ['codex', 'pi', 'claude', 'dsh']) {
+  // Codex always uses its ordinary preserving entry; see native-probe.mjs for its offline contract.
+  for (const engine of ['pi', 'claude', 'dsh']) {
     let session;
     try {
       const spec = probeVersion(device, engine, { ambient, temp: root });
@@ -68,35 +69,7 @@ try {
       const options = { cwd, env };
       const args = engineArgs(session.directory, engine, plan.view.items);
       let evidence;
-      if (engine === 'codex') {
-        const listSkills = (runOptions = options) => jsonLines(spec, [...args, 'app-server'], runOptions, [
-          { id: 1, method: 'initialize', params: { clientInfo: { name: 'acm-offline', version: '0.1.0' } } },
-          { method: 'initialized' }, { id: 2, method: 'skills/list', params: { cwds: [cwd], forceReload: true } },
-        ], (msg) => msg.id === 2 && msg.result ? msg.result.data[0] : undefined);
-        const basePolicy = structuredClone(policy);
-        basePolicy.defaults = {}; basePolicy.projects.mcbeam = {};
-        const baseline = store.apply(prepare(basePolicy, device, context, { home, ambient }));
-        let native;
-        try {
-          const pristine = await listSkills({ cwd, env: engineEnvironment(baseline.directory, engine, { ambient }) });
-          assert.deepEqual(pristine.errors, []);
-          native = pristine.skills.map((s) => `${s.scope}:${s.name}`).sort();
-          assert.deepEqual(native, codexBundled.map((name) => `system:${name}`));
-        } finally { store.rollback(baseline.id); }
-        let result = await listSkills();
-        assert.deepEqual(result.errors, []);
-        const ownSkills = result.skills.filter((s) => s.path.startsWith(path.join(env.HOME, '.agents/skills')));
-        assert.deepEqual(ownSkills.map((s) => s.name).sort(), managed);
-        assert.deepEqual(result.skills.filter((s) => !ownSkills.includes(s)).map((s) => `${s.scope}:${s.name}`).sort(), native);
-        const unmanaged = repoSkill(cwd);
-        try {
-          result = await listSkills();
-          assert.ok(result.skills.some((s) => s.name === 'unmanaged-fixture' && s.scope === 'repo'));
-          assert.ok(prepare(policy, device, context, { home, ambient }).view.issues.length);
-        } finally { fs.rmSync(unmanaged, { recursive: true }); }
-        evidence = ['native skills/list: exactly 2 managed skills', `stock native names unchanged by ACM: ${native.join(', ') || '(none exposed by this build)'}`,
-          'negative control: project skill is discoverable without ACM; ACM blocked it', 'AGENTS.md native target assembled; runtime injection not queried'];
-      } else if (engine === 'pi') {
+      if (engine === 'pi') {
         const unmanaged = repoSkill(cwd);
         try {
           const reply = await jsonLines(spec, [...args, '--mode', 'rpc'], options, [{ id: 'commands', type: 'get_commands' }],
@@ -127,8 +100,15 @@ try {
           }
         } finally { fs.rmSync(unmanaged, { recursive: true }); }
       } else if (engine === 'claude') {
-        const help = command(spec.file, [...spec.prefix, ...args, '--help'], options);
-        assert.match(help, /--bare/); assert.match(help, /--setting-sources/);
+        // Bun can use socket-backed stdout under Node's spawnSync pipe. A regular private
+        // file preserves help output while the network fault-injection fence is active.
+        const log = path.join(root, 'claude-help.txt');
+        const fd = fs.openSync(log, 'wx', 0o600);
+        try {
+          command(spec.file, [...spec.prefix, ...args, '--help'], { ...options, stdio: ['ignore', fd, 'ignore'] });
+        } finally { fs.closeSync(fd); }
+        const help = fs.readFileSync(log, 'utf8');
+        assert.ok(help.includes('--bare') && help.includes('--setting-sources'), 'Claude help flags not observed');
         assert.equal(plan.view.instructions.activation, 'preview-only');
         evidence = ['native version and managed flags accepted for --help only', 'skill directory/model visibility not runtime-verified; no native instruction injection'];
       } else {

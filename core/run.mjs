@@ -22,8 +22,9 @@ export async function run(policy, device, context, { expect, auth = false, nativ
   const { engine, project } = context;
   const plan = prepare(policy, device, context, { ambient });
   requireThat(!plan.view.issues.length, `运行已拒绝：${plan.view.issues.join('；')}`, 'PLAN_BLOCKED');
-  requireThat(Boolean(plan.native) === native, '已有环境必须显式传 --native；未登记原生绑定不允许使用 --native', 'NATIVE_OPT_IN');
-  requireThat(!plan.native || !auth, '原生入口沿用调用者原生环境/认证；不要传隔离模式的 --auth', 'NATIVE_AUTH');
+  if (engine === 'codex') requireThat(!native, '普通 ACM Codex 不使用 --native；先检查旧指令是否已迁移，再用同一项目/角色运行', 'CODEX_MIGRATION');
+  else requireThat(Boolean(plan.native) === native, 'Pi 已有环境必须显式传 --native；未登记原生绑定不允许使用 --native', 'NATIVE_OPT_IN');
+  requireThat(!plan.native || !auth, '保留式入口沿用调用者原生环境/认证；不要传隔离模式的 --auth', 'NATIVE_AUTH');
   if (expect) requireThat(expect === plan.view.digest, '预览已漂移；请重新预览', 'PREVIEW_DRIFT');
   requireThat(allowLimited || !plan.view.limitations.length, `请先阅读 doctor 中的限制，再显式使用 --allow-limited：${plan.view.limitations.join('；')}`, 'LIMITED');
   requireThat(engine !== 'dsh' || prompt !== undefined, 'dsh 首期仅支持 headless，请在 -- 后提供单个 prompt', 'PROMPT_REQUIRED');

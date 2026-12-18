@@ -1,40 +1,25 @@
-// Read-only cross-check: real installed skills/config metadata; never start an engine.
-import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readConfig } from '../core/config.mjs';
-import { hash, normalizedInstruction, prepare } from '../core/plan.mjs';
+import { readConfig, requireThat, validateDevice } from '../core/config.mjs';
+import { prepare, requireTrustedConfiguration } from '../core/plan.mjs';
 
-const [vault, suppliedCwd, ...extra] = process.argv.slice(2);
-assert.ok(vault && path.isAbsolute(vault) && process.env.HOME && (!suppliedCwd || path.isAbsolute(suppliedCwd)) && !extra.length,
-  'Usage: node scripts/native-metadata.mjs /absolute/vault/07_AI-Assets [/absolute/microbeam-worktree]');
-const home = fs.realpathSync(process.env.HOME);
-const assets = fileURLToPath(new URL('../examples/assets', import.meta.url));
-const policyFile = suppliedCwd ? 'microbeam-native.policy.json' : 'note-gen-pilot.policy.json';
-const policy = readConfig(new URL(`../examples/${policyFile}`, import.meta.url), 'policy');
-const tmp = suppliedCwd ? null : fs.mkdtempSync('/tmp/acm-native-metadata-');
-const dot = (relative) => path.join(home, relative);
-try {
-  const device = { version: 1, platform: process.platform, roots: { vault, acm: assets }, workspaces: {}, native: {}, instructionApprovals: {} };
-  // Only the repository's synthetic instructions are used here. Never auto-approve a vault fragment.
-  for (const [id, { source }] of Object.entries(policy.instructions ?? {})) {
-    device.instructionApprovals[id] = hash(normalizedInstruction(fs.readFileSync(path.join(assets, source.path))));
+// Uses locally supplied, already-reviewed device files and workspace registrations.
+// Only filesystem metadata/allowlisted sources are inspected; no engine, account, or project code is run.
+const policy = readConfig(fileURLToPath(new URL('../policies/codex-platform-migration.json', import.meta.url)), 'policy');
+const [localDevice] = process.argv.slice(2);
+requireThat(localDevice && path.isAbsolute(localDevice), 'Usage: node scripts/native-metadata.mjs /absolute/local-device.json');
+const device = validateDevice(readConfig(localDevice, 'device'), policy, { platform: process.platform });
+requireTrustedConfiguration(device, localDevice);
+const ambient = { HOME: os.homedir(), ...(process.env.CODEX_HOME === undefined ? {} : { CODEX_HOME: process.env.CODEX_HOME }) };
+for (const [project, workspaces] of Object.entries(device.workspaces)) {
+  for (const [workspaceIndex, workspace] of workspaces.entries()) {
+    for (const role of policy.roles) {
+      const { view } = prepare(policy, device, { engine: 'codex', project, bot: 'terminal', role, workspace }, { ambient });
+      const { status, retainedRules, matches, inventory, developerInstructions } = view.native;
+      console.log(JSON.stringify({ project, workspaceIndex, role, status, retainedRules, matches, inventory, developerInstructions,
+        approvals: view.instructions.fragments.map(({ id, approved }) => ({ id, approved })), issues: view.issues }));
+    }
   }
-  for (const project of Object.keys(policy.projects)) {
-    const workspace = suppliedCwd ? fs.realpathSync(suppliedCwd) : fs.mkdtempSync(path.join(tmp, `${project}-`));
-    device.workspaces[project] = [workspace];
-    const root = dot(project === 'notebook' ? '.codex-profiles/notebook' : '.codex');
-    device.native[project] = { codex: { root }, pi: { root: dot('.pi/agent') } };
-  }
-  const variants = suppliedCwd ? [['codex', 'mcbeam', 'developer', 'microbeam'], ['codex', 'mcbeam', 'reviewer', 'microbeam'], ['pi', 'mcbeam', 'reviewer']] :
-    [['codex', 'devops', 'developer'], ['codex', 'notebook', 'reviewer'], ['codex', 'mcbeam', 'developer'],
-      ['codex', 'mcbeam', 'reviewer'], ['codex', 'mcbeam', 'reviewer', 'microbeam'], ['pi', 'mcbeam', 'reviewer']];
-  for (const [engine, project, role, profile] of variants) {
-    if (profile) device.native[project][engine].profile = profile;
-    const { view } = prepare(policy, device, { engine, project, role, bot: 'terminal', workspace: device.workspaces[project][0] }, { ambient: { HOME: home } });
-    const { status, retainedRules, matches, inventory, developerInstructions, reuse } = view.native;
-    console.log(JSON.stringify({ engine, project, role, profile: profile ?? null, status, retainedRules, matches, inventory, developerInstructions, reuse,
-      issues: view.issues, evidence: suppliedCwd ? 'read-only metadata at supplied workspace; no engine launch' : 'read-only metadata, synthetic workspace; no engine launch' }));
-  }
-} finally { if (tmp) fs.rmSync(tmp, { recursive: true, force: true }); }
+}

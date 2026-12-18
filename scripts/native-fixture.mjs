@@ -16,9 +16,9 @@ export function nativeFixture(temp = fs.mkdtempSync(path.join(os.tmpdir(), 'acm-
   const f = demo(temp), device = f.config;
   const policy = readConfig(f.policyPath, 'policy');
   const home = path.join(temp, 'home');
-  const codex = path.join(home, '.codex'), notebookCodex = path.join(home, '.codex-profiles/notebook');
+  const codex = path.join(home, '.codex');
   const pi = path.join(home, '.pi/agent');
-  device.native = { mcbeam: { codex: { root: codex, profile: 'microbeam' }, pi: { root: pi } }, notebook: { codex: { root: notebookCodex }, pi: { root: pi } } };
+  device.native = { mcbeam: { pi: { root: pi } }, notebook: { pi: { root: pi } } };
   if (process.env.ACM_PI_ENTRY) device.engines.pi = { executable: process.execPath, nodeEntry: process.env.ACM_PI_ENTRY };
   const work = f.workspaces.mcbeam[0], notebook = f.workspaces.notebook[0];
   put(path.join(work, 'AGENTS.md'), 'NATIVE_PROJECT_MICROBEAM\n');
@@ -34,12 +34,9 @@ export function nativeFixture(temp = fs.mkdtempSync(path.join(os.tmpdir(), 'acm-
   const piHome = path.join(temp, 'pi-home');
   const disabled = put(path.join(home, '.agents/skills/native-codex-disabled/SKILL.md'), skill('native-codex-disabled'));
   put(path.join(home, '.agents/skills/native-codex-keep/SKILL.md'), skill('native-codex-keep'));
-  for (const [root, id] of [[codex, 'DEVOPS'], [notebookCodex, 'NOTEBOOK']]) {
-    put(path.join(root, 'AGENTS.md'), `NATIVE_CODEX_${id}\n`);
-    put(path.join(root, 'config.toml'), `approval_policy = "on-request"\nsandbox_mode = "workspace-write"\n[features]\nhooks = true\n[[skills.config]]\npath = ${JSON.stringify(disabled)}\nenabled = false\n`);
-    put(path.join(root, 'hooks.json'), '{"hooks":{}}\n');
-  }
-  put(path.join(codex, 'microbeam.config.toml'), 'model_reasoning_effort = "low"\n');
+  put(path.join(codex, 'AGENTS.md'), 'NATIVE_CODEX_USER\n');
+  put(path.join(codex, 'config.toml'), `approval_policy = "on-request"\nsandbox_mode = "workspace-write"\n[features]\nhooks = true\n[[skills.config]]\npath = ${JSON.stringify(disabled)}\nenabled = false\n`);
+  put(path.join(codex, 'hooks.json'), '{"hooks":{}}\n');
   const codexExplicit = (id) => put(path.join(home, '.agents/skills', id, 'agents/openai.yaml'), 'policy:\n  allow_implicit_invocation: false\n');
   // These aliases point only inside this isolated, disposable fixture.
   codexExplicit('gameplay-e2e-testing');
@@ -60,7 +57,7 @@ export function nativeFixture(temp = fs.mkdtempSync(path.join(os.tmpdir(), 'acm-
     XDG_DATA_HOME: path.join(temp, 'xdg-data'), XDG_CACHE_HOME: path.join(temp, 'xdg-cache'), XDG_STATE_HOME: path.join(temp, 'xdg-state'),
     PI_OFFLINE: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' });
   const context = (engine, role = 'reviewer', project = 'mcbeam') => ({ engine, role, project, bot: 'terminal', workspace: f.workspaces[project][0] });
-  return { ...f, temp, home, piHome, codex, notebookCodex, pi, work, notebook, policy, device, ambient, context };
+  return { ...f, temp, home, piHome, codex, pi, work, notebook, policy, device, ambient, context };
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {

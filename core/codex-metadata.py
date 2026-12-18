@@ -9,6 +9,9 @@ try:
     if len(raw) > 512 * 1024:
         raise ValueError
     config = tomllib.loads(raw.decode('utf-8'))
+    if 'profile' in config or 'profiles' in config:
+        print(json.dumps({'legacyProfiles': True}))
+        sys.exit(0)
     settings = config.get('skills', {})
     if set(settings) - {'config'}:
         raise ValueError
@@ -17,8 +20,6 @@ try:
         set(row) != {'path', 'enabled'} or type(row['path']) is not str or type(row['enabled']) is not bool for row in skills
     ):
         raise ValueError
-    print(json.dumps({'skills': skills, 'hasSkillConfig': 'config' in settings,
-                      'hasDeveloperInstructions': 'developer_instructions' in config,
-                      'legacyProfiles': 'profile' in config or 'profiles' in config}))
+    print(json.dumps({'skills': skills, 'hasDeveloperInstructions': 'developer_instructions' in config}))
 except (OSError, ValueError, TypeError, KeyError, AttributeError):
     sys.exit(2)

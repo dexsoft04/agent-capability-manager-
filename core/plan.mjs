@@ -150,17 +150,62 @@ function workspaceAlias(device, cwd) {
   return matches[0] ?? null;
 }
 
+// Include the enclosing Git checkout for registered subdirectories/worktrees. No Git commands
+// or project configuration are evaluated. Trust the explicitly supplied files, not the launch cwd.
+function projectBoundaries(device) {
+  const roots = new Set();
+  for (const dir of Object.values(device.workspaces).flat()) {
+    let local;
+    try { local = fs.realpathSync(dir); } catch (error) { if (error.code === 'ENOENT') continue; throw error; }
+    roots.add(local);
+    for (let p = local;; p = path.dirname(p)) {
+      try { fs.lstatSync(path.join(p, '.git')); roots.add(p); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+      if (p === path.dirname(p)) break;
+    }
+  }
+  return [...roots];
+}
+const inProjects = (roots, file) => roots.some((root) => {
+  const rel = path.relative(root, file);
+  return rel === '' || (!path.isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${path.sep}`));
+});
+export function requireTrustedConfiguration(device, ...files) {
+  const roots = projectBoundaries(device);
+  for (const file of files) {
+    const canonical = fs.realpathSync(file);
+    const st = fs.lstatSync(file);
+    requireThat(st.isFile() && st.nlink === 1 && !inProjects(roots, file) && !inProjects(roots, canonical),
+      'ACM 策略与设备文件必须由操作者在受管工作区及其 Git 根之外明确指定；不能使用项目配置或文件链接', 'CONFIG_TRUST');
+    if (process.platform === 'linux') {
+      for (const origin of new Set([file, canonical])) {
+        for (let p = origin;; p = path.dirname(p)) {
+          const entry = fs.statSync(p);
+          const stickyParent = p !== origin && entry.isDirectory() && (entry.mode & 0o1000) !== 0;
+          requireThat((entry.uid === process.getuid() || entry.uid === 0) && (!(entry.mode & 0o022) || stickyParent),
+            'ACM 策略、设备文件及其父目录不得由其他用户写入（系统粘滞目录除外）', 'CONFIG_TRUST');
+          if (path.dirname(p) === p) break;
+        }
+      }
+    }
+  }
+}
+
 export function normalizedInstruction(bytes) {
   const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/\r\n/g, '\n').trim();
   requireThat(text && Buffer.byteLength(text) <= 8192 && !text.includes('\0') && !secretText.test(text), '指令为空、过大或含疑似密钥');
   return text;
 }
 
-function nativeCatalog(engine, workspace, combinedSize) {
+function nativeCatalog(engine, workspace, combinedSize, codexRoot) {
   if (engine !== 'codex') return true;
-  // Guard Codex's native discovery budget without reading or overriding repository instructions.
+  // Conservative size bound; Codex still owns the native discovery order and budget.
   let size = combinedSize;
+  const dirs = new Set([codexRoot]);
   for (let p = workspace;; p = path.dirname(p)) {
+    dirs.add(p);
+    if (p === path.dirname(p)) break;
+  }
+  for (const p of dirs) {
     for (const name of ['AGENTS.override.md', 'AGENTS.md']) {
       try {
         const st = fs.statSync(path.join(p, name));
@@ -168,25 +213,21 @@ function nativeCatalog(engine, workspace, combinedSize) {
         size += st.size + 2;
       } catch (error) { if (error.code !== 'ENOENT') return false; }
     }
-    if (p === path.dirname(p)) break;
   }
   return size <= 30 * 1024;
 }
 
-function composeInstructions(selection, device, workspace, native) {
+function composeInstructions(selection, device, workspace, projectRoots, nativeHome) {
   const result = { fragments: [], issues: [], limitations: [], roots: [], target: null, bytes: null };
   if (!selection.instructions.length) return result;
   const nativeTarget = instructionTargets[selection.context.engine];
   const digestIds = new Map(), blocks = [];
-  const registered = Object.values(device.workspaces).flat().map((p) => {
-    try { return canonicalDirectory(p, '已登记工作区'); } catch { return null; }
-  }).filter(Boolean);
   for (const { id, source, layer, requiresNative } of selection.instructions) {
     try {
       requireThat(own(device.roots, source.root), '设备未配置指令资产根');
       const base = canonicalDirectory(device.roots[source.root], '指令资产根');
-      const candidate = path.join(base, source.path);
-      requireThat(!registered.some((registeredWorkspace) => overlaps(registeredWorkspace, candidate)), '指令原件不能来自已登记的业务工作区');
+      requireThat(!inProjects(projectRoots, path.resolve(device.roots[source.root], source.path)) &&
+        !inProjects(projectRoots, path.join(base, source.path)), '指令原件不能来自已登记的业务工作区或其 Git 根');
       const text = normalizedInstruction(readAsset(base, source.path));
       const sha256 = hash(text);
       requireThat(!digestIds.has(sha256), `指令内容重复：${id} / ${digestIds.get(sha256)}`);
@@ -204,7 +245,7 @@ function composeInstructions(selection, device, workspace, native) {
   const reasons = [];
   if (nativeTarget === instructionPreview) reasons.push('当前引擎没有保留原生发现的可靠注入方式');
   if (result.fragments.some((f) => !f.approved)) reasons.push('有片段未获本设备逐内容批准');
-  if (!native && !nativeCatalog(selection.context.engine, workspace, size)) reasons.push('无法保证 Codex 原生指令预算');
+  if (!nativeCatalog(selection.context.engine, workspace, size, nativeHome)) reasons.push('无法保证 Codex 原生指令预算');
   if (reasons.length) {
     const message = `合成指令仅供预览：${reasons.join('；')}`;
     result.limitations.push(message);
@@ -221,8 +262,14 @@ export function prepare(policy, device, context, { ambient, home } = {}) {
   const workspace = bindWorkspace(device, context.project, context.workspace);
   const selection = resolveSelection(policy, device, { ...context, alias: workspaceAlias(device, workspace), platform: process.platform });
   const binding = device.native?.[context.project]?.[context.engine];
-  const { contents, roots, issues } = filesFor(policy, device, selection, binding);
-  const instruction = composeInstructions(selection, device, workspace, binding);
+  const isCodex = context.engine === 'codex';
+  const preserving = isCodex || Boolean(binding);
+  const projectRoots = projectBoundaries(device);
+  const projectOwns = (file) => inProjects(projectRoots, file);
+  const { contents, roots, issues } = filesFor(policy, device, selection, preserving);
+  const environment = ambient ?? process.env;
+  const codexRoot = environment.CODEX_HOME ?? path.join(home ?? environment.HOME ?? '/', '.codex');
+  const instruction = composeInstructions(selection, device, workspace, projectRoots, codexRoot);
   if (instruction.bytes) contents.set(instruction.target, instruction.bytes);
   const sourceOf = (id, enabled, metadataOnly = false) => {
     const { source } = policy.registry[id];
@@ -233,6 +280,7 @@ export function prepare(policy, device, context, { ambient, home } = {}) {
     const base = canonicalDirectory(device.roots[source.root], '资产根');
     const file = `${source.path}/SKILL.md`;
     const full = path.join(base, file);
+    if (isCodex) requireThat(!projectOwns(full) && !projectOwns(path.resolve(device.roots[source.root], file)), 'Codex 个人技能不能来自受管项目');
     try {
       if (metadataOnly) {
         const st = fs.lstatSync(full);
@@ -241,8 +289,8 @@ export function prepare(policy, device, context, { ambient, home } = {}) {
     } catch (error) { if (!enabled && error.code === 'ENOENT') return null; throw error; }
     return full;
   };
-  const native = binding ? nativePlan(context.engine, binding, workspace, selection.items, sourceOf,
-    instruction.target && instruction.target !== instructionPreview, ambient, home) : null;
+  const native = preserving ? nativePlan(context.engine, binding, workspace, selection.items, sourceOf,
+    instruction.target && instruction.target !== instructionPreview, ambient, home, projectOwns, context.codexProfile) : null;
   const pollution = native ? [] : contamination(context.engine, workspace, ambient, home);
   const { version, explicit, limitations } = adapterInfo(context.engine);
   const files = [...contents].map(([name, bytes]) => ({ name, sha256: hash(bytes), bytes: bytes.length })).sort((a, b) => a.name.localeCompare(b.name, 'en'));
@@ -266,8 +314,8 @@ export function prepare(policy, device, context, { ambient, home } = {}) {
     }) }));
   const instructions = { fragments: instruction.fragments, target: instruction.target,
     activation: !instruction.target ? 'none' : instruction.target === instructionPreview ? 'preview-only' : 'native-target-planned' };
-  const official = native ? { mode: 'preserve-native-discovery', liveAccountEquivalence: 'not-tested' } : {
-    codex: { bundled: 'observed-in-clean-linux-profile', names: codexBundled, officialPlugins: 'not-loaded', installed: 'not-migrated' },
+  const official = native ? { mode: 'preserve-native-discovery', liveAccountEquivalence: 'not-tested',
+    ...(isCodex ? { names: codexBundled, namesEvidence: 'synthetic-offline-stock-not-current-catalog' } : {}) } : {
     pi: { bundled: 'not-verified', extensionSkills: 'extension-discovery-off', installed: 'not-migrated' },
     claude: { bundled: 'not-verified', officialPlugins: 'managed-policy-may-apply', installed: 'not-migrated' },
     dsh: { bundled: 'not-verified', upstream: 'disabled-in-island-profile', installed: 'not-migrated' },
@@ -275,7 +323,7 @@ export function prepare(policy, device, context, { ambient, home } = {}) {
   const snapshot = { ...selection, hooks, instructions, workspace, files, issues: blocks, pollution, official, ...(native ? { native: { ...native.view, status: blocks.length ? 'blocked' : native.view.status } } : {}),
     limitations: [...limitations, ...instruction.limitations], version, explicit };
   // Digest binds generated bytes and effective selections; pollution is checked afresh separately.
-  const digest = hash(JSON.stringify({ context: selection.context, workspace, items: selection.items, hooks, instructions, files, version, native: snapshot.native }));
+  const digest = hash(JSON.stringify({ context: selection.context, workspace, items: selection.items, hooks, tools: selection.tools, instructions, files, version, native: snapshot.native }));
   const nativeRoots = native?.envOverrides ? [native.view.root, canonicalDirectory(native.home, '原生 HOME')] : [];
   return { view: { ...snapshot, digest }, contents, native, roots: [...new Set([...roots, ...instruction.roots, ...nativeRoots])] };
 }

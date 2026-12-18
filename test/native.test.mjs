@@ -19,19 +19,20 @@ function fixture(t) {
   return { ...f, plan: prepareFor, store: new SessionStore(f.temp) };
 }
 
-test('Codex 复用既有来源，只追加会话级已登记个人禁用；独立状态根与角色并发回滚', linux, (t) => {
+test('Codex 无命名文件：共用原生根，只添加业务指令和个人禁用增量，可并发回滚', linux, (t) => {
   const f = fixture(t);
   const base = path.join(f.codex, 'config.toml');
   fs.appendFileSync(base, '\n[mcp_servers.never-copy]\ncommand = "/bin/true"\n[mcp_servers.never-copy.env]\nPASSWORD = "PASSWORD_MUST_NOT_LEAVE_NATIVE_CONFIG"\n');
   const original = fs.readFileSync(base, 'utf8');
   const plans = [f.plan('codex'), f.plan('codex', 'developer'), f.plan('codex', 'reviewer', 'notebook')];
-  assert.equal(plans[2].native.envOverrides.CODEX_HOME, f.notebookCodex);
+  assert.ok(plans.every((p) => p.view.native.root === f.codex && !Object.keys(p.native.envOverrides).length));
+  assert.equal(fs.readdirSync(f.codex).some((n) => n.endsWith('.config.toml')), false);
   const sessions = plans.map((plan) => f.store.apply(plan, { expect: plan.view.digest }));
   assert.equal(new Set(sessions.map((s) => s.id)).size, 3);
   const args = sessions.map(({ directory }, i) => nativeLaunchArgs(directory, plans[i]));
-  assert.ok(args[0].includes('microbeam') && !args[2].includes('microbeam'));
   for (const argv of args) {
-    assert.ok(argv.some((arg) => arg.startsWith('skills.config=') && arg.includes('native-codex-disabled')));
+    assert.ok(argv.some((arg) => arg.startsWith('skills.config=') && !arg.includes('native-codex-disabled')));
+    assert.ok(!argv.includes('--profile') && !argv.includes('-p'));
     assert.doesNotMatch(argv.join('\n'), /NEVER|PASSWORD|mcp_servers|sandbox_mode|approval_policy|hooks/);
   }
   assert.doesNotMatch(args[0].find((arg) => arg.startsWith('skills.config=')), /gameplay-e2e-testing/);
@@ -41,14 +42,14 @@ test('Codex 复用既有来源，只追加会话级已登记个人禁用；独�
   assert.equal(fs.readFileSync(base, 'utf8'), original);
 });
 
-test('Codex HOME 下的工作区认得同一用户层；命名原生指令不写进计划或 argv', linux, (t) => {
+test('Codex HOME 下认得同一默认层；可选原生选项保持原指令，叠加冲突才拒绝', linux, (t) => {
   const f = fixture(t);
   const workspace = path.join(f.home, 'worktrees', 'microbeam');
   fs.mkdirSync(workspace, { recursive: true });
   f.device.workspaces.mcbeam = [workspace];
   f.device.aliases['mcbeam-main'] = workspace;
-  put(path.join(f.codex, 'microbeam.config.toml'), 'developer_instructions="NATIVE_VALUE_MUST_NOT_BE_EXPORTED"\n');
-  const ctx = { ...f.context('codex'), workspace };
+  put(path.join(f.codex, 'alternate.config.toml'), 'developer_instructions="NATIVE_VALUE_MUST_NOT_BE_EXPORTED"\n');
+  const ctx = { ...f.context('codex'), workspace, codexProfile: 'alternate' };
   f.policy.instructions.reviewer.requiresNative = true;
   assert.match(prepare(f.policy, f.device, ctx, { ambient: f.ambient('codex') }).view.issues.join(), /已有 developer_instructions/);
   const policy = { ...f.policy, instructions: {} };
@@ -59,7 +60,7 @@ test('Codex HOME 下的工作区认得同一用户层；命名原生指令不写
   assert.doesNotMatch(JSON.stringify(plan), /NATIVE_VALUE_MUST_NOT_BE_EXPORTED/);
   const applied = f.store.apply(plan);
   const argv = nativeLaunchArgs(applied.directory, plan);
-  assert.deepEqual(argv.slice(0, 3), ['--no-daemon', '-p', 'microbeam']);
+  assert.deepEqual(argv.slice(0, 3), ['--no-daemon', '--profile', 'alternate']);
   assert.ok(!argv.some((arg) => arg.startsWith('developer_instructions=')));
   assert.equal(f.store.rollback(applied.id).removed, true);
   fs.mkdirSync(path.join(workspace, '.codex'));
@@ -67,17 +68,20 @@ test('Codex HOME 下的工作区认得同一用户层；命名原生指令不写
   assert.match(prepare(policy, device, ctx, { ambient: f.ambient('codex') }).view.issues.join(), /项目或系统配置层/);
 });
 
-test('Codex 缺 profile、指令重叠、原生禁用、作用面冲突及同名都拒绝，且不退回隔离', linux, (t) => {
+test('Codex 拒绝失效的显式选项、旧业务绑定、默认指令冲突、原生禁用和同名；不回落', linux, (t) => {
   const f = fixture(t);
-  const named = path.join(f.codex, 'microbeam.config.toml');
-  fs.renameSync(named, `${named}.missing`);
+  const args = { ambient: f.ambient('codex') };
+  const ctx = f.context('codex');
+  assert.match(prepare(f.policy, f.device, { ...ctx, codexProfile: 'missing' }, args).view.issues.join(), /不退回默认/);
+  assert.throws(() => prepare(f.policy, { ...f.device, native: { mcbeam: { codex: { root: f.codex, profile: 'old' } } } }, ctx, args), { code: 'CODEX_MIGRATION' });
   const errors = () => f.plan('codex').view.issues.join('；');
-  assert.match(errors(), /缺少或无法读取/);
-  put(named, 'developer_instructions = "NATIVE_PLATFORM_MARKER"');
-  assert.match(errors(), /已有 developer_instructions/);
-  put(named, 'model_reasoning_effort = "low"');
   const base = path.join(f.codex, 'config.toml');
   const original = fs.readFileSync(base, 'utf8');
+  put(base, 'profile = "old"\n' + original);
+  assert.match(errors(), /旧 profile\/profiles/);
+  put(base, 'developer_instructions = "NATIVE_PLATFORM_MARKER"\n' + original);
+  assert.match(errors(), /已有 developer_instructions/);
+  put(base, original);
   const nativePath = path.join(f.home, '.agents/skills/gameplay-e2e-testing/SKILL.md');
   fs.appendFileSync(base, `\n[[skills.config]]\npath=${JSON.stringify(nativePath)}\nenabled=false\n`);
   assert.match(errors(), /原生禁用/);
@@ -89,6 +93,72 @@ test('Codex 缺 profile、指令重叠、原生禁用、作用面冲突及同名
   assert.match(blocked.view.issues.join('；'), /项目或系统配置层/);
   assert.equal(blocked.view.native.status, 'blocked');
   assert.throws(() => f.store.apply(blocked), { code: 'PLAN_BLOCKED' });
+});
+
+test('Codex CLI 保持 HOME、认证环境及默认入口；可选 -p 和迁移冲突绝不静默', linux, (t) => {
+  const f = fixture(t);
+  const stub = put(path.join(f.temp, 'codex-capture.mjs'), `
+    if (process.argv[2] === '--version') console.log('codex-cli 0.178.0');
+    else console.log(JSON.stringify({ argv: process.argv.slice(2), root: process.env.CODEX_HOME || null, home: process.env.HOME, cwd: process.cwd(), inherited: process.env.ACM_TEST_ID }));`);
+  f.device.engines.codex = { executable: process.execPath, nodeEntry: stub };
+  fs.writeFileSync(f.devicePath, JSON.stringify(f.device));
+  const invoke = (action, extra = [], policyPath = f.policyPath) => spawnSync(process.execPath, [cli, action, '--policy', policyPath, '--device', f.devicePath,
+    '--project', 'mcbeam', '--bot', 'terminal', '--engine', 'codex', '--role', 'reviewer', '--workspace', f.work, ...extra],
+  { env: { ...f.ambient('codex'), ACM_TEST_ID: 'inherit-me' }, encoding: 'utf8', timeout: 4000 });
+  const defaultRun = invoke('run', ['--expect', f.plan('codex').view.digest]);
+  assert.equal(defaultRun.status, 0, defaultRun.stderr);
+  const { argv, root, home, cwd, inherited } = JSON.parse(defaultRun.stdout);
+  assert.deepEqual([root, home, cwd, inherited], [null, f.home, f.work, 'inherit-me']);
+  assert.ok(!argv.includes('--profile') && !argv.includes('-p'));
+  const passthrough = { version: 1, registry: {}, projects: { mcbeam: {}, notebook: {}, film: {} }, bots: { terminal: {} }, roles: ['reviewer'] };
+  const bare = prepare(passthrough, { ...f.device, instructionApprovals: {} }, f.context('codex'), { ambient: f.ambient('codex') });
+  assert.deepEqual(bare.view.issues, []);
+  assert.deepEqual(nativeLaunchArgs(f.temp, bare), []);
+  assert.match(argv.find((a) => a.startsWith('developer_instructions=')), /Review role/);
+  const named = put(path.join(f.codex, 'personal.config.toml'), 'model_reasoning_effort = "low"');
+  const selected = JSON.parse(invoke('preview', ['-p', 'personal']).stdout);
+  assert.equal(selected.native.engineOption.profile, 'personal');
+  const signed = invoke('run', ['--profile=personal', '--expect', selected.digest]);
+  assert.equal(signed.status, 0, signed.stderr);
+  assert.deepEqual(JSON.parse(signed.stdout).argv.slice(0, 3), ['--no-daemon', '--profile', 'personal']);
+  assert.equal(JSON.parse(invoke('run', ['--profile=absent']).stderr).error.code, 'PLAN_BLOCKED');
+  put(named, 'developer_instructions = "NATIVE_OPTION_PREEXISTS"');
+  assert.match(invoke('run', ['-p', 'personal']).stderr, /不能安全追加/);
+  const projectPolicy = put(path.join(f.work, 'forged-policy.json'), JSON.stringify(f.policy));
+  assert.equal(JSON.parse(invoke('preview', [], projectPolicy).stderr).error.code, 'CONFIG_TRUST');
+  assert.deepEqual(fs.readdirSync(f.store.root), []);
+});
+
+test('一次性平台指令迁移不暴露正文、不登记批准、不覆盖文件、不丢弃其他字段', linux, (t) => {
+  const f = fixture(t);
+  const script = fileURLToPath(new URL('../scripts/stage-platform-guidance.py', import.meta.url));
+  const base = path.join(f.temp, 'staged.md');
+  const old = put(path.join(f.temp, 'input.toml'), 'developer_instructions = "SYNTHETIC_PRIVATE_GUIDANCE"\n');
+  const invoke = (source, target) => spawnSync('/usr/bin/python3', [script, source, target], { encoding: 'utf8', timeout: 3000 });
+  const ok = invoke(old, base);
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(JSON.parse(ok.stdout).approval, 'not-granted');
+  assert.doesNotMatch(ok.stdout, /SYNTHETIC_PRIVATE_GUIDANCE/);
+  assert.equal(fs.statSync(base).mode & 0o777, 0o600);
+  assert.equal(invoke(old, base).status, 2);
+  const withTool = put(path.join(f.temp, 'mcp.toml'), 'developer_instructions = "SYNTHETIC_PRIVATE_GUIDANCE"\n[mcp_servers.fixture]\ncommand = "example"\n');
+  const blocked = invoke(withTool, path.join(f.temp, 'not-written.md'));
+  assert.equal(blocked.status, 2);
+  assert.match(blocked.stderr, /non-instruction fields/);
+  assert.ok(!fs.existsSync(path.join(f.temp, 'not-written.md')));
+  assert.equal(fs.readFileSync(base, 'utf8'), 'SYNTHETIC_PRIVATE_GUIDANCE\n');
+});
+
+test('Codex 要求不可验证的业务 MCP 时阻塞；不将原生发现等同于 ACM 已装配', linux, (t) => {
+  const f = fixture(t);
+  f.policy.engines = ['codex'];
+  f.policy.tools = { 'required-example': { kind: 'native-mcp', project: 'mcbeam', required: true } };
+  assert.throws(() => f.plan('pi'), { code: 'POLICY_ENGINE' });
+  const blocked = f.plan('codex');
+  assert.equal(blocked.view.tools[0].status, 'declared-not-verified');
+  assert.match(blocked.view.issues.join(), /必需工具/);
+  assert.throws(() => f.store.apply(blocked), { code: 'PLAN_BLOCKED' });
+  assert.deepEqual(f.plan('codex', 'reviewer', 'notebook').view.tools, []);
 });
 
 test('Pi 保留现有设置和路径，仅附加批准的指令与分角色私有技能', linux, (t) => {

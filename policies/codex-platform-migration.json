@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "engines": ["codex"],
+  "registry": {
+    "gameplay-e2e-testing": { "description": "Select the existing gameplay E2E evidence workflow.", "source": { "root": "gameplay-skill", "path": "gameplay-e2e-testing", "kind": "legacy" }, "projects": ["mcbeam"], "engines": ["codex"] },
+    "project-plan-tracker": { "description": "Select the existing engineering plan workflow.", "source": { "root": "plan-skill", "path": "project-plan-tracker", "kind": "legacy" }, "projects": ["mcbeam", "zigo2048", "izhangxin"], "engines": ["codex"] },
+    "backend-plan-reviewer": { "description": "Review backend plans against repository evidence.", "source": { "root": "review-skill", "path": "backend-plan-reviewer", "kind": "legacy" }, "projects": ["mcbeam", "zigo2048", "izhangxin"], "engines": ["codex"] }
+  },
+  "bots": { "terminal": {} },
+  "projects": {
+    "mcbeam": { "gameplay-e2e-testing": "universal", "project-plan-tracker": "universal" },
+    "zigo2048": { "project-plan-tracker": "universal" },
+    "izhangxin": { "project-plan-tracker": "universal" }
+  },
+  "roles": ["developer", "reviewer"],
+  "roleSkills": { "reviewer": { "backend-plan-reviewer": "universal" } },
+  "instructions": {
+    "mcbeam-platform": { "source": { "root": "guidance", "path": "mcbeam.md", "kind": "personal" }, "when": { "project": "mcbeam", "engine": "codex" }, "requiresNative": true, "slot": "platform-guidance" },
+    "zigo2048-platform": { "source": { "root": "guidance", "path": "zigo2048.md", "kind": "personal" }, "when": { "project": "zigo2048", "engine": "codex" }, "requiresNative": true, "slot": "platform-guidance" },
+    "izhangxin-platform": { "source": { "root": "guidance", "path": "izhangxin.md", "kind": "personal" }, "when": { "project": "izhangxin", "engine": "codex" }, "requiresNative": true, "slot": "platform-guidance" }
+  },
+  "tools": {
+    "cls-mcp-server": { "kind": "native-mcp", "project": "izhangxin", "required": true }
+  }
+}

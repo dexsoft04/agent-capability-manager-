@@ -1,10 +1,11 @@
-import { atom, Badge, Button, CodeView, Heading, on, plugin, read, Row, Select, set, settings, Stack, Text } from 'orca'
+import { atom, Badge, Button, CodeView, Heading, Input, on, plugin, read, Row, Select, set, settings, Stack, Text } from 'orca'
 
 const result = atom<any>(null)
 const project = atom('')
 const bot = atom('')
 const engine = atom('pi')
 const role = atom('default')
+const codexProfile = atom('')
 const working = atom(false)
 let generation = 0
 
@@ -12,7 +13,7 @@ async function inspect(action = 'registry') {
   const request = ++generation
   set(working, true)
   try {
-    const next = await plugin.request('acm.inspect', { action, project: read(project), bot: read(bot), engine: read(engine), role: read(role) }) as any
+    const next = await plugin.request('acm.inspect', { action, project: read(project), bot: read(bot), engine: read(engine), role: read(role), ...(read(engine) === 'codex' && read(codexProfile) ? { codexProfile: read(codexProfile) } : {}) }) as any
     if (request === generation) {
       set(result, next)
       if (action === 'registry') {
@@ -29,7 +30,7 @@ async function inspect(action = 'registry') {
 
 export function setup(ctx: any) {
   void inspect()
-  ctx.subscriptions.push(on('workspace.changed', () => { void inspect() }))
+  ctx.subscriptions.push(on('workspace.changed', () => { set(codexProfile, ''); void inspect() }))
 }
 
 const choices = (values: string[] = []) => values.map((value) => ({ value, label: value }))
@@ -44,7 +45,7 @@ export default function Panel() {
   const busy = read(working)
   return <Stack gap="md">
     <Row justify="between"><Heading>Agent 能力管理</Heading><Badge>{data?.launchEnabled ? '接管已开启' : '只读预览'}</Badge></Row>
-    <Text muted>已有环境只生成明确的本机终端命令，不改写 Orca 的模型/启动选项。隔离入口接管仍限已登记的无参数启动；远端、WSL、Windows 和恢复会话不接入。</Text>
+    <Text muted>本机命令可先审阅再运行。Codex 使用普通账号配置；仅已绑定的简单启动可接入，其他原生参数/环境留给 Orca。远端、WSL、Windows 和恢复会话不接入。</Text>
     {data?.error ? <Text tone="danger">{data.error}</Text> : null}
     {data?.notice ? <Text muted>{data.notice}</Text> : null}
     {data?.workspaceId ? <Text>工作区 ID：{data.workspaceId}{data.binding ? '（已绑定）' : '（未绑定）'}</Text> : null}
@@ -57,13 +58,14 @@ export default function Panel() {
     </Row>
     {data?.registry ? <>
       <Heading level={2}>能力注册表</Heading>
-      <CodeView label="注册表（出于显示限制可能截断）" code={code({ skills: data.registry, instructions: data.instructions, hooks: data.hooks })} wrap />
+      <CodeView label="注册表（出于显示限制可能截断）" code={code({ skills: data.registry, instructions: data.instructions, hooks: data.hooks, tools: data.tools })} wrap />
     </> : null}
     {data?.workspaceId ? <Stack gap="sm">
       <Select label="项目" value={read(project)} options={choices(data.projects)} onChange={(value) => set(project, value)} />
       <Select label="Bot 策略" value={read(bot)} options={choices(data.bots)} onChange={(value) => set(bot, value)} />
       <Select label="任务角色" value={read(role)} options={choices(data.roles)} onChange={(value) => set(role, value)} />
       <Select label="引擎" value={read(engine)} options={choices(['codex', 'pi', 'claude', 'dsh'])} onChange={(value) => set(engine, value)} />
+      {read(engine) === 'codex' ? <Input label="Codex 引擎配置（可选）" placeholder="默认留空，与业务选择独立" value={read(codexProfile)} maxLength={64} onChange={(value) => set(codexProfile, value)} /> : null}
       <Row gap="xs">
         <Button disabled={busy} onPress={() => inspect('preview')}>预览</Button>
         <Button disabled={busy} onPress={() => inspect('doctor')}>诊断</Button>
@@ -76,7 +78,7 @@ export default function Panel() {
       <Heading level={2}>会话计划 · {current.context.project} / {current.context.bot} / {current.context.engine}</Heading>
       {current.items.slice(0, 40).map((item: any) => <Text key={item.id}>{item.id} · {labels[item.mode]} · {item.origin}</Text>)}
       <CodeView label="诊断、发现源、Hook 和计划摘要" code={code({ digest: current.digest, issues: current.issues,
-        native: current.native, limitations: current.limitations, discovery: current.pollution, engine: current.engine, official: current.official, instructions: current.instructions, hooks: current.hooks, diff: data.diff })} wrap />
+        native: current.native, limitations: current.limitations, discovery: current.pollution, engine: current.engine, official: current.official, instructions: current.instructions, hooks: current.hooks, tools: current.tools, diff: data.diff })} wrap />
     </Stack> : null}
     {busy ? <Text muted>正在读取本机状态…</Text> : null}
   </Stack>

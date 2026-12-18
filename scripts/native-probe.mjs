@@ -56,7 +56,8 @@ try {
   const codex = probeVersion(f.device, 'codex', { ambient: f.ambient('codex'), temp: f.temp });
   const pi = probeVersion(f.device, 'pi', { ambient: f.ambient('pi'), temp: f.temp });
   assert.ok(codex.compatible && pi.compatible);
-  const cxOptions = { cwd: f.work, env: { ...f.ambient('codex'), CODEX_HOME: f.codex } };
+  const cxOptions = { cwd: f.work, env: f.ambient('codex') };
+  assert.ok(!fs.readdirSync(f.codex).some((name) => name.endsWith('.config.toml')));
   const market = path.join(f.temp, 'market');
   const pluginName = 'acm-local-plugin';
   put(path.join(market, 'plugins', pluginName, '.codex-plugin/plugin.json'), JSON.stringify({ name: pluginName, description: 'Synthetic native plugin', skills: './skills/' }));
@@ -88,7 +89,10 @@ try {
   const review = projection('codex', 'reviewer');
   const dev = projection('codex', 'developer');
   const note = projection('codex', 'reviewer', 'notebook');
-  const throughAppServer = ({ args }) => args.slice(3); // TUI -p and --no-daemon are not app-server flags.
+  const throughAppServer = ({ args }) => {
+    assert.ok(!args.includes('-p') && !args.includes('--profile'));
+    return args.filter((flag) => flag !== '--no-daemon');
+  };
   const [cvReview, cvDev] = await Promise.all([listCodex(review.options, throughAppServer(review)), listCodex(dev.options, throughAppServer(dev))]);
   const controls = async (options, overrides = []) => {
     const reply = await rpc(codex, [...overrides, 'app-server'], options, [
@@ -111,7 +115,7 @@ try {
   for (const [row, mark, roleMark] of [[review, 'MICROBEAM', 'Review role'], [dev, 'MICROBEAM', 'Development role'], [note, 'NOTEBOOK', 'Review role']]) {
     const text = render(row);
     assert.match(text, new RegExp(`NATIVE_PROJECT_${mark}`));
-    assert.match(text, new RegExp(`NATIVE_CODEX_${mark === 'MICROBEAM' ? 'DEVOPS' : 'NOTEBOOK'}`));
+    assert.match(text, /NATIVE_CODEX_USER/);
     assert.match(text, new RegExp(roleMark));
   }
   for (const p of [dev, review, note]) store.rollback(p.session.id);
@@ -184,46 +188,35 @@ try {
     concurrentProfiles: 3, nativeContextAndAppend: true, sameNameBlocked: true, dynamicExtensionWithGuidanceOnly: 'preserved',
     dynamicExtensionWithSkills: 'blocked', dynamicDuplicateHiddenByRpcCatalog: true, rollback: true }));
 
-  // Compare the same native -p with and without the ACM skill overlay on one actual debug surface.
-  const workInHome = path.join(f.home, 'worktrees', 'microbeam');
-  put(path.join(workInHome, 'AGENTS.md'), 'NATIVE_NAMED_MICROBEAM_PROJECT\n');
-  put(path.join(f.codex, 'microbeam.config.toml'), 'model_reasoning_effort = "low"\ndeveloper_instructions = "NATIVE_MICROBEAM_DEVELOPER_GUIDANCE"\n');
+  // Opt into an independent engine option only after the no-profile baseline has passed.
+  const extra = put(path.join(f.home, '.agents/skills/native-option-disabled/SKILL.md'), '---\nname: native-option-disabled\ndescription: Option disabler fixture.\n---\n');
+  const named = put(path.join(f.codex, 'alternate.config.toml'), `developer_instructions = "NATIVE_OPTION_GUIDANCE"\n[[skills.config]]\npath = ${JSON.stringify(extra)}\nenabled = false\n`);
+  const optionBefore = snapshot([named]);
+  // Explicit-only skills need not be in the implicit prompt index; use an automatic skill for this assertion.
   put(path.join(f.home, '.agents/skills/gameplay-e2e-testing/agents/openai.yaml'), 'policy:\n  allow_implicit_invocation: true\n');
-  const namedInputs = [path.join(f.codex, 'config.toml'), path.join(f.codex, 'microbeam.config.toml'), path.join(workInHome, 'AGENTS.md')];
-  const namedBefore = snapshot(namedInputs);
-  const namedDevice = { ...f.device, workspaces: { ...f.device.workspaces, mcbeam: [workInHome] }, aliases: { 'mcbeam-main': workInHome } };
-  const baselineNamed = render({ args: ['-p', 'microbeam'], options: { ...cxOptions, cwd: workInHome } });
-  const namedPolicy = { ...f.policy, instructions: {}, workspaceSkills: { 'mcbeam-main': { 'gameplay-e2e-testing': 'universal' } } };
-  const rendered = new Map();
-  for (const role of ['reviewer', 'developer']) {
-    const ctx = { ...f.context('codex', role), workspace: workInHome };
-    const plan = prepare(namedPolicy, { ...namedDevice, instructionApprovals: {} }, ctx, { ambient: f.ambient('codex') });
-    assert.deepEqual(plan.view.issues, []);
-    assert.equal(plan.view.native.developerInstructions, 'native-unchanged');
-    assert.equal(plan.view.instructions.target, null);
-    const session = store.apply(plan);
-    const args = nativeLaunchArgs(session.directory, plan);
-    assert.deepEqual(args.slice(0, 3), ['--no-daemon', '-p', 'microbeam']);
-    assert.ok(!args.some((a) => a.startsWith('developer_instructions=')));
-    rendered.set(role, render({ args, options: { ...cxOptions, cwd: workInHome } }));
-    store.rollback(session.id);
+  const baselineNamed = render({ args: ['-p', 'alternate'], options: cxOptions });
+  const optionPolicy = { ...f.policy, instructions: {}, workspaceSkills: { 'mcbeam-main': { 'gameplay-e2e-testing': 'universal' } } };
+  const optionDevice = { ...f.device, instructionApprovals: {} };
+  const ctx = { ...f.context('codex', 'developer'), codexProfile: 'alternate' };
+  const optionPlan = prepare(optionPolicy, optionDevice, ctx, { ambient: f.ambient('codex') });
+  assert.deepEqual(optionPlan.view.issues, []);
+  assert.equal(optionPlan.view.native.developerInstructions, 'native-unchanged');
+  const os = store.apply(optionPlan);
+  const argv = nativeLaunchArgs(os.directory, optionPlan);
+  assert.deepEqual(argv.slice(0, 3), ['--no-daemon', '--profile', 'alternate']);
+  for (const text of [baselineNamed, render({ args: argv, options: cxOptions })]) {
+    assert.match(text, /NATIVE_OPTION_GUIDANCE/);
+    assert.match(text, /NATIVE_PROJECT_MICROBEAM/);
+    assert.doesNotMatch(text, /native-option-disabled|native-codex-disabled/);
   }
-  for (const text of [baselineNamed, ...rendered.values()]) {
-    assert.match(text, /NATIVE_MICROBEAM_DEVELOPER_GUIDANCE/);
-    assert.match(text, /NATIVE_NAMED_MICROBEAM_PROJECT/);
-    assert.match(text, /native-codex-keep/);
-    assert.doesNotMatch(text, /native-codex-disabled|Development role|Review role/);
-  }
+  assert.doesNotMatch(render({ args: [], options: cxOptions }), /NATIVE_OPTION_GUIDANCE/);
   assert.match(baselineNamed, /gameplay-e2e-testing/);
-  assert.match(rendered.get('reviewer'), /gameplay-e2e-testing/);
-  assert.doesNotMatch(rendered.get('developer'), /gameplay-e2e-testing/);
-  assert.deepEqual(snapshot(namedInputs), namedBefore);
-  const conflictCtx = { ...f.context('codex', 'reviewer'), workspace: workInHome };
-  const required = structuredClone(f.policy);
-  required.instructions.reviewer.requiresNative = true;
-  assert.match(prepare(required, namedDevice, conflictCtx, { ambient: f.ambient('codex') }).view.issues.join(), /已有 developer_instructions/);
-  console.log(JSON.stringify({ engine: 'codex', namedProfile: 'microbeam', sameSurface: 'debug prompt-input', baselineAndRoleRenderings: 3,
-    namedDeveloperInstructionsPreserved: true, projectSkillSelectionObserved: true, requiredGuidanceConflictBlocked: true }));
+  assert.doesNotMatch(render({ args: argv, options: cxOptions }), /gameplay-e2e-testing/);
+  store.rollback(os.id);
+  assert.deepEqual(snapshot([named]), optionBefore);
+  assert.equal(planOf('codex', 'developer').view.native.developerInstructions, 'acm-selected');
+  assert.match(prepare(f.policy, f.device, ctx, { ambient: f.ambient('codex') }).view.issues.join(), /已有 developer_instructions/);
+  console.log(JSON.stringify({ engine: 'codex', optionalEngineProfile: 'verified', nativeDefaultsNotHijacked: true, requiredGuidanceConflictBlocked: true }));
   console.log(JSON.stringify({ liveModelCalls: 0, realHomeLaunches: 0 }));
 } finally {
   fs.rmSync(f.temp, { recursive: true, force: true });
