@@ -5,6 +5,7 @@ import { AcmError, codexProfileOption, defaultPolicyPath, engines, isCodexProfil
 import { compare, doctor, prepare, requireTrustedConfiguration } from '../core/plan.mjs';
 import { run } from '../core/run.mjs';
 import { SessionStore } from '../core/store.mjs';
+import { assembleCodex } from '../core/codex-assembly.mjs';
 
 const usage = `Agent Capability Manager
   acm [--profile NAME] -- AGENT [原生参数...]
@@ -105,6 +106,7 @@ async function main() {
   if (staticOnly) {
     const device = opts.device ? readUserConfig(devicePath, 'device') : undefined;
     const selection = resolveSelection(policy, device, { ...context, alias: opts.alias ?? null });
+    if (selection.codex) selection.codexAssembly = assembleCodex(selection.codex).summary;
     output({ ...selection, simulation: true, authorization: 'not-checked', executionAllowed: false });
     if (selection.issues.length) process.exitCode = 2;
     return;

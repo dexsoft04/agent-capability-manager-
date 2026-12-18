@@ -16,7 +16,7 @@ export function requireThat(value, message, code = 'INVALID') {
 }
 export const isCodexProfile = (value) => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(value);
 export const codexProfileOption = (token) => /^(?:--profile(?:=(.*))?|-p(?:(?:=)?(.+))?)$/.exec(token);
-const profileOverrides = ['defaults', 'platforms'];
+const profileOverrides = ['defaults', 'platforms', 'codex'];
 const auditOverrides = [...profileOverrides, 'projects', 'roleSkills', 'workspaceSkills'];
 const scopedProfileKeys = ['project', 'roles', 'defaultRole'];
 const profileKeys = (policy) => own(policy, 'codexContracts') ? auditOverrides : profileOverrides;
@@ -69,7 +69,7 @@ function indexed(objectValue, where, predicate, visit) {
 }
 export function validatePolicy(policy) {
   rejectLegacyBot(policy, '共享配置');
-  object(policy, 'policy', ['version', 'registry', 'defaults', 'platforms', 'projects', 'engines', 'hooks', 'instructions', 'tools', 'roles', 'roleSkills', 'workspaceSkills', 'codexContracts', 'acmProfiles', 'skills']);
+  object(policy, 'policy', ['version', 'registry', 'defaults', 'platforms', 'projects', 'engines', 'hooks', 'instructions', 'tools', 'roles', 'roleSkills', 'workspaceSkills', 'codexContracts', 'acmProfiles', 'skills', 'codex']);
   schema(policy.version === 1, 'policy.version');
   list(policy.engines, 'policy.engines', (engine) => engines.includes(engine));
   schema(policy.engines === undefined || policy.engines.length > 0, 'policy.engines 不能为空');
@@ -99,6 +99,11 @@ export function validatePolicy(policy) {
   validateHooks(policy);
   validateInstructions(policy);
   validateSkillConfig(policy.skills);
+  if (own(policy, 'codex')) {
+    schema(policy.engines?.length === 1 && policy.engines[0] === 'codex' && !policy.codexContracts &&
+      !policy.skills && !Object.keys(values(policy.registry)).length, '独立 Codex 装配需要单一引擎和独立技能目录');
+    validateAssembly(policy.codex);
+  }
   indexed(values(policy.acmProfiles), 'acmProfiles', isId, (selection) => {
     rejectLegacyBot(selection, 'ACM Profile');
     checkScopedProfile(selection, policy);
@@ -108,7 +113,12 @@ export function validatePolicy(policy) {
       rejectLegacyBot(selection.layer, 'ACM Profile 覆盖');
       checkScopedProfile(selection.layer, policy);
       object(selection.layer, 'ACM Profile 共享选择覆盖', profileKeys(policy));
+      if (own(selection.layer, 'codex')) {
+        schema(own(policy, 'codex') && record(selection.layer.codex), 'Codex 差异需要共享配置');
+        validateAssembly(mergeProfile(policy.codex, selection.layer.codex));
+      }
     }
+    schema(!policy.codex || !selection.skills, '独立 Codex 装配不能混用 skills.config');
     if (own(policy, 'codexContracts')) schema(own(policy.projects, selection.project), 'Codex 迁移 Profile 需要绑定已登记的审计项目');
     list(selection.roles, 'ACM Profile 角色', (role) => role === 'default' || policy.roles?.includes(role));
     schema(selection.roles === undefined || selection.roles.length > 0, 'ACM Profile 角色不得为空');
@@ -219,6 +229,61 @@ function mergeProfile(base, overlay) {
     own(overlay, key) ? mergeProfile(own(base, key) ? base[key] : undefined, overlay[key]) : base[key]]));
 }
 
+function validateAssembly(data) {
+  object(data, 'codex', ['instructions', 'skills', 'participants', 'mcp', 'settings', 'nativeRefs',
+    'dependencies', 'selectedSkills', 'hooks', 'hookSource', 'workflows']);
+  object(data.instructions, 'codex.instructions', ['common', 'user', 'developer']);
+  const text = value => typeof value === 'string' && value.trim() && !value.includes('\0');
+  const digest = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+  schema(text(data.instructions.common) && Object.values(data.instructions).every(text), 'codex.instructions');
+  object(data.settings, 'codex.settings', ['model_reasoning_summary', 'personality', 'plan_mode_reasoning_effort',
+    'approvals_reviewer', 'service_tier', 'sandbox_mode', 'agents', 'features', 'plugins', 'history', 'otel',
+    'sandbox_workspace_write', 'model', 'model_reasoning_effort', 'memories']);
+  indexed(data.nativeRefs, 'codex.nativeRefs', text, ref => schema(text(ref), 'native reference'));
+  const dependencies = rows => indexed(rows, 'codex.dependencies', isRelative, hash => schema(digest(hash), 'dependency digest'));
+  dependencies(data.dependencies);
+  const paths = new Set();
+  indexed(data.skills, 'codex.skills', isId, row => {
+    object(row, 'codex skill', ['path', 'mode', 'sha256', 'sidecarSha256', 'disabledPaths']);
+    schema(isLocalPath(row.path, 'linux') && row.path.endsWith('/SKILL.md') && !paths.has(row.path) &&
+      ['inherit', 'visible', 'explicit', 'disabled'].includes(row.mode) && digest(row.sha256) &&
+      (!own(row, 'sidecarSha256') || digest(row.sidecarSha256)), 'codex skill');
+    paths.add(row.path);
+    list(row.disabledPaths, 'codex disabled paths', file => isLocalPath(file, 'linux') && file.endsWith('/SKILL.md'));
+    schema(row.mode === 'disabled' ? row.disabledPaths?.includes(row.path) : !own(row, 'disabledPaths'), 'codex skill mode and native rules');
+  });
+  list(data.selectedSkills, 'codex.selectedSkills', id => own(data.skills, id) && ['visible', 'explicit'].includes(data.skills[id].mode));
+  indexed(data.participants, 'codex.participants', text, (row, name) => {
+    object(row, 'participant', ['source', 'name', 'description', 'model', 'model_reasoning_effort', 'sandbox_mode', 'developer_instructions']);
+    schema(row.name === name && text(row.developer_instructions) && isRelative(row.source) &&
+      row.source.startsWith('agents/') && row.source.endsWith('.toml'), 'participant source or instructions');
+  });
+  indexed(values(data.workflows), 'codex.workflows', isId, row => {
+    object(row, 'workflow', ['entrypoints', 'participants', 'dependencies', 'activation']);
+    dependencies(row.dependencies);
+    schema(row.activation === 'explicit' && row.entrypoints?.length && row.participants?.length, 'workflow activation');
+    list(row.entrypoints, 'workflow entrypoint', file => own(row.dependencies, file));
+    list(row.participants, 'workflow participant', id => own(data.participants, id));
+  });
+  indexed(data.mcp, 'codex.mcp', text, row => {
+    object(row, 'MCP server', ['enabled', 'command', 'args', 'env_vars', 'environmentRefs', 'startup_timeout_sec']);
+    schema(text(row.command) && Array.isArray(row.args) && row.args.every(text), 'MCP command');
+    list(row.env_vars, 'MCP env_vars', text);
+    indexed(values(row.environmentRefs), 'MCP environmentRefs', text, ref => schema(text(ref), 'MCP reference'));
+  });
+  if (own(data, 'hooks') || own(data, 'hookSource')) {
+    schema(['hooks.json', 'config.toml'].includes(data.hookSource), 'codex.hookSource');
+    indexed(data.hooks, 'codex.hooks', text, groups => {
+      schema(Array.isArray(groups) && groups.length > 0, 'hook groups');
+      for (const group of groups) {
+        object(group, 'hook group', ['matcher', 'hooks']);
+        schema(Array.isArray(group.hooks) && group.hooks.length &&
+          group.hooks.every(hook => hook?.type === 'command' && text(hook.command)), 'command hook');
+      }
+    });
+  }
+}
+
 function validateCodexContracts(policy) {
   if (!own(policy, 'codexContracts')) return;
   schema(policy.engines?.length === 1 && policy.engines[0] === 'codex' && !Object.keys(values(policy.registry)).length,
@@ -294,7 +359,9 @@ export function resolveSelection(policy, device, selection) {
     const profile = policy.acmProfiles[acmProfile];
     environmentSkillConfig = profile.skills?.config ?? [];
     if (profile.layer) {
-      policy = validatePolicy(mergeProfile(policy, profile.layer));
+      // Each named layer is relative to the shared baseline. Do not revalidate
+      // siblings against a baseline already changed by the selected layer.
+      policy = validatePolicy(mergeProfile({ ...policy, acmProfiles: {} }, profile.layer));
       if (profile.project) requireThat(own(policy.projects, profile.project), '迁移 Profile 不能更改自己的审计项目引用', 'ACM_PROFILE');
     }
     project = profile.project;
@@ -369,7 +436,8 @@ export function resolveSelection(policy, device, selection) {
   const tools = Object.entries(values(policy.tools)).filter(([, tool]) => tool.project === project)
     .map(([id, tool]) => ({ id, ...tool, status: 'declared-not-verified' }));
   for (const tool of tools.filter(({ required }) => required)) issues.add(`必需工具 ${tool.id} 尚未验证会话装配；不启动或回退为缺少工具的会话`);
-  return { context, items, hooks, instructions, tools, skillConfig: { shared: sharedSkillConfig, profile: environmentSkillConfig }, ...(contract ? { codexContract: { id: contract[0], ...contract[1], mcp: [...(contract[1].mcp ?? []), ...(contract[1].projectMcp?.[project] ?? [])] } } : {}), issues: [...issues].sort() };
+  return { context, items, hooks, instructions, tools, ...(policy.codex ? { codex: policy.codex } : {}),
+    skillConfig: { shared: sharedSkillConfig, profile: environmentSkillConfig }, ...(contract ? { codexContract: { id: contract[0], ...contract[1], mcp: [...(contract[1].mcp ?? []), ...(contract[1].projectMcp?.[project] ?? [])] } } : {}), issues: [...issues].sort() };
 }
 
 function rejectDuplicateKeys(text, label) {
