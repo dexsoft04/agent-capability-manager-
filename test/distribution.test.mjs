@@ -145,6 +145,24 @@ test('an update preserves installed skill discovery and rejects disappeared or r
   assert.match(fs.readFileSync(path.join(link.entry, 'SKILL.md'), 'utf8'), /New/);
 });
 
+test('a verified legacy Codex skill link permits installing a different skill without duplicating the legacy entry', supported, t => {
+  const { source, put, device } = fixture(t);
+  put('skills/third-party/next-skill/SKILL.md', '---\nname: next-skill\ndescription: Test.\n---\n');
+  const d = device('one'), release = d.run('install', '--source', source);
+  const library = path.join(release.policyRoot, '../skills/third-party');
+  const directory = path.join(d.home, '.codex/skills');
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const legacy = path.join(directory, 'sample');
+  fs.symlinkSync(path.join(library, 'sample'), legacy, windows ? 'junction' : 'dir');
+  const next = d.run('link-skill', '--kind', 'third-party', '--id', 'next-skill');
+  assert.equal(fs.realpathSync(next.entry), path.join(library, 'next-skill'));
+  assert.equal(fs.realpathSync(legacy), path.join(library, 'sample'));
+  d.refuse('link-skill', '--kind', 'third-party', '--id', 'sample');
+  assert.equal(fs.existsSync(path.join(d.home, '.agents/skills/sample')), false);
+  fs.symlinkSync(library, path.join(directory, 'bulk'), windows ? 'junction' : 'dir');
+  d.refuse('link-skill', '--kind', 'third-party', '--id', 'next-skill');
+});
+
 test('local directories only, including the remembered source', supported, t => {
   const { tmp, source, device } = fixture(t);
   const d = device('recipient');

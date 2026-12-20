@@ -244,7 +244,7 @@ function approvedSkillLink(device, root, directory, candidate) {
   return findSkills().nameOf(file) === id;
 }
 
-function overlapsDiscovery(device, root, directories, directory) {
+function overlapsDiscovery(device, root, directories, agentSkills, codexSkills, id) {
   const pending = [...directories], seen = new Set(), links = new Set();
   let budget = 24000;
   while (pending.length) {
@@ -253,7 +253,10 @@ function overlapsDiscovery(device, root, directories, directory) {
     if (overlaps(root, candidate)) return true;
     const entry = fs.lstatSync(candidate, { throwIfNoEntry: false });
     if (entry?.isSymbolicLink() && !links.has(candidate)) {
-      if (approvedSkillLink(device, root, directory, candidate)) continue;
+      // Keep verified legacy Codex entries usable without creating a second
+      // discovery entry when the caller requests the same skill.
+      if (approvedSkillLink(device, root, agentSkills, candidate) ||
+          (path.basename(candidate).toLowerCase() !== id && approvedSkillLink(device, root, codexSkills, candidate))) continue;
       links.add(candidate);
       const target = path.resolve(path.dirname(candidate), fs.readlinkSync(candidate));
       let parent = target;
@@ -293,6 +296,7 @@ export function skillDestination(device, kind, id, ambient = process.env) {
       .map(value => path.join(ambient.HOME, value)));
   }
   const codexRoot = ambient.CODEX_HOME ?? (path.isAbsolute(ambient.HOME ?? '') ? path.join(ambient.HOME, '.codex') : undefined);
+  const codexSkills = path.isAbsolute(codexRoot ?? '') ? path.join(codexRoot, 'skills') : undefined;
   if (path.isAbsolute(codexRoot ?? '')) discovered.push(path.join(codexRoot, 'plugins/cache'));
   if (posixHost) discovered.push('/etc/codex/skills');
   for (const workspace of projectBoundaries(device)) {
@@ -301,7 +305,7 @@ export function skillDestination(device, kind, id, ambient = process.env) {
     }
   }
   requireThat(!/(?:^|\/)(?:\.agents|\.codex|\.claude|\.dsh|\.pi(?:\/agent)?)\/skills(?:\/|$)/i.test(root.split(path.sep).join('/')) &&
-    !overlapsDiscovery(device, root, new Set(discovered), ambient.HOME && path.join(ambient.HOME, '.agents/skills')),
+    !overlapsDiscovery(device, root, new Set(discovered), ambient.HOME && path.join(ambient.HOME, '.agents/skills'), codexSkills, id),
     '资产库必须独立于引擎自动发现目录', 'ASSET_ROOT');
   const destination = path.join(root, id);
   const collisions = fs.readdirSync(root).filter(name => name.toLowerCase() === id.toLowerCase());
