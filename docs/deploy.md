@@ -8,19 +8,62 @@
 
 将可信 ACM 程序放在固定位置，进入程序目录执行。依赖 Node.js 22+ 和 Python 3.11+。
 
-Linux 和 macOS 示例
+Linux 示例。先将 `src` 设为含有 `acm/config.toml` 的新版知识库 `07_AI-Assets` 实体目录。
 
 ```sh
-node bin/acm.mjs install --source "$HOME/myspace/note-gen/07_AI-Assets" --dry-run
-node bin/acm.mjs install --source "$HOME/myspace/note-gen/07_AI-Assets"
+node bin/acm.mjs install --source "$src" --dry-run
+node bin/acm.mjs install --source "$src"
 ~/.local/bin/acm preview
 ```
 
 #### macOS 设备
 
-支持 Apple Silicon 和 Intel 的原生 Node.js 22+。设备平台由安装器写为 `darwin`。使用本地实体目录，首次安装前确认 `$HOME/.local/bin` 已加入 PATH。ACM 按架构优先检查 Homebrew 的 Python，再检查 python.org、`/usr/local/bin/python3` 和系统 Python。首个可用位置需提供 Python 3.11+ 和 `tomllib`。Hook 使用的 `python3` 也需在登录环境中可执行。
+ACM 和新版知识库的默认分支均为 `main`。以下路径是示例，请改为 Mac 上两份实际检出。首次克隆使用 `git clone --branch main <仓库地址> <本地目录>`。
 
-安装后检查 `~/.config/acm/device.toml` 的工作区及命名授权。运行 `acm doctor --engine codex --workspace "$PWD"`。在获准目录用 `acm -- codex --version` 验证原生启动。命名选择使用 `acm --profile devops -- codex --version`。适配目标是 Codex CLI 0.178.0 和 0.179.0。每台设备单独审阅 Hook 并绑定 MCP。多机共享 TOML 不携带上述授权。
+- ACM 仓库 `git@github.com:dexsoft04/agent-capability-manager-.git`。
+- 新版知识库仓库 `git@github.com:dexsoft04/note-gen.git`。资产目录含有 `07_AI-Assets/acm/config.toml`。
+
+```sh
+acm_repo="$HOME/myspace/agent-capability-manager"
+kb_repo="$HOME/myspace/note-gen-acm-main"
+git -C "$acm_repo" switch main && git -C "$acm_repo" pull --ff-only origin main &&
+git -C "$kb_repo" switch main && git -C "$kb_repo" pull --ff-only origin main &&
+src="$(cd "$kb_repo/07_AI-Assets" && pwd -P)" &&
+test -f "$src/acm/config.toml" &&
+printf '%s\n' "$src"
+```
+
+在 ACM 检出中核对 Node.js 22+ 和 ACM 实际选择的 Python 3.11+。Intel 的 `uname -m` 应显示 `x86_64`，Node 应显示 `x64`。如使用 Codex，再核对 `codex --version`。Intel GitHub Actions 使用 macOS 15 和 Codex CLI 0.179.0，Apple Silicon 使用 macOS 26 和 Codex CLI 0.178.0。
+
+```sh
+cd "$acm_repo"
+uname -m
+node -p 'process.arch + " " + process.version'
+python_bin="$(node --input-type=module -e 'import { pythonCommand } from "./core/host.mjs"; console.log(pythonCommand())')" &&
+"$python_bin" -IBS -c 'import sys, tomllib; print(sys.executable, sys.version.split()[0])'
+```
+
+首次安装先预览，核对源路径、摘要、`pendingBindings` 和 `unboundRoots`，再执行安装。安装命令默认使用本机配置路径，运行前确认 `ACM_CONFIG_DIR` 和 `ACM_DEVICE_FILE` 未设置。
+
+```sh
+node "$acm_repo/bin/acm.mjs" install --source "$src" --dry-run
+node "$acm_repo/bin/acm.mjs" install --source "$src"
+export PATH="$HOME/.local/bin:$PATH"
+command -v acm
+acm preview
+```
+
+可将同一条 `export` 加入登录 shell 的配置，例如 zsh 的 `~/.zprofile`。已有 ACM 安装用 `readlink "$HOME/.local/bin/acm"` 定位原来的 `bin/acm.mjs`，在对应检出拉取程序更新，再用以下命令更新资产。若入口冲突，先核对原入口归属。
+
+```sh
+"$HOME/.local/bin/acm" update --source "$src" --dry-run
+"$HOME/.local/bin/acm" update --source "$src"
+"$HOME/.local/bin/acm" preview
+```
+
+工具安装与设备授权分开。默认设备文件为 `~/.config/acm/device.toml`。在已经获准的项目目录运行 `acm doctor --engine codex --workspace "$(pwd -P)"`，检查 `issues`。命名 Profile 要有本机对应授权，例如 `acm doctor --engine codex --acm-profile devops`。确认 `native.status` 为 `candidate` 后，可执行 `acm -- codex --version`，或 `acm --profile devops -- codex --version`。设备绑定、原生规则发现、Skill 链接、独立指令及 Hook 信任按本机实际诊断处理。裸 `codex` 仍是原生入口。
+
+需要撤回资产升级时，使用更新输出的 `backup` 和 `previous` 执行下文的[更新与恢复](#更新与恢复)。回退后的首次更新再次显式传入知识库的 `--source "$src"`。
 
 #### Windows PowerShell 示例
 
