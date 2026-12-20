@@ -10,9 +10,11 @@ import { adapterInfo, engineArgs, engineEnvironment, probeVersion } from '../cor
 import { bindWorkspace, compare, doctor, prepare } from '../core/plan.mjs';
 import { SessionStore } from '../core/store.mjs';
 import { demo } from '../scripts/demo.mjs';
+import './fixtures/isolated-discovery.mjs';
 
 const rootDir = fileURLToPath(new URL('../', import.meta.url));
 const cli = path.join(rootDir, 'bin/acm.mjs');
+const fixtureDiscovery = new URL('./fixtures/isolated-discovery.mjs', import.meta.url).href;
 const shared = () => readUserConfig(path.join(rootDir, 'examples/config.toml'), 'policy');
 const modes = (result) => Object.fromEntries(result.items.map((x) => [x.id, x.mode]));
 function fixture(t, engine = 'pi', project = 'mcbeam') {
@@ -147,8 +149,11 @@ test('来源别名冲突；禁止符号链接、密钥路径及不完整资产',
 test('发现既有全局或项目技能均拒绝切换，保留原先官方/用户调用策略', (t) => {
   for (const engine of ['pi', 'claude', 'dsh']) {
     const { plan, context, home } = fixture(t, engine);
-    fs.mkdirSync(path.join(context.workspace, '.agents/skills/unmanaged'), { recursive: true });
-    assert.ok(plan().view.pollution.some((p) => p.kind === 'project' && p.blocked));
+    for (const dir of [context.workspace, path.dirname(context.workspace)]) {
+      const skills = path.join(dir, '.agents/skills');
+      fs.mkdirSync(path.join(skills, 'unmanaged'), { recursive: true });
+      assert.ok(plan().view.pollution.some((p) => p.kind === 'project' && p.blocked && p.path === skills));
+    }
     fs.mkdirSync(path.join(home, engine === 'claude' ? '.claude/skills/unmanaged' : '.agents/skills/unmanaged'), { recursive: true });
     assert.ok(plan().view.pollution.some((p) => p.kind === 'global' && p.blocked && p.path.startsWith(home)));
     if (engine === 'pi') {
@@ -226,7 +231,7 @@ test('预览漂移、diff、失败原子清理、锁与生成物漂移保留现�
 
 function command(f, action, ...rest) {
   const ctx = f.context;
-  return [cli, action, '--policy', f.policyPath, '--device', f.devicePath, '--project', ctx.project,
+  return ['--import', fixtureDiscovery, cli, action, '--policy', f.policyPath, '--device', f.devicePath, '--project', ctx.project,
     '--engine', ctx.engine, '--workspace', ctx.workspace, ...rest];
 }
 function spawnResult(f, args) {
