@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Opt-in offline Codex 0.178.0 probe. Fresh HOME, fixed fixture commands, no model.
+"""Opt-in offline Codex Hook and workflow discovery probe. Fresh HOME, fixed fixture commands, no model.
 
 Uses the native TUI trust flow only for generated fixture hooks. No bypass flag,
 forged hash, business script, external server, or production approval state.
@@ -287,6 +287,8 @@ def verify_acm(root, state, cwd, cmd, env, trace):
 def main():
     os.umask(0o077)
     checklist()
+    version = os.environ.get('ACM_PROBE_CODEX_VERSION', '0.178.0')
+    assert version in ('0.178.0', '0.179.0'), 'Choose a pinned Codex version for the isolated probe'
     codex = shutil.which('codex')
     assert codex and Path(codex).is_absolute() and not Path('/etc/codex').exists(), 'Needs local Codex and no machine config overlay'
     for lane in ('json', 'inline'):
@@ -299,7 +301,7 @@ def main():
             env = {'HOME': str(state.parent), 'CODEX_HOME': str(state), 'TMPDIR': str(root / 'tmp'), 'PATH': '/usr/bin:/bin',
                    'TERM': 'xterm-256color', 'DISABLE_TELEMETRY': '1', 'GIT_CONFIG_GLOBAL': '/dev/null', 'GIT_CONFIG_NOSYSTEM': '1'}
             cmd = [*FENCE, str(Path(codex).resolve())]
-            assert subprocess.check_output([*cmd, '--version'], cwd=cwd, env=env, stderr=subprocess.DEVNULL, text=True).strip() == 'codex-cli 0.178.0'
+            assert subprocess.check_output([*cmd, '--version'], cwd=cwd, env=env, stderr=subprocess.DEVNULL, text=True).strip() == f'codex-cli {version}'
             config = state / 'config.toml'
             hook = root / 'synthetic_hook.py'
             trace = root / 'fixture-events.jsonl'
