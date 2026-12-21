@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { bytesOf, capture, ensureDirectory, fail, fingerprint, isBoundAsset, maxBytes, maxFiles, readLocalFile,
-  resourcePath, safeMember, stat, validResource, validatePayload, validateSkill } from './portable-files.mjs';
+  packageDefinition, resourcePath, safeMember, stat, validResource, validatePackage, validatePayload } from './portable-files.mjs';
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 
@@ -32,8 +32,9 @@ function fileMode(row) {
 function stageAt(folder, kind, files) {
   if (!files) return null;
   const stage = path.join(folder, '.acm-stage-' + randomUUID());
+  const definition = packageDefinition(kind);
   try {
-    if (kind === 'skill') {
+    if (definition) {
       fs.mkdirSync(stage, { mode: 0o700 });
       for (const [name, row] of Object.entries(files)) {
         const file = path.join(stage, name);
@@ -41,7 +42,7 @@ function stageAt(folder, kind, files) {
         fs.writeFileSync(file, bytesOf(row), { flag: 'wx', mode: fileMode(row), flush: true });
         fs.chmodSync(file, fileMode(row));
       }
-      const directories = Object.entries(files['SKILL.md'].directories ?? {}).sort(([a], [b]) => b.length - a.length);
+      const directories = Object.entries(files[definition].directories ?? {}).sort(([a], [b]) => b.length - a.length);
       for (const [name, mode] of directories) fs.chmodSync(path.join(stage, name), mode);
     } else {
       const row = files[''];
@@ -58,12 +59,13 @@ function stageAt(folder, kind, files) {
 export function replace(dir, change, save = () => {}) {
   const { kind, name, before, after } = change;
   fail(validResource(kind, name), 'Invalid transaction resource.');
+  const definition = packageDefinition(kind);
   const file = resourcePath(dir, kind, name);
   const folder = path.dirname(file);
   ensureDirectory(folder);
-  for (const files of [before, after]) if (kind === 'skill' && files) {
-    fail(Object.values(files['SKILL.md'].directories ?? {}).every(mode => (mode & 0o700) === 0o700),
-      'A Skill directory is not writable by its owner; leaving it unchanged.');
+  for (const files of [before, after]) if (definition && files) {
+    fail(Object.values(files[definition].directories ?? {}).every(mode => (mode & 0o700) === 0o700),
+      'A package directory is not writable by its owner; leaving it unchanged.');
   }
   const stage = stageAt(folder, kind, after);
   const aside = path.join(folder, '.acm-before-' + randomUUID());
@@ -76,10 +78,10 @@ export function replace(dir, change, save = () => {}) {
       moved = true;
     }
     if (stage) {
-      if (kind === 'skill') fs.renameSync(stage, file);
+      if (definition) fs.renameSync(stage, file);
       else fs.linkSync(stage, file);
       installed = true;
-      if (kind !== 'skill') fs.unlinkSync(stage);
+      if (!definition) fs.unlinkSync(stage);
     }
     result = capture(dir, kind, name);
     fail(fingerprint(result) === fingerprint(after), 'Published resource changed before verification.', 'PORTABLE_DRIFT');
@@ -139,9 +141,10 @@ function loadReceipt(dir, id) {
   for (const { kind, name, before } of batch.entries) {
     fail(validResource(kind, name), 'Invalid import receipt resource.', 'IMPORT_RECEIPT');
     if (!before) continue;
-    if (kind === 'skill') {
-      validateSkill(name, before);
-      for (const [relative, mode] of Object.entries(before['SKILL.md'].directories ?? {})) {
+    const definition = packageDefinition(kind);
+    if (definition) {
+      validatePackage(kind, name, before);
+      for (const [relative, mode] of Object.entries(before[definition].directories ?? {})) {
         fail(Number.isInteger(mode) && mode >= 0 && mode <= 0o777 && !(mode & 0o022) &&
           (relative === '' || safeMember(relative) && Object.keys(before).some(file => file.startsWith(relative + '/'))),
         'Invalid directory mode or backup path.');

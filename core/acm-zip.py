@@ -24,6 +24,7 @@ def unpack(buffer):
             mode = item.external_attr >> 16
             if (name != item.filename or not name.isascii() or folded in names or
                     item.is_dir() or stat.S_IFMT(mode) not in (0, stat.S_IFREG) or
+                    mode & (stat.S_ISUID | stat.S_ISGID | stat.S_ISVTX) or
                     item.flag_bits & 1 or item.file_size > MAX_FILE or
                     item.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)):
                 raise ValueError("invalid archive member")

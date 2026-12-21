@@ -226,7 +226,7 @@ test('rejects hostile archive members, sensitive files, symlink targets and sour
 });
 
 function boundLocations(f, d, sources = {}) {
-  const roots = Object.fromEntries(['rules', 'instructions', 'workflows', 'mcp', 'subagents']
+  const roots = Object.fromEntries(['rules', 'instructions', 'workflows', 'mcp', 'subagents', 'hooks']
     .map(kind => [kind, path.join(d.home, 'portable-documents', kind + '-files')]));
   const section = (label, values) => `[${label}]\n` + Object.entries(values)
     .map(([key, p]) => `${key} = ${JSON.stringify(p)}\n`).join('');
@@ -329,7 +329,7 @@ test('forces eligible mixed conflicts, preserves later edits and requires a loca
   receiver.nativeUnchanged();
 });
 
-test('checks MCP program separately without executing it and reports an unportable Hook independently', supported, t => {
+test('checks MCP program separately without executing it and reports missing Hook files independently', supported, t => {
   const f = fixture(t), bin = path.join(f.root, 'isolated-bin');
   const seed = f.device('stdio-seed', bin + ':/usr/bin:/bin'), receiver = f.device('stdio-receiver', bin + ':/usr/bin:/bin');
   const from = boundLocations(f, seed), to = boundLocations(f, receiver);
@@ -346,7 +346,7 @@ test('checks MCP program separately without executing it and reports an unportab
   assert.equal(report.incomplete[0].missing[0].reason, 'missing-mcp-executable');
 
   const hook = f.put(path.join(f.root, 'hook.toml'), '[hooks]\nenabled=["local_hook"]\n');
-  assert.equal(receiver.incomplete('apply', '--source', hook, ...to.args)[0].reason, 'hook-needs-portable-registration-and-dependencies');
+  assert.equal(receiver.incomplete('apply', '--source', hook, ...to.args)[0].reason, 'missing');
   const program = f.put(path.join(bin, 'acm-fixture-missing-program'), '#!/bin/sh\nprintf ran > "$HOME/mcp-ran"\n');
   fs.chmodSync(program, 0o700);
   assert.equal(seed.run('check', 'wire', ...from.args).status, 'ready');
@@ -387,4 +387,171 @@ test('rejects private and active targets, path-escaping document dependencies an
   assert.equal(fs.existsSync(path.join(project, 'docs/AGENTS.md')), false);
   assert.equal(receiver.text('list', '--names'), '');
   receiver.nativeUnchanged();
+});
+
+const hookId = 'start_notice';
+const hookDefinitionFile = 'hooks/hooks.json';
+const hookScriptFile = `scripts/${hookId}.sh`;
+const hookInputFile = 'data/start-message.json';
+const hookFiles = [hookDefinitionFile, hookScriptFile, hookInputFile];
+const pluginRoot = '${PLUGIN_ROOT}';
+
+function hookFixture(f, root, message = 'A synthetic startup notice.') {
+  const base = path.join(root, hookId);
+  const definition = {
+    description: 'One startup notice.',
+    hooks: { SessionStart: [{ matcher: '^startup$', hooks: [{
+      type: 'command', command: `/bin/sh "${pluginRoot}/${hookScriptFile}"`, timeout: 4,
+    }] }] },
+  };
+  f.put(path.join(base, hookDefinitionFile), JSON.stringify(definition, null, 2) + '\n');
+  const script = f.put(path.join(base, hookScriptFile), `#!/bin/sh\nIFS= read -r payload < "${pluginRoot}/${hookInputFile}" || exit 1\nprintf '%s\\n' "$payload"\n`);
+  fs.chmodSync(script, 0o700);
+  f.put(path.join(base, hookInputFile), JSON.stringify({ systemMessage: message }) + '\n');
+  return base;
+}
+
+function nativeHookSentinels(f, d) {
+  const files = [
+    [path.join(d.home, '.codex/hooks.json'), '{"description":"Independent native hook sentinel","hooks":{}}\n'],
+    [path.join(d.home, '.codex/local.config.toml'), '[hooks.state."independent:session_start:0:0"]\nenabled = false\ntrusted_hash = "fixture-only"\n'],
+    [path.join(d.home, '.codex/config.toml'), 'approval_policy = "on-request"\nsandbox_mode = "workspace-write"\n'],
+  ];
+  for (const [name, contents] of files) f.put(name, contents);
+  return () => {
+    for (const [name, contents] of files) assert.equal(fs.readFileSync(name, 'utf8'), contents);
+    assert.equal(fs.readFileSync(path.join(d.home, '.codex/auth.json'), 'utf8'), 'PRIVATE_AUTH_SENTINEL\n');
+    assert.equal(fs.readFileSync(path.join(d.home, '.config/acm/device.toml'), 'utf8'), 'DEVICE_GATE_SENTINEL\n');
+    assert.deepEqual(fs.readdirSync(path.join(d.home, '.codex')).sort(), ['auth.json', 'config.toml', 'hooks.json', 'local.config.toml']);
+  };
+}
+
+function prepareHookTransfer(f) {
+  const origin = f.device('hook-origin'), root = path.join(f.root, 'reviewed-source');
+  const original = hookFixture(f, root);
+  const from = boundLocations(f, origin, { hooks: root });
+  const source = f.put(path.join(f.root, 'hook-notice.toml'), `[hooks]\nenabled = ["${hookId}"]\n`);
+  return { origin, original, from, source };
+}
+
+test('Hook material retains native definition, exact dependency bytes and mode across clean HOME roots', supported, t => {
+  const f = fixture(t), { origin, original, from, source } = prepareHookTransfer(f), receiver = f.device('hook-receiver');
+  const to = boundLocations(f, receiver);
+  const verifySource = nativeHookSentinels(f, origin), verifyReceiver = nativeHookSentinels(f, receiver);
+  assert.equal(origin.run('apply', '--source', source, ...from.args).status, 'applied');
+  assert.deepEqual(origin.run('check', 'hook-notice', ...from.args), {
+    name: 'hook-notice', status: 'ready', missing: [], nativeHookRegistration: 'not-checked',
+  });
+  const renamed = path.join(f.root, 'saved-hook-input.json');
+  const installedFrom = path.join(from.roots.hooks, hookId, hookInputFile);
+  fs.renameSync(installedFrom, renamed);
+  assert.deepEqual(origin.incomplete('check', 'hook-notice', ...from.args), [{
+    kind: 'hooks', name: hookId, reason: 'hook-dependency', detail: `Hook requires ${hookInputFile}.`,
+  }]);
+  assert.equal(origin.incomplete('export', '--output', f.archive, ...from.args).length, 1);
+  assert.equal(fs.existsSync(f.archive), false);
+  fs.renameSync(renamed, installedFrom);
+  assert.equal(origin.run('export', '--output', f.archive, ...from.args).files, 5);
+  const imported = receiver.run('import', '--source', f.archive, ...to.args);
+  assert.deepEqual(imported.incomplete, []);
+  assert.equal(receiver.run('check', 'hook-notice', ...to.args).nativeHookRegistration, 'not-checked');
+  const installedTo = path.join(to.roots.hooks, hookId);
+  for (const file of hookFiles) assert.deepEqual(fs.readFileSync(path.join(original, file)), fs.readFileSync(path.join(installedTo, file)));
+  assert.equal(fs.statSync(path.join(installedTo, hookScriptFile)).mode & 0o777, 0o700);
+  assert.equal(fs.statSync(path.join(installedTo, hookInputFile)).mode & 0o777, 0o600);
+  const successor = f.put(path.join(f.root, 'successor.toml'), `[hooks]\nenabled = ["${hookId}"]\n`);
+  receiver.run('apply', '--source', successor, ...to.args);
+  assert.equal(receiver.run('undo-import', imported.id, ...to.args).results.find(row => row.kind === 'hooks').status, 'shared-kept');
+  receiver.run('remove', 'successor');
+  assert.deepEqual(receiver.run('undo-import', imported.id, ...to.args).results.find(row => row.kind === 'hooks'),
+    { kind: 'hooks', name: hookId, status: 'removed' });
+  assert.equal(fs.existsSync(installedTo), false);
+  verifySource();
+  verifyReceiver();
+});
+
+test('Hook conflicts skip or overwrite the entire verified bundle and undo restores prior modes', supported, t => {
+  const f = fixture(t), { origin, from, source } = prepareHookTransfer(f), receiver = f.device('hook-target');
+  const to = boundLocations(f, receiver), verifyNative = nativeHookSentinels(f, receiver);
+  origin.run('apply', '--source', source, ...from.args);
+  origin.run('export', '--output', f.archive, ...from.args);
+  const old = hookFixture(f, to.roots.hooks, 'Locally reviewed original.');
+  fs.chmodSync(path.join(old, hookInputFile), 0o640);
+  fs.chmodSync(path.join(old, hookScriptFile), 0o750);
+  const ordinary = receiver.run('import', '--source', f.archive, ...to.args);
+  assert.equal(ordinary.results.find(row => row.kind === 'hooks').reason, 'conflict');
+  assert.equal(receiver.text('list', '--names'), '');
+  assert.match(fs.readFileSync(path.join(old, hookInputFile), 'utf8'), /Locally reviewed original/);
+
+  const forced = receiver.run('import', '--source', f.archive, '-f', ...to.args);
+  assert.equal(forced.results.find(row => row.kind === 'hooks').action, 'overwritten');
+  assert.equal(receiver.text('list', '--names'), 'hook-notice\n');
+  assert.match(fs.readFileSync(path.join(old, hookInputFile), 'utf8'), /synthetic startup notice/);
+  assert.equal(receiver.invoke('undo-import', forced.id).status, 2);
+  assert.equal(receiver.text('list', '--names'), 'hook-notice\n');
+  const result = receiver.run('undo-import', forced.id, ...to.args);
+  assert.equal(result.results.find(row => row.kind === 'hooks').status, 'restored');
+  assert.deepEqual(receiver.run('undo-import', forced.id, ...to.args), result);
+  assert.match(fs.readFileSync(path.join(old, hookInputFile), 'utf8'), /Locally reviewed original/);
+  assert.equal(fs.statSync(path.join(old, hookInputFile)).mode & 0o777, 0o640);
+  assert.equal(fs.statSync(path.join(old, hookScriptFile)).mode & 0o777, 0o750);
+  const again = receiver.run('import', '--source', f.archive, '-f', ...to.args);
+  fs.writeFileSync(path.join(old, hookInputFile), '{"systemMessage":"User changed this after import."}\n');
+  assert.equal(receiver.run('undo-import', again.id, ...to.args).results.find(row => row.kind === 'hooks').status, 'changed-kept');
+  verifyNative();
+});
+
+test('refuses unknown Hook behavior, file overrides, implicit trust and packaging from a native plugin tree', supported, t => {
+  const f = fixture(t), { origin, original, from, source } = prepareHookTransfer(f), receiver = f.device('hook-protected');
+  const to = boundLocations(f, receiver), verifyNative = nativeHookSentinels(f, receiver);
+  const script = path.join(original, hookScriptFile);
+  const good = fs.readFileSync(script, 'utf8');
+  fs.writeFileSync(script, good.replace('data/start-message.json', '../external-message.json'));
+  assert.equal(origin.incomplete('apply', '--source', source, ...from.args)[0].reason, 'invalid-definition');
+  fs.writeFileSync(script, good);
+  const definition = path.join(original, hookDefinitionFile);
+  const definitionBytes = fs.readFileSync(definition, 'utf8');
+  const repeated = definitionBytes.replace('"type": "command",', '"type": "command", "type": "command",');
+  assert.notEqual(repeated, definitionBytes);
+  fs.writeFileSync(definition, repeated);
+  assert.equal(origin.incomplete('apply', '--source', source, ...from.args)[0].reason, 'unsafe-local-resource');
+  fs.writeFileSync(definition, definitionBytes);
+
+  const input = path.join(original, hookInputFile);
+  const actual = path.join(f.root, 'elsewhere.json');
+  fs.renameSync(input, actual);
+  fs.symlinkSync(actual, input);
+  assert.equal(origin.incomplete('apply', '--source', source, ...from.args)[0].reason, 'unsafe-local-resource');
+  fs.unlinkSync(input);
+  fs.renameSync(actual, input);
+  fs.chmodSync(input, 0o660);
+  assert.equal(origin.incomplete('apply', '--source', source, ...from.args)[0].reason, 'unsafe-local-resource');
+  fs.chmodSync(input, 0o600);
+
+  const extra = f.put(path.join(original, 'local-file.txt'), 'Extra unreviewed file.\n');
+  assert.equal(origin.incomplete('apply', '--source', source, ...from.args)[0].reason, 'invalid-definition');
+  fs.renameSync(extra, path.join(f.root, 'saved-extra.txt'));
+  origin.run('apply', '--source', source, ...from.args);
+  origin.run('export', '--output', f.archive, ...from.args);
+  const incompleteZip = path.join(f.root, 'missing-hook-input.zip');
+  const trim = spawnSync('/usr/bin/python3', ['-I', '-c', [
+    'import sys, zipfile',
+    'with zipfile.ZipFile(sys.argv[1]) as archive, zipfile.ZipFile(sys.argv[2], "w") as trimmed:',
+    '    for entry in archive.infolist():',
+    '        if entry.filename != sys.argv[3]:',
+    '            trimmed.writestr(entry, archive.read(entry))',
+  ].join('\n'), f.archive, incompleteZip, `hooks/${hookId}/${hookInputFile}`], { encoding: 'utf8' });
+  assert.equal(trim.status, 0, trim.stderr);
+  fs.chmodSync(incompleteZip, 0o600);
+  const incomplete = receiver.invoke('import', '--source', incompleteZip, '-f', ...to.args);
+  assert.equal(incomplete.status, 2, incomplete.stdout || incomplete.stderr);
+  assert.equal(JSON.parse(incomplete.stderr).error.code, 'HOOK_DEPENDENCY');
+  assert.equal(fs.existsSync(receiver.control), false);
+  assert.equal(fs.existsSync(path.join(receiver.home, '.local/state/acm/imports')), false);
+  f.put(path.join(to.roots.hooks, 'plugin.json'), '{}\n');
+  const result = receiver.run('import', '--source', f.archive, '-f', ...to.args);
+  assert.equal(result.results.find(row => row.kind === 'hooks').reason, 'unsafe-local-resource');
+  assert.equal(receiver.text('list', '--names'), '');
+  assert.equal(fs.existsSync(path.join(to.roots.hooks, hookId)), false);
+  verifyNative();
 });

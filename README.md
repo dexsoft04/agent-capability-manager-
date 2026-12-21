@@ -32,4 +32,4 @@ acm undo-import IMPORT_ID
 acm remove devops
 ```
 
-`apply` 安装指定 TOML，对缺少明确来源的资产报告缺项。Skill 使用 `~/.agents/skills/NAME`。规则、独立指令、Workflow、支持的 MCP 定义和角色可通过本机 `--locations FILE.toml` 搬运；`remove` 只撤本机环境 TOML。可移植范围、冲突处理和撤销见[配置与搬运](docs/deploy.md#配置与搬运)。
+`apply` 安装指定 TOML，对缺少明确来源的资产报告缺项。Skill 使用 `~/.agents/skills/NAME`。规则、独立指令、Workflow、支持的 MCP 定义、角色与受限 Hook 资料可通过本机 `--locations FILE.toml` 搬运；`remove` 只撤本机环境 TOML。可移植范围、冲突处理和撤销见[配置与搬运](docs/deploy.md#配置与搬运)。

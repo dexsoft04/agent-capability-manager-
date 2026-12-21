@@ -3,7 +3,7 @@ import path from 'node:path';
 import { TextDecoder } from 'node:util';
 import { AcmError, isLocalPath, parseUserToml } from './config.mjs';
 import { boundKinds, bytesOf, documentKinds, fail, isBoundAsset, maxBytes, maxFiles, physicalDirectory, readTomlFile,
-  safeMember, stat, validatePayload } from './portable-files.mjs';
+  packageDefinition, safeMember, stat, validatePayload } from './portable-files.mjs';
 
 export function contains(parent, child) {
   const relative = path.relative(parent, child);
@@ -61,6 +61,7 @@ export function entrypoint({ kind, name }) {
     case 'workflows': return { kind, name: name + '/WORKFLOW.md' };
     case 'mcp': return { kind, name: name + '.mcp.toml' };
     case 'subagents': return { kind, name: name + '.toml' };
+    case 'hooks': return { kind, name };
     default: return null;
   }
 }
@@ -191,7 +192,7 @@ export function resolveAsset(reference, read, { checkExecutable = false } = {}) 
       bytes += bytesOf(row).length;
       fail(++files <= maxFiles && bytes <= maxBytes, 'Asset dependency closure exceeds its byte or file limit.', 'ASSET_DEPENDENCY');
     }
-    if (resource.kind === 'skill') return;
+    if (packageDefinition(resource.kind)) return;
     let definition;
     try { definition = inspectBoundAsset(resource.kind, resource.name, choice.files); }
     catch (error) {
@@ -205,6 +206,6 @@ export function resolveAsset(reference, read, { checkExecutable = false } = {}) 
     }
   }
   if (entry && (entry.kind === 'skill' || safeMember(entry.name))) walk(entry);
-  else issue(entry ? 'invalid-portable-path' : 'hook-needs-portable-registration-and-dependencies');
+  else issue(entry ? 'invalid-portable-path' : 'unsupported-portable-type');
   return { resources, missing };
 }

@@ -39,7 +39,7 @@ Install or remove one environment
 Apply validates the common and named TOML, then installs missing Skill
 packages from ./skills/NAME only when --assets explicitly names the source.
 Remove deletes only the local environment TOML. Use --locations FILE.toml
-for explicitly bound document and definition locations. [roots] declares
+for explicitly bound documents, definitions and Hook material. [roots] declares
 this device’s destinations; optional [sources] supplies apply originals.
 
 Move the whole control plane

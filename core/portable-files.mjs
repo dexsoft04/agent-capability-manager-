@@ -3,6 +3,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { AcmError, isId, isLocalPath, isRelative, requireThat } from './config.mjs';
 import { skillSummary } from './skill-summary.mjs';
+import { hookDefinition, hookFileLimit, hookMembers, isHookId } from './portable-hook.mjs';
 
 export const maxFiles = 4096;
 export const maxFile = 8 * 1024 * 1024;
@@ -21,9 +22,10 @@ export const safeMember = name => isRelative(name) && name.split('/').every(part
   !['node_modules', '__pycache__'].includes(part.toLowerCase()));
 export const documentKinds = ['rules', 'instructions', 'workflows'];
 export const definitionKinds = ['mcp', 'subagents'];
-export const boundKinds = [...documentKinds, ...definitionKinds];
+export const boundKinds = [...documentKinds, ...definitionKinds, 'hooks'];
 export const isBoundAsset = (kind, name) => safeMember(name) && (documentKinds.includes(kind) ? name.endsWith('.md') :
   kind === 'mcp' ? /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}\.mcp\.toml$/.test(name) :
+    kind === 'hooks' ? isHookId(name) :
     kind === 'subagents' && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}\.toml$/.test(name));
 export const validResource = (kind, name) => kind === 'common' ? name === 'common' :
   ['profile', 'skill'].includes(kind) ? isId(name) : isBoundAsset(kind, name);
@@ -160,9 +162,57 @@ export function readSkill(dir, id) {
   return files;
 }
 
+export const packageDefinition = kind => kind === 'skill' ? 'SKILL.md' : kind === 'hooks' ? hookDefinition : undefined;
+
+export function validatePackage(kind, id, files) {
+  if (kind === 'skill') return validateSkill(id, files);
+  const names = hookMembers(id, name => {
+    const row = files[name];
+    if (row) {
+      fail(safeMember(name), 'Invalid Hook member path.');
+      validatePayload(row);
+    }
+    return row;
+  });
+  fail(Object.keys(files).length === names.length, 'Hook bundle contains undeclared material.', 'HOOK_DEFINITION');
+}
+
+function readHook(dir, id) {
+  physicalDirectory(path.dirname(dir));
+  if (!stat(dir)) return null;
+  physicalDirectory(dir);
+  const files = Object.create(null);
+  const names = hookMembers(id, name => {
+    fail(safeMember(name), 'Invalid Hook member path.');
+    const row = readFile(path.join(dir, name), hookFileLimit);
+    if (row) {
+      fail(!(row.stamp[4] & 0o7000), 'Hook material cannot use special permission bits.');
+      validatePayload(row);
+      files[name] = row;
+    }
+    return row;
+  });
+  const directories = { '': stat(dir).mode & 0o777 };
+  const folders = names.map(name => path.posix.dirname(name)).sort();
+  fail(JSON.stringify(fs.readdirSync(dir).sort()) === JSON.stringify(folders),
+    'Hook bundle contains undeclared files or directories.', 'HOOK_DEFINITION');
+  for (const name of names) {
+    const folder = path.posix.dirname(name);
+    const localFolder = path.join(dir, folder);
+    physicalDirectory(localFolder);
+    const children = fs.readdirSync(localFolder);
+    fail(children.length === 1 && children[0] === path.posix.basename(name),
+      'Hook bundle contains undeclared files or directories.', 'HOOK_DEFINITION');
+    directories[folder] = stat(localFolder).mode & 0o777;
+  }
+  files[hookDefinition].directories = directories;
+  return files;
+}
+
 export function capture(dir, kind, name) {
   const target = resourcePath(dir, kind, name);
   if (kind === 'skill') return readSkill(target, name);
+  if (kind === 'hooks') return readHook(target, name);
   const entry = documentKinds.includes(kind) ? readLocalFile(target, 512 * 1024) : readTomlFile(target);
   if (entry && isBoundAsset(kind, name)) {
     validatePayload(entry);
@@ -182,8 +232,12 @@ export function resourcePath(dir, kind, name) {
       const cwdFromRoot = path.relative(root, process.cwd());
       fail(cwdFromRoot === '..' || cwdFromRoot.startsWith('..' + path.sep) || path.isAbsolute(cwdFromRoot),
         'Use a document or definition destination outside the current workspace.', 'PORTABLE_LOCATION_UNSAFE');
-      for (let folder = path.dirname(file); folder !== path.dirname(folder); folder = path.dirname(folder)) {
+      for (let folder = kind === 'hooks' ? file : path.dirname(file); folder !== path.dirname(folder); folder = path.dirname(folder)) {
         fail(!stat(path.join(folder, '.git')), 'Asset placement inside a Git worktree is blocked.', 'PORTABLE_LOCATION_UNSAFE');
+        if (kind === 'hooks') {
+          fail(!['.codex-plugin', '.claude-plugin', 'plugin.json'].some(marker => stat(path.join(folder, marker))),
+            'Hook placement inside a plugin tree is blocked.', 'PORTABLE_LOCATION_UNSAFE');
+        }
       }
     }
     return file;
@@ -207,8 +261,9 @@ export function resourceSnapshot(dir, kind, name) {
   catch (error) {
     if (error instanceof AcmError || ['EACCES', 'EPERM', 'ENOTDIR', 'ELOOP'].includes(error.code)) {
       if (error.code === 'SKILL_DEPENDENCY') return { unsafe: 'skill-dependency', detail: error.message };
+      if (error.code === 'HOOK_DEPENDENCY') return { unsafe: 'hook-dependency', detail: error.message };
       if (error.code === 'PORTABLE_LOCATION') return { unsafe: 'no-verified-portable-location' };
-      return { unsafe: error.code === 'SKILL_DEFINITION' ? 'invalid-definition' : 'unsafe-local-resource' };
+      return { unsafe: ['SKILL_DEFINITION', 'HOOK_DEFINITION'].includes(error.code) ? 'invalid-definition' : 'unsafe-local-resource' };
     }
     throw error;
   }

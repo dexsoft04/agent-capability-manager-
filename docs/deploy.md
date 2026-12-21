@@ -40,6 +40,7 @@ instructions = "/home/alice/material/instructions"
 workflows = "/home/alice/material/workflows"
 mcp = "/home/alice/material/service-definitions"
 subagents = "/home/alice/material/role-definitions"
+hooks = "/home/alice/material/hook-material"
 
 # 可选，只供 apply 读取原件
 [sources]
@@ -62,11 +63,51 @@ acm undo-import IMPORT_ID --locations ./receiving-locations.toml
 | Workflow | `NAME/WORKFLOW.md` 及同工作流目录内的静态 Markdown 链接目标。普通内联链接和引用定义可带入 Markdown 资料，循环引用去重；越界路径、非 Markdown 本地依赖或缺文件会阻断导出。参与者仍须在环境中分别声明。 |
 | MCP | `NAME.mcp.toml` 使用原生 `[mcp_servers.NAME]` 的单服务格式。支持无认证参数的 HTTPS URL，或无参数的裸 stdio 程序名与环境变量名称；可带工具限制及超时。禁止内联凭据、机器路径、参数式外部脚本与包内二进制。 `check` 单列缺失的本机程序，检查和导入均不执行该程序或连接服务。 |
 | 角色 | 与 ID 匹配的独立 `NAME.toml`，保存描述、内联指令、模型字段及明确的只读或工作区写入沙箱值。 |
-| Hook | 继续报告缺少可移植的注册/依赖合同。现有原生 Hook 配置的事件、匹配器、机器命令路径、信任与脚本依赖不能从 Hook ID 安全重建。 |
+| Hook | 显式 `[roots].hooks` 下的同名资料目录。限 Codex 0.179.0 原生插件 Hook 的单个 startup 通知，搬运原生 JSON、受限 POSIX 脚本与其唯一文件依赖。 |
+
+### Hook 资料子集
+
+在隔离资料目录使用 `[roots].hooks`，可选 `[sources].hooks` 与其他类型一样提供 `apply` 原件。选中的 Hook ID 对应一个资料目录。以 `start_notice` 为例，目录只含这些文件：
+
+```text
+start_notice/
+  hooks/hooks.json
+  scripts/start_notice.sh
+  data/start-message.json
+```
+
+`hooks/hooks.json` 使用原生结构：
+
+```json
+{
+  "hooks": {
+    "SessionStart": [{
+      "matcher": "^startup$",
+      "hooks": [{
+        "type": "command",
+        "command": "/bin/sh \"${PLUGIN_ROOT}/scripts/start_notice.sh\"",
+        "timeout": 4
+      }]
+    }]
+  }
+}
+```
+
+脚本限制为以下内容。数据文件名可改为包内另一小写连字符 JSON 名称，同时改脚本中的唯一引用。数据文件只有一行形如 `{"systemMessage":"Startup notice."}` 的 JSON 对象，并以换行结尾。
+
+```sh
+#!/bin/sh
+IFS= read -r payload < "${PLUGIN_ROOT}/data/start-message.json" || exit 1
+printf '%s\n' "$payload"
+```
+
+读取单一包内依赖与输出通知均由脚本字面结构核对。其他事件、任意命令、额外文件、动态依赖、原生注册及授信资料超出此子集。ZIP 保留原始定义和内容，以及脚本可执行标志。导入只向显式绑定的独立资料根写文件，拒绝原生状态目录和含已知插件清单的目录。`check` 的 `nativeHookRegistration: not-checked` 表示就绪结果只覆盖资料。此流程不会安装插件、改写命令路径、接入会话、注册 Hook 或授信。
+
+Codex 0.179.0 的插件 Hook 来源单独提供 `PLUGIN_ROOT`，并将原生信任与定义及插件内容关联。普通 Hook 的命令使用会话工作目录，直接复用相对路径无法表明脚本依赖于哪套资料。参见 [0.179.0 Hook 发现](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/hooks/src/engine/discovery.rs)、[命令运行](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/hooks/src/engine/command_runner.rs)与[原生 Hook 文档](https://learn.chatgpt.com/docs/hooks)。
 
 各接收位置必须独立、无重叠、可校验，写入拒绝原生状态、敏感目录、当前工作位置和 Git 工作树。规则及定义放在操作者指定的独立资料目录，既有原生配置、发现入口、注册与审批由原 owner 维护。导出只检查可移植文件闭包；缺少目标本机程序会在导入和 `check` 单列，尚不可用的环境不发布。软件程序本体、认证、动态脚本依赖均由设备自行配置。
 
-普通导入报告内容冲突并继续处理其他项。`-f` 可覆盖可验证的 ACM TOML 和标准位置的同名 Skill 包。依赖缺失或公共选择冲突的环境在报告中列出，导入不会为它写入新环境 TOML。账户、凭证、会话、审批和原生记忆均不在 ZIP。拒绝非文件归档项、重复或非法路径、无法确认的本机目标和可识别的私有文件。包内素材仍应由操作者审阅。
+普通导入报告内容冲突并继续处理其他项。`-f` 可覆盖可验证的 ACM TOML、同名 Skill 包或已绑定的资料与定义。依赖缺失或公共选择冲突的环境在报告中列出，导入不会为它写入新环境 TOML。账户、凭证、会话、审批和原生记忆均不在 ZIP。拒绝非文件归档项、重复或非法路径、无法确认的本机目标和可识别的私有文件。包内素材仍应由操作者审阅。
 
 编号、备份与撤回结果在 `$XDG_STATE_HOME/acm/imports`，缺省为 `~/.local/state/acm/imports`。撤回只处理本批新增和覆盖，对保留的环境引用、后续编辑和中断时无法确认的资源留出保护；可再次运行相同编号。涉及绑定资产时，撤回须提供导入时相同的本机目标目录；绑定变化会在改动任何资料前拒绝。系统强停可能留下写锁或暂存文件，收据标注可辨认的执行状态。跨文件断电恢复及无人工介入的强停恢复未验证。
 

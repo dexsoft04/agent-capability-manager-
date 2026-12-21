@@ -607,14 +607,22 @@ export function encodeToml(data) {
   return `${lines.join('\n').trim()}\n`;
 }
 
+export function parseConfigJson(text, label) {
+  try {
+    const parsed = JSON.parse(text);
+    rejectDuplicateKeys(text, label);
+    return parsed;
+  } catch (error) {
+    if (error instanceof AcmError) throw error;
+    throw new AcmError('CONFIG', `无法读取有效的 ${label} JSON 文件`);
+  }
+}
+
 export function readConfig(file, label) {
   try {
     const st = fs.statSync(file);
     requireThat(st.isFile() && st.size <= 256 * 1024, `${label} 必须是小型 JSON 文件`);
-    const text = fs.readFileSync(file, 'utf8');
-    const parsed = JSON.parse(text);
-    rejectDuplicateKeys(text, label);
-    return parsed;
+    return parseConfigJson(fs.readFileSync(file, 'utf8'), label);
   } catch (error) {
     if (error instanceof AcmError) throw error;
     throw new AcmError('CONFIG', `无法读取有效的 ${label} JSON 文件`);

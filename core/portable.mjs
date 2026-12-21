@@ -8,7 +8,8 @@ import { isId, isLocalPath, parseUserToml } from './config.mjs';
 import { pythonCommand } from './host.mjs';
 import { publishImport, replace, undoImport, withDeviceLock } from './portable-batch.mjs';
 import { bytesOf, capture, fail, fingerprint, maxBytes, maxFiles, physicalDirectory,
-  readLocalFile, readSkill, readTomlFile, isBoundAsset, resourceSnapshot, safeMember, stat, validatePayload, validateSkill } from './portable-files.mjs';
+  packageDefinition, readLocalFile, readSkill, readTomlFile, isBoundAsset, resourceSnapshot, safeMember, stat,
+  validatePackage, validatePayload } from './portable-files.mjs';
 import { assetKey, boundedReader, contains, inspectBoundAsset, loadLocations, resolveAsset } from './portable-assets.mjs';
 import { skillSummary } from './skill-summary.mjs';
 
@@ -102,7 +103,8 @@ function checkProfile(dir, name) {
   fail(profile, `Unknown local profile: ${name}.`, 'PORTABLE_CONFIG');
   const selection = required(commonSnapshot(dir).layer, profileLayer(profile, name).layer);
   const { missing } = availability(selection, readPlan(dir));
-  return { name, status: missing.length ? 'incomplete' : 'ready', missing };
+  return { name, status: missing.length ? 'incomplete' : 'ready', missing,
+    ...(selection.some(({ kind }) => kind === 'hooks') && { nativeHookRegistration: 'not-checked' }) };
 }
 
 function describe(dir, opts) {
@@ -237,9 +239,10 @@ function pack(dir, destination) {
   const files = { 'acm/config.toml': common.files[''] }, ids = [];
   for (const profile of profiles) files[`acm/profiles/${profile.name}.toml`] = profile.files[''];
   for (const { kind, name, files: content } of assets.values()) {
-    if (kind === 'skill') {
-      ids.push(name);
-      for (const [child, row] of Object.entries(content)) files[`skills/${name}/${child}`] = row;
+    if (packageDefinition(kind)) {
+      if (kind === 'skill') ids.push(name);
+      const folder = kind === 'skill' ? 'skills' : 'hooks';
+      for (const [child, row] of Object.entries(content)) files[`${folder}/${name}/${child}`] = row;
     } else files[`${kind}/${name}`] = content[''];
   }
   verifyArchiveFiles(files);
@@ -259,7 +262,8 @@ function verifyArchiveFiles(files) {
     const [kind, id, ...rest] = name.split('/');
     const valid = name === 'acm/config.toml' || /^acm\/profiles\/[a-z0-9-]+\.toml$/.test(name) && isId(path.posix.basename(name, '.toml')) ||
       kind === 'skills' && isId(id) && safeMember(rest.join('/')) ||
-      isBoundAsset(kind, [id, ...rest].join('/'));
+      kind === 'hooks' && isBoundAsset(kind, id) && safeMember(rest.join('/')) ||
+      kind !== 'hooks' && isBoundAsset(kind, [id, ...rest].join('/'));
     fail(valid && !names.has(name.toLowerCase()), 'Invalid, private or duplicate ZIP member.', 'PORTABLE_ZIP');
     names.add(name.toLowerCase());
     bytes += validatePayload(row);
@@ -284,9 +288,9 @@ function unpack(source) {
       profiles.set(id, { files, ...profileLayer(files, id) });
     } else {
       const [folder, ...parts] = name.split('/');
-      if (folder === 'skills') {
+      if (folder === 'skills' || folder === 'hooks') {
         const [id, ...trail] = parts;
-        const resource = { kind: 'skill', name: id }, key = assetKey(resource);
+        const resource = { kind: folder === 'skills' ? 'skill' : 'hooks', name: id }, key = assetKey(resource);
         if (!assets.has(key)) assets.set(key, { ...resource, files: Object.create(null) });
         assets.get(key).files[trail.join('/')] = item;
       } else {
@@ -306,7 +310,7 @@ function unpack(source) {
   }
   for (const [key, { kind, name, files }] of assets) {
     fail(referenced.has(key), 'ZIP contains an unreferenced asset.', 'PORTABLE_ZIP');
-    if (kind === 'skill') validateSkill(name, files);
+    if (packageDefinition(kind)) validatePackage(kind, name, files);
   }
   return { common, profiles, assets };
 }
@@ -330,7 +334,7 @@ function importPackage(dir, incoming, force) {
     results.push(result);
   }
   for (const [key, { kind, name, files }] of incoming.assets) {
-    const validate = kind === 'skill' ? undefined : existing => inspectBoundAsset(kind, name, existing);
+    const validate = packageDefinition(kind) ? undefined : existing => inspectBoundAsset(kind, name, existing);
     const decision = decide(kind, name, files, validate);
     offered.set(key, decision.reason ? { unsafe: decision.reason } : { files });
     record(decision);
