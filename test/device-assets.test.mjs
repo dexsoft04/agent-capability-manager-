@@ -52,11 +52,13 @@ function fixture(t) {
     return spawnSync(process.execPath, [cli, ...args], { cwd: work, env: { HOME: home, PATH: '/usr/bin:/bin', ...env },
       encoding: 'utf8', timeout: 16000 });
   }
-  function run(...args) {
+  function text(...args) {
     const out = invoke(args);
     assert.equal(out.status, 0, out.stderr);
-    return JSON.parse(out.stdout);
+    assert.equal(out.stderr, '');
+    return out.stdout;
   }
+  function run(...args) { return JSON.parse(text(...args)); }
   function refuse(...args) {
     const out = invoke(args);
     assert.equal(out.status, 2, out.stdout);
@@ -66,15 +68,58 @@ function fixture(t) {
     for (const [file, bytes] of Object.entries(sentinel)) assert.equal(fs.readFileSync(path.join(home, file), 'utf8'), bytes);
     assert.equal(fs.readFileSync(workRule, 'utf8'), 'workspace stays unchanged');
   }
-  return { root, home, source, work, store, current, shared, alpha, beta, put, src, invoke, run, refuse, nativeUnchanged };
+  return { root, home, source, work, store, current, shared, alpha, beta, put, src, invoke, text, run, refuse, nativeUnchanged };
 }
+
+test('list feeds desc directly on the default and explicit independent TOML sources', supported, t => {
+  const f = fixture(t), { text, run } = f;
+  fs.symlinkSync(path.join(f.source, 'acm'), path.join(f.home, '.agents/acm'));
+  f.src('acm/config.json', '{ "acmProfiles": { "aggregated": {} } }');
+  f.src('acm/profiles/old.json', '{}');
+  f.src('acm/profiles/broken.toml', 'invalid TOML fixture');
+
+  const defaultList = text('list');
+  assert.equal(defaultList, 'alpha\nbeta\ndefault\n');
+  const name = defaultList.split('\n')[0];
+  const desc = text('desc', name);
+  assert.equal(desc.split('\n')[0], name);
+  assert.match(desc, /AGENTS\.md（公共层）/);
+  assert.match(desc, /\nSkill\n  a（环境专属，显式调用）/);
+  assert.match(desc, /alpha\.md（环境专属）/);
+  assert.doesNotMatch(desc, /inspect|reviewer|PRIVATE_FIXTURE_TEXT|synthetic-auth/);
+  assert.equal(text('describe', name), desc);
+  assert.equal(run('desc', name, '--json').name, name);
+  assert.equal(run('list', '--json').profiles.find(row => row.name === 'broken').issue, 'CONFIG_TOML');
+
+  const other = path.join(f.root, 'alternate');
+  f.put(other, 'acm/config.toml', 'version=2\n[rules]\nfile="AGENTS.override.md"\n');
+  f.put(other, 'acm/profiles/check.toml', '[mcp]\nenabled=["read-only"]\n');
+  f.put(other, 'acm/profiles/independent.toml', '[mcp]\nenabled=["other-tool"]\n');
+  const selected = ['--source', other];
+  const explicit = text('list', ...selected);
+  assert.equal(explicit, 'check\nindependent\n');
+  const named = explicit.split('\n')[0];
+  const detail = text('desc', named, ...selected);
+  assert.match(detail, /AGENTS\.override\.md（公共层）/);
+  assert.match(detail, /read-only（环境专属，启用）/);
+  assert.doesNotMatch(detail, /other-tool|alpha\.md/);
+  assert.match(f.refuse('desc', 'missing', ...selected).message, /找不到环境「missing」/);
+  assert.match(f.refuse('desc', named).message, /找不到环境「check」/);
+
+  const empty = path.join(f.root, 'empty');
+  f.put(empty, 'acm/config.toml', 'version=2\n');
+  assert.equal(text('list', '--source', empty), '');
+  assert.deepEqual(run('list', '--source', empty, '--json').profiles, []);
+  assert.ok(!fs.existsSync(f.store));
+  f.nativeUnchanged();
+});
 
 test('device CLI browses declarations read-only and deploys the selected inventory', supported, t => {
   const f = fixture(t), { run, current, source, store } = f;
-  assert.deepEqual(run('list', '--source', source).profiles, [
+  assert.deepEqual(run('list', '--source', source, '--json').profiles, [
     { name: 'alpha', deployed: false }, { name: 'beta', deployed: false }, { name: 'default', deployed: false },
   ]);
-  const described = run('describe', 'alpha', '--source', source);
+  const described = run('describe', 'alpha', '--source', source, '--json');
   assert.deepEqual(described.entries.rules, [{ file: 'AGENTS.md', source: 'common' }]);
   assert.deepEqual(described.entries.skills, [{ id: 'a', mode: 'explicit', source: 'profile' }]);
   assert.deepEqual(described.requireNativeHooks, { value: true, sources: ['common'] });
@@ -90,11 +135,11 @@ test('device CLI browses declarations read-only and deploys the selected invento
   const first = fs.readlinkSync(current);
   assert.equal(run('apply', '--profile', 'alpha').status, 'unchanged');
   assert.equal(fs.readlinkSync(current), first);
-  assert.equal(run('list').profiles[0].deployed, true);
+  assert.equal(run('list', '--json').profiles[0].deployed, true);
   const unmanaged = path.join(current, 'temporary-unmanaged.md');
   fs.writeFileSync(unmanaged, 'private local content');
-  assert.equal(run('list').profiles[0].deployed, true);
-  assert.deepEqual(run('describe', 'alpha'), described);
+  assert.equal(run('list', '--json').profiles[0].deployed, true);
+  assert.deepEqual(run('describe', 'alpha', '--json'), described);
   fs.unlinkSync(unmanaged);
   assert.equal(run('apply', '--profile', 'beta').status, 'applied');
   assert.equal(fs.readFileSync(path.join(current, 'mcp/inspect/config.toml'), 'utf8'), 'fixture, never executed');
@@ -142,8 +187,10 @@ test('reconcile repairs byte, missing-file and mode drift and honors selective o
   assert.equal(fs.existsSync(f.alpha), true);
   assert.equal(fs.existsSync(path.join(source, 'instructions/alpha.md')), true);
   fs.unlinkSync(f.alpha);
+  assert.equal(f.text('list'), 'beta\ndefault\n');
+  assert.deepEqual(run('list', '--json').undeclaredDeployments, ['alpha']);
   assert.deepEqual(run('apply').profiles, []);
-  assert.deepEqual(run('list').undeclaredDeployments, []);
+  assert.deepEqual(run('list', '--json').undeclaredDeployments, []);
   assert.equal(f.refuse('remove').code, 'INVALID');
   f.nativeUnchanged();
 });

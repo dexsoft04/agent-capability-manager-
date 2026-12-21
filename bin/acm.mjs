@@ -17,8 +17,11 @@ const usage = `Agent Capability Manager
   acm --profile NAME -- codex [-p NATIVE_PROFILE]
 
 浏览能力
-  acm list [--source LOCAL_DIR]
-  acm describe NAME [--source LOCAL_DIR]
+  acm list [--source LOCAL_DIR] [--json]
+  acm desc NAME [--source LOCAL_DIR] [--json]
+
+  先运行 acm list，再用返回的名称查看详情，例如 acm desc notebook。
+  describe 是 desc 的兼容别名。
 
 安装或更新本机库存
   acm preview --device-sync [--profile NAME] [--source LOCAL_DIR]
@@ -68,9 +71,10 @@ function parse([action, ...args]) {
   return { action, opts, prompt };
 }
 function parseDeviceEntry([action, ...args]) {
+  if (action === 'desc') action = 'describe';
   if (action === 'preview') args = args.filter(arg => arg !== '--device-sync');
   const allowed = {
-    list: ['source'], describe: ['source'], preview: ['source', 'profile'],
+    list: ['source', 'json'], describe: ['source', 'json'], preview: ['source', 'profile'],
     apply: ['source', 'profile'], remove: ['dry-run'],
   }[action];
   const opts = {};
@@ -84,6 +88,7 @@ function parseDeviceEntry([action, ...args]) {
     requireThat(token.startsWith('--') && allowed.includes(key) && !Object.hasOwn(opts, key),
       '设备同步不接受旧会话选择参数或重复选项');
     if (key === 'dry-run') opts.dryRun = true;
+    else if (key === 'json') opts.json = true;
     else {
       requireThat(args.length && args[0] && !args[0].startsWith('-'), `--${key} 缺少参数`);
       opts[key] = args.shift();
@@ -94,7 +99,7 @@ function parseDeviceEntry([action, ...args]) {
 
 function parseEntry(args) {
   const [action, ...rest] = args;
-  if (['list', 'describe', 'remove'].includes(action) ||
+  if (['list', 'desc', 'describe', 'remove'].includes(action) ||
       (action === 'preview' && rest.includes('--device-sync')) ||
       (action === 'apply' && (!rest.length || rest.includes('--profile') || rest.includes('--source')))) {
     requireThat(rest.filter(token => token === '--device-sync').length <= 1, '--device-sync 不能重复');
@@ -118,11 +123,42 @@ function parseEntry(args) {
   return { ...parse(['run', ...normalized, '--engine', engine]), agentArgv: args.slice(boundary + 2) };
 }
 const output = (data) => console.log(JSON.stringify(data, null, 2));
+const capabilityLabels = {
+  rules: '规则', instructions: '指令', skills: 'Skill', workflows: 'Workflow',
+  subagents: '角色', mcp: 'MCP', hooks: 'Hook',
+};
+const modeLabels = { visible: '可见', explicit: '显式调用', enabled: '启用', disabled: '禁用' };
+const sourceLabel = source => source === 'common' ? '公共层' : '环境专属';
+
+function outputDevice(action, opts) {
+  const result = deviceAssets(action, opts);
+  if (opts.json) return output(result);
+  if (action === 'list') {
+    for (const { name, issue } of result.profiles) if (!issue) console.log(name);
+    return;
+  }
+  if (action !== 'describe') return output(result);
+
+  const lines = [result.name];
+  for (const [kind, entries] of Object.entries(result.entries)) {
+    const rows = entries.map(({ id, file, mode, source }) => {
+      const detail = [sourceLabel(source), ...(mode ? [modeLabels[mode]] : [])];
+      return `  ${id ?? file}（${detail.join('，')}）`;
+    });
+    if (kind === 'hooks' && result.requireNativeHooks.value) {
+      rows.push(`  要求原生 Hook（${result.requireNativeHooks.sources.map(sourceLabel).join('、')}）`);
+    }
+    if (rows.length) lines.push(capabilityLabels[kind], ...rows);
+  }
+  if (lines.length === 1) lines.push('无能力声明。');
+  console.log(lines.join('\n'));
+}
+
 async function main() {
   requireThat(Number(process.versions.node.split('.')[0]) >= 22, '需要 Node.js 22 或更新版本');
   const { action, opts, prompt, agentArgv, deviceAction } = parseEntry(process.argv.slice(2));
   if (action === 'help') return console.log(usage.trimEnd());
-  if (deviceAction) return output(deviceAssets(action, opts));
+  if (deviceAction) return outputDevice(action, opts);
   if (['install', 'update'].includes(action)) return output(distribute(action, opts));
   if (action === 'rollback') return output(new SessionStore().rollback(opts.session));
   const policyPath = opts.policy ? path.resolve(opts.policy) : defaultPolicyPath();

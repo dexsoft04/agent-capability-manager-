@@ -6,11 +6,13 @@
 
 | 意图 | 操作 |
 | --- | --- |
-| 列出配置源中的 Profile 及部署状态 | `acm list [--source LOCAL_DIR]` |
-| 查看有效声明及公共或专属来源 | `acm describe NAME [--source LOCAL_DIR]` |
+| 列出可选环境，每行一个名称 | `acm list [--source LOCAL_DIR] [--json]` |
+| 按类别查看有效声明与来源 | `acm desc NAME [--source LOCAL_DIR] [--json]` |
 | 预览库存的新增、覆盖和移除 | `acm preview --device-sync [--profile NAME] [--source LOCAL_DIR]` |
 | 同步库存 | `acm apply [--profile NAME] [--source LOCAL_DIR]` |
 | 预览或定向移除已选部署 | `acm remove NAME [--dry-run]` |
+
+`list` 与 `desc` 使用同一配置根。先用 `list` 获取名称，再把名称交给 `desc NAME`。空列表没有输出。显式 `list --json` 额外提供部署状态与无效配置诊断，`desc NAME --json` 提供声明结构。两者的输出均只用于读取和展示，配置来源是公共 `config.toml` 与各自的 `profiles/NAME.toml`。`describe NAME` 仍可作为兼容别名。
 
 省略 `--profile` 会同步公共层及本机已部署的 Profile。首次只同步公共层。显式 `--profile NAME` 把该名称加到本机部署集合。配置源已撤回的资产和命名文件会在同步时从该集合及库存移除。更换来源时，一次同步会对照新来源处理整个本机部署集合。收据只记录部署选择和文件归属，后续声明仍从原有的分层 TOML 读取。
 

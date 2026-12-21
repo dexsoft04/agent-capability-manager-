@@ -192,6 +192,8 @@ function declared(file, profile) {
 }
 
 function description(file, name) {
+  check(stat(path.join(path.dirname(file), 'profiles', name + '.toml')),
+    `配置源中找不到环境「${name}」，可用 acm list 查看名称`);
   const { policy, assembly } = declared(file, name);
   const named = policy.acmProfiles[name];
   const entries = {};
@@ -299,6 +301,7 @@ export function deviceAssets(action, opts = {}) {
     const file = local && configFile(local);
     if (action === 'list') {
       const { policy, profileErrors = [] } = loadPolicy(file, { allProfiles: true, listInvalid: true });
+      check(policy.version === 2, '浏览环境使用 version = 2 的 ACM 配置');
       const sameSource = current.receipt?.source === local;
       const active = sameSource ? current.receipt.profiles : [];
       const profiles = Object.keys(policy.acmProfiles ?? {}).map(name => ({ name, deployed: active.includes(name) }));
