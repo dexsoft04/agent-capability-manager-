@@ -16,8 +16,6 @@ export class AcmError extends Error {
 export function requireThat(value, message, code = 'INVALID') {
   if (!value) throw new AcmError(code, message);
 }
-export const isCodexProfile = (value) => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(value);
-export const codexProfileOption = (token) => /^(?:--profile(?:=(.*))?|-p(?:(?:=)?(.+))?)$/.exec(token);
 const profileOverrides = ['defaults', 'platforms', 'codex'];
 const auditOverrides = [...profileOverrides, 'projects', 'roleSkills', 'workspaceSkills'];
 const scopedProfileKeys = ['project', 'roles', 'defaultRole'];
@@ -488,7 +486,7 @@ function rejectDuplicateKeys(text, label) {
   }
 }
 
-export function loadPolicy(file, { profile, allProfiles = true, listInvalid = false } = {}) {
+export function loadPolicy(file, { profile, allProfiles = false, listInvalid = false } = {}) {
   const input = readUserConfig(file, 'policy');
   requireThat(!own(input, 'acmProfiles'), '共享 TOML 不再内联 acmProfiles；请使用同目录 profiles/<id>.toml', 'ACM_PROFILE_SOURCE');
   const raw = validatePolicy(input);

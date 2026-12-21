@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { encodeToml } from '../core/config.mjs';
+import { encodeToml, loadPolicy, resolveSelection } from '../core/config.mjs';
 
 const cli = fileURLToPath(new URL('../bin/acm.mjs', import.meta.url));
 const installer = fileURLToPath(new URL('../scripts/install-acm.mjs', import.meta.url));
@@ -108,6 +108,53 @@ test('assembly v2 merges IDs and uses one controlled native invocation without c
   f.put('home/.agents/skills/alpha/SKILL.md', '---\nname: alpha\ndescription: Updated.\n---\nNew content.\n');
   denied(f.invoke('--profile', 'sample', '--expect', view.digest, '--', 'codex', ...raw), /PREVIEW_DRIFT/);
   assert.notEqual(ok(f.invoke('preview', ...v2)).digest, view.digest);
+});
+
+test('the shared loader ignores sibling profiles and a named layer needs no native engine', unix, t => {
+  const f = fixture(t);
+  const file = f.abs('home/.agents/acm/config.toml');
+  f.put('home/.agents/acm/profiles/unrelated.toml', 'unsupported = true');
+  f.put('home/.agents/acm/profiles/renamed.toml', encodeToml(f.profile));
+  const shared = loadPolicy(file);
+  assert.deepEqual(shared.profileFiles, []);
+  assert.equal(resolveSelection(shared.policy, undefined, {}).assembly.rules, undefined);
+  assert.throws(() => loadPolicy(file, { allProfiles: true }), /无效字段/);
+  const { policy, profileFiles } = loadPolicy(file, { profile: 'renamed' });
+  assert.deepEqual(profileFiles, [f.abs('home/.agents/acm/profiles/renamed.toml')]);
+  const withoutEngine = resolveSelection(policy, undefined, { acmProfile: 'renamed' });
+  const otherEngine = resolveSelection(policy, undefined, { acmProfile: 'renamed', engine: 'pi' });
+  assert.deepEqual(otherEngine.assembly, withoutEngine.assembly);
+  assert.deepEqual(ok(f.invoke('preview', '--acm-profile', 'renamed')).assembly, withoutEngine.assembly);
+  f.device.acmProfiles.renamed = [f.work];
+  f.saveDevice();
+  denied(f.invoke('--profile', 'renamed', '--', 'pi'), /暂无 version = 2 装配适配/);
+});
+
+test('v2 diff compares saved TOML selections independently of generated files', unix, t => {
+  const f = fixture(t);
+  const engine = ['--engine', 'codex'];
+  const named = [...engine, '--acm-profile', 'sample'];
+  const desired = ok(f.invoke('preview', ...named));
+  const initial = ok(f.invoke('diff', ...named)).assembly;
+  assert.deepEqual(initial.mcp, [{ id: 'fixture-server', from: null, to: 'enabled' }]);
+  assert.deepEqual(initial.requireNativeHooks, { from: false, to: true });
+  const session = ok(f.invoke('apply', ...named, '--expect', desired.digest));
+  assert.deepEqual(ok(f.invoke('diff', '--against', session.id, ...named)).assembly, {});
+  const compared = ok(f.invoke('diff', '--against', session.id, ...engine));
+  assert.deepEqual(compared.files, []);
+  assert.deepEqual(compared.assembly, {
+    rules: { from: 'dev/AGENTS.md', to: null },
+    instructions: { from: 'sample.md', to: null },
+    skills: [{ id: 'beta', from: 'disabled', to: 'visible' }],
+    subagents: [{ id: 'fixture_agent', from: 'enabled', to: null }],
+    workflows: [{ id: 'example-flow', from: 'explicit', to: null }],
+  });
+  const manifest = path.join(session.directory, 'acm-manifest.json');
+  const previousFormat = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+  delete previousFormat.assembly;
+  fs.writeFileSync(manifest, JSON.stringify(previousFormat));
+  assert.deepEqual(ok(f.invoke('diff', '--against', session.id, ...engine)).assembly, { previous: 'unrecorded' });
+  assert.equal(ok(f.invoke('rollback', '--session', session.id)).removed, true);
 });
 
 test('missing, colliding, untrusted and unsupported required selections fail closed', unix, t => {

@@ -43,7 +43,7 @@ test('native Codex declarations compose by content and keep authorization extern
   const select = profile => resolveSelection(loadPolicy(file, { profile, allProfiles: false }).policy, undefined, { acmProfile: profile }).codex;
   assert.deepEqual(select(undefined), shared);
   const selected = select('copy');
-  const registry = loadPolicy(file).policy;
+  const registry = loadPolicy(file, { allProfiles: true }).policy;
   assert.deepEqual(resolveSelection(registry, undefined, { acmProfile: 'copy' }).codex, selected);
   assert.deepEqual(selected, select('original'));
   const { documents, summary } = assembleCodex(selected);

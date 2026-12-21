@@ -8,7 +8,7 @@ import { AcmError, isId, isLocalPath, own, requireThat, resolveSelection } from 
 import { adapters, adapterInfo, codexBundled, contamination, generatedConfig, instructionPreview, instructionTargets, probeVersion } from './adapters.mjs';
 import { findSkills, nativePlan } from './native.mjs';
 import { assembleCodex } from './codex-assembly.mjs';
-import { hasAssemblyRequests } from './assembly.mjs';
+import { compareAssembly, hasAssemblyRequests } from './assembly.mjs';
 
 export const hash = (data) => createHash('sha256').update(data).digest('hex');
 const maxFile = 1024 * 1024;
@@ -640,8 +640,11 @@ export function compare(current, desired) {
   const b = new Map(desired.items.map(({ id, mode }) => [id, mode]));
   const h1 = new Map((current?.hooks ?? []).map((hook) => [hook.id, JSON.stringify(hook)]));
   const h2 = new Map((desired.hooks ?? []).map((hook) => [hook.id, JSON.stringify(hook)]));
-  return { previous: current?.digest ?? null, desired: desired.digest, issues: desired.issues,
+  const result = { previous: current?.digest ?? null, desired: desired.digest, issues: desired.issues,
     hooks: [...new Set([...h1.keys(), ...h2.keys()])].sort().filter((id) => h1.get(id) !== h2.get(id)),
     files: keys.filter((key) => before.get(key) !== after.get(key)).map((name) => ({ name, change: !before.has(name) ? 'add' : !after.has(name) ? 'remove' : 'modify' })),
     modes: [...new Set([...a.keys(), ...b.keys()])].sort().filter((id) => a.get(id) !== b.get(id)).map((id) => ({ id, from: a.get(id) ?? null, to: b.get(id) ?? null })) };
+  if (current?.assembly || desired.assembly) result.assembly = current && !current.assembly
+    ? { previous: 'unrecorded' } : compareAssembly(current?.assembly, desired.assembly);
+  return result;
 }

@@ -52,7 +52,8 @@ export class SessionStore {
       }
       const record = { v: 1, id, context: plan.view.context, workspace: plan.view.workspace, digest: plan.view.digest,
         items: plan.view.items.map(({ id: skill, mode }) => ({ id: skill, mode })), hooks: plan.view.hooks,
-        instructions: plan.view.instructions, files: plan.view.files, ...(plan.view.native ? { native: true } : {}) };
+        instructions: plan.view.instructions, files: plan.view.files, ...(plan.view.native ? { native: true } : {}),
+        ...(plan.view.assembly && { assembly: plan.view.assembly }) };
       exclusive(path.join(stage, metadata), `${JSON.stringify(record, null, 2)}\n`);
       this.#check(stage, record);
       failPoint?.();

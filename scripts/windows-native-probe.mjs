@@ -101,9 +101,11 @@ for await (const line of createInterface({input:process.stdin})) {
   console.log(JSON.stringify({id,jsonrpc:'2.0',result}));
 }`);
   put('servers/config.toml', encodeToml({ mcp_servers: { fixture: { command: process.execPath, args: [server] } } }));
-  const { policy } = loadPolicy(policyPath);
-  const plan = (acmProfile, codexProfile) => prepare(policy, device, { workspace: cwd, engine: 'codex', acmProfile, codexProfile },
-    { ambient: env, configRoot: path.dirname(policyPath) });
+  const plan = (acmProfile, codexProfile) => {
+    const { policy } = loadPolicy(policyPath, { profile: acmProfile });
+    return prepare(policy, device, { workspace: cwd, engine: 'codex', acmProfile, codexProfile },
+      { ambient: env, configRoot: path.dirname(policyPath) });
+  };
   for (const id of ['alpha', 'beta', 'demo-flow', 'gamma']) {
     put('library/' + id + '/SKILL.md', '---\nname: ' + id + '\ndescription: Test ' + id + '.\n---\n');
     if (id === 'demo-flow') put('library/demo-flow/agents/openai.yaml', 'policy:\n  allow_implicit_invocation: false\n');

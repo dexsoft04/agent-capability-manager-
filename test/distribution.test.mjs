@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readUserConfig } from '../core/config.mjs';
 
 const cli = fileURLToPath(new URL('../bin/acm.mjs', import.meta.url));
 const windows = process.platform === 'win32';
@@ -81,6 +82,33 @@ test('one local directory installs on two devices without transferring authority
     assert.equal(d.run('preview', '--acm-profile', 'demo').assembly.instructions.file, 'sample.md');
     assert.equal(d.run('update', '--expect', sha256).status, 'unchanged');
     assert.doesNotMatch(fs.readFileSync(result.deviceFile, 'utf8'), /instructionApprovals|allowedWorkspaces|acmProfiles/);
+  }
+});
+
+test('Codex Hook templates bind the exact script named by each TOML command', supported, t => {
+  const { source, put, device } = fixture(t);
+  const scriptConfig = names => names.map(name => '[[hooks.SessionStart]]\n[[hooks.SessionStart.hooks]]\n' +
+    'type="command"\ncommand=\'python3 "__NATIVE_HOOK_SCRIPT__(' + name + ')"\'\n').join('\n');
+  const config = 'hooks/codex/config.toml';
+  put('hooks/personal/check_start.py', '# Test fixture.\n');
+  put('hooks/personal/probes/check_again.py', '# Test fixture.\n');
+  put(config, scriptConfig(['check_start.py', 'probes/check_again.py']));
+  const good = device('exact');
+  const result = good.run('install', '--source', source);
+  const installed = path.dirname(result.policyRoot);
+  const bound = readUserConfig(path.join(installed, 'bindings/hooks/config.toml'), 'hooks');
+  const commands = bound.hooks.SessionStart.map(group => group.hooks[0].command.replaceAll('\\', '/'));
+  const scripts = ['check_start.py', 'probes/check_again.py'];
+  for (const [index, name] of scripts.entries()) assert.ok(commands[index].endsWith(
+    '"' + path.join(installed, 'hooks/personal', name).replaceAll('\\', '/') + '"'));
+  assert.equal(fs.readFileSync(path.join(source, config), 'utf8'), scriptConfig(scripts));
+  assert.equal(good.run('update').status, 'unchanged');
+
+  const invalid = device('invalid');
+  for (const name of ['../check_start.py', 'unlisted.py', '']) {
+    put(config, scriptConfig([name]));
+    invalid.refuse('install', '--source', source);
+    assert.deepEqual(fs.readdirSync(invalid.home), []);
   }
 });
 

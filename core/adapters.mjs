@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { AcmError, codexProfileOption, isCodexProfile, isLocalPath, requireThat, own } from './config.mjs';
+import { AcmError, isLocalPath, requireThat, own } from './config.mjs';
 
 // Pin native versions by host. Test macOS candidates in the native CI matrix.
 function codexVersions(platform) {
@@ -68,10 +68,14 @@ export function makeRuntime(session, engine) {
   for (const name of names) fs.mkdirSync(path.join(session, 'runtime', name), { recursive: true, mode: 0o700 });
 }
 
+function validatePrompt(prompt, code = 'INVALID') {
+  if (prompt !== undefined) requireThat(typeof prompt === 'string' && prompt.trim() && !/^[-@]/.test(prompt) &&
+    !/[\u0000-\u001f\u007f]/.test(prompt) && prompt.length <= 8192, '只接受一个非选项、非 @ 文件的单行 prompt', code);
+}
+
 // Forward positional prompts only. This cannot be used to override control flags or restore a session.
 export function engineArgs(session, engine, items, prompt) {
-  if (prompt !== undefined) requireThat(typeof prompt === 'string' && prompt.trim() && !/^[-@]/.test(prompt) &&
-    !/[\u0000-\u001f\u007f]/.test(prompt) && prompt.length <= 8192, '只接受一个非选项、非 @ 文件的单行 prompt');
+  validatePrompt(prompt);
   const flags = {
     codex: ['--strict-config'],
     pi: ['--no-skills', '--no-extensions', '--no-mcp', '--no-prompt-templates', '--no-themes', '--offline',
@@ -82,14 +86,18 @@ export function engineArgs(session, engine, items, prompt) {
   return [...flags[engine], ...(prompt === undefined ? [] : engine === 'dsh' ? ['--', prompt] : [prompt])];
 }
 
-// Inspect only verified option semantics for the pinned native adapter. Keep the
-// original array intact; unsupported transports/config/privilege switches fail closed.
-export function inspectAgentArgs(engine, args) {
+export const isCodexProfile = (value) => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(value);
+export const codexProfileOption = (token) => /^(?:--profile(?:=(.*))?|-p(?:(?:=)?(.+))?)$/.exec(token);
+
+// Preserve original Codex argv and fail closed on unverified options.
+export function inspectAgentArgs(context, args) {
   const conflict = '原生参数无法证明保留工作区、审批、Hooks 或配置叠加；请在 ACM 外单独使用原生命令';
   requireThat(Array.isArray(args) && args.length <= 256 && args.every(arg => typeof arg === 'string' && !arg.includes('\0')), conflict, 'ENGINE_ARGS');
-  if (engine !== 'codex') {
-    requireThat(!args.length, '此适配器尚未验证原生参数透传；可使用已验证的管理命令', 'ENGINE_ARGS');
-    return undefined;
+  if (context.engine !== 'codex') {
+    requireThat(context.codexProfile === undefined, '原生配置选择与引擎不匹配', 'ENGINE_ARGS');
+    requireThat(args.length <= 1, '此适配器限用一个位置提示，暂不透传原生选项', 'ENGINE_ARGS');
+    validatePrompt(args[0], 'ENGINE_ARGS');
+    return { context, prompt: args[0] };
   }
   let profile, beforeCommand = true;
   const commands = new Set(['agents', 'exec', 'e', 'review', 'login', 'logout', 'mcp', 'plugin', 'app-server', 'remote-control',
@@ -117,7 +125,8 @@ export function inspectAgentArgs(engine, args) {
       requireThat(/^(?:--(?:model|image)=|-[mi])[^-].+$|^(?:--(?:model|image)=|-[mi])[^-]$/.test(arg), conflict, 'ENGINE_ARGS');
     }
   }
-  return profile;
+  requireThat(context.codexProfile === undefined || context.codexProfile === profile, 'Codex 原生配置选择冲突', 'ENGINE_ARGS');
+  return { context: { ...context, codexProfile: profile }, argv: args };
 }
 
 export function executable(device, engine, ambient = process.env) {

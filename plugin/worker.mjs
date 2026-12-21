@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AcmError, codexProfileOption, defaultDevicePath, defaultPolicyPath, engines, isCodexProfile, isId, isLocalPath, loadPolicy, own, readUserConfig, rejectLegacyBot, requireThat, validateDevice } from '../core/config.mjs';
+import { AcmError, defaultDevicePath, defaultPolicyPath, engines, isId, isLocalPath, loadPolicy, own, readUserConfig, rejectLegacyBot, requireThat, validateDevice } from '../core/config.mjs';
+import { codexProfileOption, isCodexProfile } from '../core/adapters.mjs';
 import { availableAcmProfiles, canonicalDirectory, compare, doctor, prepare, requireTrustedConfiguration, verifyPolicyRoot, workspaceForSelection } from '../core/plan.mjs';
 
 const cli = fileURLToPath(new URL('../bin/acm.mjs', import.meta.url));

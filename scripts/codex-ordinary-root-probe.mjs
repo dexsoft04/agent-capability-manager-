@@ -13,7 +13,7 @@ import { SessionStore } from '../core/store.mjs';
 
 // Recreate the committed inventories using generated skills (no original text/settings).
 // Compare native config semantics, not user acceptance; every migration plan stays blocked.
-const { policy } = loadPolicy(fileURLToPath(new URL('../policies/codex-entry-parity/config.toml', import.meta.url)));
+const { policy } = loadPolicy(fileURLToPath(new URL('../policies/codex-entry-parity/config.toml', import.meta.url)), { allProfiles: true });
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'acm-codex-ordinary-'));
 const fence = ['-qq', '-f', '-o', '/dev/null', '-e', 'inject=connect,sendto,sendmsg,sendmmsg,io_uring_setup:error=EPERM'];
 try {

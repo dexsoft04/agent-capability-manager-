@@ -13,7 +13,7 @@ const { nativeLaunchArgs } = await import(pathToFileURL(path.join(acm, 'core/nat
 const { probeVersion } = await import(pathToFileURL(path.join(acm, 'core/adapters.mjs')));
 const { SessionStore } = await import(pathToFileURL(path.join(acm, 'core/store.mjs')));
 const policy = phase === 'before' ? JSON.parse(fs.readFileSync(policyFile, 'utf8')) :
-  (await import(pathToFileURL(path.join(acm, 'core/config.mjs')))).loadPolicy(policyFile).policy;
+  (await import(pathToFileURL(path.join(acm, 'core/config.mjs')))).loadPolicy(policyFile, { allProfiles: true }).policy;
 const attrs = JSON.parse(fs.readFileSync(path.join(fixture, 'fixture.json'), 'utf8'));
 const home = path.join(fixture, 'home'), sourceRoot = path.join(fixture, 'catalog-sources');
 const guidance = path.join(fixture, 'guidance');

@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
-import { AcmError, encodeToml, isCodexProfile, own, readConfig, readUserConfig, requireThat } from '../core/config.mjs';
+import { AcmError, encodeToml, own, readConfig, readUserConfig, requireThat } from '../core/config.mjs';
+import { isCodexProfile } from '../core/adapters.mjs';
 import { canProjectAgent, canProjectStdio } from '../core/codex-selection.mjs';
 import { namedHookCommands, verifyNativeHooks } from '../core/codex-hooks.mjs';
 

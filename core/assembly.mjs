@@ -75,3 +75,25 @@ export function hasAssemblyRequests(assembly) {
   return assembly && (assembly.rules || assembly.instructions || assembly.hooks.require_native || assembly.hooks.selection?.length ||
     Object.keys(states).some(kind => kind !== 'hooks' && assembly[kind].length));
 }
+
+export function compareAssembly(current, desired) {
+  const differences = {};
+  for (const kind of ['rules', 'instructions']) {
+    const from = current?.[kind]?.file ?? null;
+    const to = desired?.[kind]?.file ?? null;
+    if (from !== to) differences[kind] = { from, to };
+  }
+  for (const kind of Object.keys(states)) {
+    const rows = layer => kind === 'hooks' ? layer?.hooks?.selection : layer?.[kind];
+    const modes = layer => new Map((rows(layer) ?? []).map(({ id, mode }) => [id, mode]));
+    const before = modes(current), after = modes(desired);
+    const ids = [...new Set([...before.keys(), ...after.keys()])].sort();
+    const changes = ids.filter(id => before.get(id) !== after.get(id))
+      .map(id => ({ id, from: before.get(id) ?? null, to: after.get(id) ?? null }));
+    if (changes.length) differences[kind] = changes;
+  }
+  const from = current?.hooks?.require_native === true;
+  const to = desired?.hooks?.require_native === true;
+  if (from !== to) differences.requireNativeHooks = { from, to };
+  return differences;
+}

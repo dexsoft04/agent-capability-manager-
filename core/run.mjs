@@ -29,9 +29,10 @@ export async function run(policy, device, context, { expect, auth = false, nativ
   const { engine } = context;
   if (agentArgv !== undefined) {
     requireThat(prompt === undefined, '原生 argv 与管理命令的单提示模式不能并用', 'ENGINE_ARGS');
-    const codexProfile = inspectAgentArgs(engine, agentArgv);
-    requireThat(context.codexProfile === undefined || context.codexProfile === codexProfile, 'Codex 原生配置选择冲突', 'ENGINE_ARGS');
-    context = { ...context, codexProfile };
+    const nativeOptions = inspectAgentArgs(context, agentArgv);
+    context = nativeOptions.context;
+    agentArgv = nativeOptions.argv;
+    prompt = nativeOptions.prompt;
   }
   const plan = prepare(policy, device, context, { ambient, configRoot });
   requireThat(!plan.view.issues.length, `运行已拒绝：${plan.view.issues.join('；')}`, 'PLAN_BLOCKED');

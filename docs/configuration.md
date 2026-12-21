@@ -65,6 +65,12 @@ hooks = "/existing/native-hook-source"
 
 首个 `--` 后的 `-p dev` 或 `--profile dev` 是原生参数。管理命令用 `--acm-profile` 选择 ACM 名称。配置、审批、加载器、信任绕过、恢复及未知原生选项会被拒绝。受控计划失败时，ACM 退出且不会裸启动。
 
+现有 Pi、Claude 和 dsh 适配器在标准入口接受一个经过核对的纯位置提示。dsh 仍需要明确接受 headless 限制，例如 `acm --allow-limited -- dsh 'Synthetic prompt'`。
+
+共享和命名 TOML 可以在没有 Codex 的设备上用 `acm preview` 检查。共享入口只读取 `config.toml`，命名入口另外读取指定的一个文件。只有安装校验和注册表列表会枚举所有 Profile。用 `acm diff --engine codex --against SESSION` 可对照已保存的规则、独立指令、技能、MCP、角色、工作流和 Hook 选择。旧会话缺少选择快照时显示 `previous: "unrecorded"`。
+
+Codex 资产分发中的 Hook 模板可用 `command = 'python3 "__NATIVE_HOOK_SCRIPT__(guards/check.py)"'` 指定脚本。路径相对于同一资产包内的 `hooks/personal/`，只接受包里的实体 Python 文件。旧单脚本占位符仍可用于现有资产和备份。生成设备绑定后，Hook 仍需经过原生信任核对。
+
 ## Codex 0.178.0 的适配范围
 
 | 请求 | 当前适配 |

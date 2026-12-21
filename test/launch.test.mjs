@@ -9,7 +9,7 @@ import { encodeToml } from '../core/config.mjs';
 
 const cli = fileURLToPath(new URL('../bin/acm.mjs', import.meta.url));
 const linux = { skip: process.platform !== 'linux' };
-function setup(t) {
+function setup(t, { nativeSkill = true } = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'acm-generic-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   const put = (name, bytes) => {
@@ -19,7 +19,8 @@ function setup(t) {
     return file;
   };
   const config = put('config/config.toml', 'version = 1\n');
-  const skill = put('home/.agents/skills/fixture/SKILL.md', '---\nname: fixture\ndescription: Synthetic profile capability.\n---\n');
+  const skill = path.join(tmp, 'home/.agents/skills/fixture/SKILL.md');
+  if (nativeSkill) put('home/.agents/skills/fixture/SKILL.md', '---\nname: fixture\ndescription: Synthetic profile capability.\n---\n');
   const profile = put('config/profiles/foo.toml', `[[skills.config]]\npath=${JSON.stringify(skill)}\nenabled=false\n`);
   const home = path.join(tmp, 'home'), work = path.join(tmp, 'workspace'), other = path.join(work, 'child');
   fs.mkdirSync(other, { recursive: true });
@@ -85,6 +86,23 @@ test('standard launch: default, named and copied; native argv stays ordered and 
   assert.equal(fs.readFileSync(f.native, 'utf8'), f.snapshot);
   assert.ok(fs.readdirSync(f.tmp).filter(n => n.startsWith('acm-sessions-'))
     .every(n => fs.readdirSync(path.join(f.tmp, n)).length === 0));
+});
+
+test('the standard dsh entry can reach its existing headless single-prompt adapter', linux, t => {
+  const f = setup(t, { nativeSkill: false });
+  const stub = f.put('dsh-stub.mjs', "if(process.argv[2] === '--version') console.log('0.3.0-rc.3');" +
+    "else console.log(JSON.stringify(process.argv.slice(2)));");
+  f.device.engines.dsh = { executable: process.execPath, nodeEntry: stub };
+  f.authorize();
+  const text = 'Synthetic headless prompt';
+  const legacy = ok(f.invoke('run', '--engine', 'dsh', '--allow-limited', '--', text));
+  const standard = ok(f.invoke('--allow-limited', '--', 'dsh', text));
+  assert.deepEqual(standard.slice(0, 3), ['--profile', 'headless', '--patch']);
+  assert.deepEqual(standard.slice(4), legacy.slice(4));
+  assert.deepEqual(standard.slice(4), ['--', text]);
+  err(f.invoke('--allow-limited', '--', 'dsh'), 'PROMPT_REQUIRED');
+  err(f.invoke('--allow-limited', '--', 'dsh', '--no-sandbox'), 'ENGINE_ARGS');
+  err(f.invoke('--allow-limited', '--', 'dsh', text, 'extra'), 'ENGINE_ARGS');
 });
 
 test('argv policy rejects unknown or conflicting options and does not widen operator grants', linux, t => {
