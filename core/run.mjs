@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { AcmError, requireThat } from './config.mjs';
+import { AcmError, requireThat, resolveSelection } from './config.mjs';
 import { contamination, engineArgs, engineEnvironment, inspectAgentArgs, probeVersion } from './adapters.mjs';
 import { prepare, requireExecutableOutsideWorkspace, workspaceForSelection } from './plan.mjs';
 import { nativeLaunchArgs } from './native.mjs';
@@ -36,6 +36,14 @@ export async function run(policy, device, context, { expect, auth = false, nativ
   }
   const plan = prepare(policy, device, context, { ambient, configRoot });
   requireThat(!plan.view.issues.length, `运行已拒绝：${plan.view.issues.join('；')}`, 'PLAN_BLOCKED');
+  if (engine === 'codex' && policy.version === 2) {
+    const { assembly } = resolveSelection(policy, device, context);
+    requireThat(![...assembly.skills, ...assembly.workflows].some(({ mode }) => mode !== 'disabled'),
+      'Codex session-scoped Skill and Workflow selection has not been verified; installed assets cannot satisfy this request.',
+      'SESSION_PROJECTION_UNVERIFIED');
+    requireThat(!/(?:^|\/)AGENTS\.(?!override\.md$)[^/]+\.md$/.test(assembly.rules?.file ?? ''),
+      'Codex session-scoped environment rule projection has not been verified.', 'SESSION_PROJECTION_UNVERIFIED');
+  }
   if (engine === 'codex') requireThat(!native, '普通 ACM Codex 不使用 --native；先检查旧指令是否已迁移，再用同一项目/角色运行', 'CODEX_MIGRATION');
   else requireThat(Boolean(plan.native) === native, 'Pi 已有环境必须显式传 --native；未登记原生绑定不允许使用 --native', 'NATIVE_OPT_IN');
   requireThat(!plan.native || !auth, '保留式入口沿用调用者原生环境/认证；不要传隔离模式的 --auth', 'NATIVE_AUTH');

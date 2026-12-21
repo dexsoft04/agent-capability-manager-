@@ -3,319 +3,224 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 const cli = fileURLToPath(new URL('../bin/acm.mjs', import.meta.url));
 const supported = { skip: !['linux', 'darwin'].includes(process.platform) };
+const skill = (name, note = 'A public Skill.') => `---\nname: ${name}\ndescription: >-\n  ${note}\n  Continued.\n---\nFixture body.\n`;
+const profile = name => `description = "Profile ${name}."\n[skills]\nexplicit = ["shared"]\ndisabled = ["ignored"]\n`;
 
 function fixture(t) {
-  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'acm-device-test-'));
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'acm-portable-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const home = path.join(root, 'home'), source = path.join(root, 'source'), work = path.join(root, 'work');
-  const store = path.join(home, '.local/share/acm/device-assets'), current = path.join(store, 'current');
-  fs.mkdirSync(work);
-  function put(base, file, contents, mode = 0o600) {
-    const dest = path.join(base, file);
-    fs.mkdirSync(path.dirname(dest), { recursive: true, mode: 0o700 });
-    fs.writeFileSync(dest, contents);
-    fs.chmodSync(dest, mode);
-    return dest;
-  }
-  function src(file, contents, mode) { return put(source, file, contents, mode); }
-  const sentinel = {
-    '.codex/config.toml': 'malformed native TOML: not needed for deployment',
-    '.codex/hooks.json': 'must remain identical',
-    '.codex/auth.json': 'synthetic-auth-bytes',
-    '.codex/memories/state': 'synthetic-memory',
-    '.agents/skills/prior/SKILL.md': 'native personal skill',
-    '.config/acm/device.toml': 'broken device trust config: independent from deployment',
-    '.local/bin/acm': 'existing launcher',
+  const put = (file, content) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(file, content, { mode: 0o600 });
+    return file;
   };
-  for (const [file, bytes] of Object.entries(sentinel)) put(home, file, bytes);
-  const workRule = put(work, 'AGENTS.md', 'workspace stays unchanged');
-  const shared = src('acm/config.toml', 'version = 2\n[rules]\nfile="AGENTS.md"\n[hooks]\nrequire_native=true\n');
-  const alpha = src('acm/profiles/alpha.toml', '[skills]\nexplicit=["a"]\n[workflows]\nexplicit=["flow"]\n[instructions]\nfile="alpha.md"\n');
-  const beta = src('acm/profiles/beta.toml', '[skills]\nvisible=["b"]\n[mcp]\nenabled=["inspect"]\n[subagents]\nenabled=["reviewer"]\n[hooks]\nenabled=["guard"]\n');
-  src('acm/profiles/default.toml', '# named independently of the common configuration\n');
-  src('rules/AGENTS.md', 'common text');
-  src('instructions/alpha.md', 'PRIVATE_FIXTURE_TEXT');
-  src('skills/personal/a/SKILL.md', '---\nname: a\ndescription: A.\n---\n');
-  src('skills/third-party/b/SKILL.md', '---\nname: b\ndescription: B.\n---\n');
-  src('references/shared.md', 'shared bytes');
-  for (const folder of ['skills/personal/a', 'skills/third-party/b']) fs.symlinkSync('../../../references/shared.md', path.join(source, folder, 'guide.md'));
-  src('workflows/flow/WORKFLOW.md', 'fixture workflow');
-  src('mcp/inspect/config.toml', 'fixture, never executed');
-  src('hooks/guard/run.sh', 'exit 13\n', 0o700);
-  src('agents/reviewer/role.toml', 'fixture role');
-  function invoke(args, env = {}) {
-    return spawnSync(process.execPath, [cli, ...args], { cwd: work, env: { HOME: home, PATH: '/usr/bin:/bin', ...env },
-      encoding: 'utf8', timeout: 16000 });
+  function device(name) {
+    const home = path.join(root, name);
+    const control = path.join(home, '.agents/acm');
+    const skills = path.join(home, '.agents/skills');
+    const native = path.join(home, '.codex/config.toml');
+    const auth = path.join(home, '.codex/auth.json');
+    const config = path.join(control, 'config.toml');
+    put(native, 'NATIVE_CONFIG_SENTINEL\n');
+    put(auth, 'PRIVATE_AUTH_SENTINEL\n');
+    put(path.join(home, '.config/acm/device.toml'), 'DEVICE_GATE_SENTINEL\n');
+    const invoke = (...args) => spawnSync(process.execPath, [cli, ...args], {
+      env: { HOME: home, PATH: '/usr/bin:/bin', CODEX_HOME: path.dirname(native) },
+      cwd: root, encoding: 'utf8', timeout: 20000,
+    });
+    const text = (...args) => {
+      const got = invoke(...args);
+      assert.equal(got.status, 0, got.stderr || got.stdout);
+      return got.stdout;
+    };
+    const run = (...args) => JSON.parse(text(...args));
+    const incomplete = (...args) => {
+      const got = invoke(...args);
+      assert.equal(got.status, 2, got.stderr || got.stdout);
+      const report = JSON.parse(got.stdout);
+      assert.equal(report.status, 'incomplete');
+      return report.missing;
+    };
+    const nativeUnchanged = () => {
+      assert.equal(fs.readFileSync(native, 'utf8'), 'NATIVE_CONFIG_SENTINEL\n');
+      assert.equal(fs.readFileSync(auth, 'utf8'), 'PRIVATE_AUTH_SENTINEL\n');
+      assert.equal(fs.readFileSync(path.join(home, '.config/acm/device.toml'), 'utf8'), 'DEVICE_GATE_SENTINEL\n');
+    };
+    return { home, control, skills, config, run, text, invoke, incomplete, nativeUnchanged };
   }
-  function text(...args) {
-    const out = invoke(args);
-    assert.equal(out.status, 0, out.stderr);
-    assert.equal(out.stderr, '');
-    return out.stdout;
-  }
-  function run(...args) { return JSON.parse(text(...args)); }
-  function refuse(...args) {
-    const out = invoke(args);
-    assert.equal(out.status, 2, out.stdout);
-    return JSON.parse(out.stderr).error;
-  }
-  function nativeUnchanged() {
-    for (const [file, bytes] of Object.entries(sentinel)) assert.equal(fs.readFileSync(path.join(home, file), 'utf8'), bytes);
-    assert.equal(fs.readFileSync(workRule, 'utf8'), 'workspace stays unchanged');
-  }
-  return { root, home, source, work, store, current, shared, alpha, beta, put, src, invoke, text, run, refuse, nativeUnchanged };
+  const source = path.join(root, 'source');
+  const assets = path.join(source, 'skills');
+  const alpha = put(path.join(source, 'alpha.toml'), profile('alpha'));
+  const beta = put(path.join(source, 'beta.toml'), profile('beta'));
+  put(path.join(assets, 'shared/SKILL.md'), skill('shared') + '\n[Reference](references/sample.md)\n');
+  put(path.join(assets, 'shared/references/sample.md'), 'Skill reference.');
+  const script = put(path.join(assets, 'shared/scripts/tool.sh'), '#!/bin/sh\nexit 0\n');
+  fs.chmodSync(script, 0o700);
+  const archive = path.join(root, 'transfer.zip');
+  return { root, put, device, alpha, beta, assets, archive };
 }
 
-test('list feeds desc directly on the default and explicit independent TOML sources', supported, t => {
-  const f = fixture(t), { text, run } = f;
-  fs.symlinkSync(path.join(f.source, 'acm'), path.join(f.home, '.agents/acm'));
-  f.src('acm/config.json', '{ "acmProfiles": { "aggregated": {} } }');
-  f.src('acm/profiles/old.json', '{}');
-  f.src('acm/profiles/broken.toml', 'invalid TOML fixture');
+function exportSample(f) {
+  const a = f.device('source-device');
+  a.run('apply', '--source', f.alpha, '--assets', f.assets);
+  a.run('apply', '--source', f.beta);
+  const result = a.run('export', '--output', f.archive);
+  assert.deepEqual(result, { status: 'exported', profiles: ['alpha', 'beta'], skills: ['shared'], files: 6 });
+  return a;
+}
 
-  assert.match(text('list'), /^NAME +DESCRIPTION\nalpha\nbeta\ndefault\n$/);
-  const defaultList = text('list', '--names');
-  assert.equal(defaultList, 'alpha\nbeta\ndefault\n');
-  const name = defaultList.split('\n')[0];
-  const desc = text('desc', name);
-  assert.equal(desc.split('\n')[0], 'Name: ' + name);
-  assert.match(desc, /AGENTS\.md +common/);
-  assert.match(desc, /\nSkills:\n  NAME +SOURCE +MODE +VISIBLE +ORIGIN +LAST MODIFIED +DESCRIPTION\n  a +profile +explicit +0 +self-developed/);
-  assert.match(desc, /alpha\.md +profile/);
-  assert.doesNotMatch(desc, /inspect|reviewer|PRIVATE_FIXTURE_TEXT|synthetic-auth/);
-  assert.equal(text('describe', name), desc);
-  assert.equal(run('desc', name, '--json').name, name);
-  assert.equal(run('list', '--json').profiles.find(row => row.name === 'broken').issue, 'CONFIG_TOML');
-
-  const other = path.join(f.root, 'alternate');
-  f.put(other, 'acm/config.toml', 'version=2\n[rules]\nfile="AGENTS.override.md"\n');
-  f.put(other, 'acm/profiles/check.toml', '[mcp]\nenabled=["read-only"]\n');
-  f.put(other, 'acm/profiles/independent.toml', '[mcp]\nenabled=["other-tool"]\n');
-  const selected = ['--source', other];
-  const explicit = text('list', '--names', ...selected);
-  assert.equal(explicit, 'check\nindependent\n');
-  const named = explicit.split('\n')[0];
-  const detail = text('desc', named, ...selected);
-  assert.match(detail, /AGENTS\.override\.md +common/);
-  assert.match(detail, /read-only +profile +enabled/);
-  assert.doesNotMatch(detail, /other-tool|alpha\.md/);
-  assert.match(f.refuse('desc', 'missing', ...selected).message, /找不到环境「missing」/);
-  assert.match(f.refuse('desc', named).message, /找不到环境「check」/);
-
-  const empty = path.join(f.root, 'empty');
-  f.put(empty, 'acm/config.toml', 'version=2\n');
-  assert.equal(text('list', '--source', empty), '');
-  assert.deepEqual(run('list', '--source', empty, '--json').profiles, []);
-  assert.ok(!fs.existsSync(f.store));
-  f.nativeUnchanged();
+test('apply requires a named TOML, reuses a standard Skill and removes only the local Profile', supported, t => {
+  const f = fixture(t), d = f.device('device');
+  assert.equal(d.text('list', '--names'), '');
+  assert.deepEqual(d.incomplete('apply', '--source', f.alpha), [{ kind: 'skills', name: 'shared', reason: 'missing' }]);
+  assert.equal(fs.existsSync(d.control), false);
+  assert.equal(d.run('apply', '--source', f.alpha, '--assets', f.assets).status, 'applied');
+  const original = fs.statSync(path.join(d.skills, 'shared/SKILL.md'));
+  assert.deepEqual(d.run('apply', '--source', f.beta).reused, ['shared']);
+  assert.equal(fs.statSync(path.join(d.skills, 'shared/SKILL.md')).ino, original.ino);
+  assert.equal(d.run('check', 'alpha').status, 'ready');
+  assert.equal(d.text('list', '--names'), 'alpha\nbeta\n');
+  assert.match(d.text('list'), /alpha +Profile alpha/);
+  assert.match(d.text('desc', 'alpha'), /shared +profile +explicit +0/);
+  assert.equal(d.run('remove', 'alpha').status, 'removed');
+  assert.ok(fs.existsSync(f.alpha) && fs.existsSync(path.join(d.skills, 'shared/SKILL.md')));
+  assert.equal(d.text('list', '--names'), 'beta\n');
+  const reference = path.join(d.skills, 'shared/references/sample.md');
+  fs.renameSync(reference, reference + '.saved');
+  assert.deepEqual(d.incomplete('check', 'beta'), [{ kind: 'skills', name: 'shared', reason: 'skill-dependency',
+    detail: 'Skill shared requires references/sample.md.' }]);
+  fs.renameSync(reference + '.saved', reference);
+  fs.renameSync(path.join(d.skills, 'shared'), path.join(d.skills, 'parked'));
+  assert.deepEqual(d.incomplete('check', 'beta'), [{ kind: 'skills', name: 'shared', reason: 'missing' }]);
+  assert.equal(d.text('list', '--names'), 'beta\n');
+  assert.deepEqual(d.incomplete('export', '--output', f.archive).map(x => x.profile), ['beta']);
+  assert.equal(fs.existsSync(f.archive), false);
+  d.nativeUnchanged();
 });
 
-test('optional English descriptions and aligned columns stay outside the policy and inventory', supported, t => {
-  const f = fixture(t), { text, run, source } = f;
-  const opts = ['--source', source];
-  const preview = ['preview', '--policy', f.shared, '--acm-profile', 'alpha'];
-  const oldPlan = run(...preview);
-  const oldInventory = run('preview', '--device-sync', '--profile', 'alpha', ...opts);
-  const before = fs.readFileSync(f.alpha, 'utf8');
-  const metadata = 'Read-only build and shader guidance.';
-  const configuration = 'description = "' + metadata + '"\n' + before;
-  fs.writeFileSync(f.alpha, configuration);
-  assert.deepEqual(run(...preview), oldPlan);
-  assert.deepEqual(run('preview', '--device-sync', '--profile', 'alpha', ...opts), oldInventory);
-
-  const name = text('list', '--names', ...opts).split('\n')[0];
-  assert.equal(name, 'alpha');
-  assert.match(text('list', '--long', ...opts), /^NAME +DESCRIPTION\nalpha +Read-only build and shader guidance\.\nbeta\ndefault\n$/);
-  assert.match(text('desc', name, ...opts), /^Name: alpha\nDescription: Read-only build and shader guidance\./);
-  assert.doesNotMatch(text('desc', 'beta', ...opts), /Description:/);
-  assert.equal(run('desc', name, '--json', ...opts).description, metadata);
-  assert.equal(run('list', '--json', ...opts).profiles[0].description, metadata);
-  assert.ok(!Object.hasOwn(run('desc', 'beta', '--json', ...opts), 'description'));
-  assert.match(f.refuse('list', '--long', '--json', ...opts).message, /cannot be used together/);
-
-  f.src('acm/profiles/redacted.toml', 'description = "hidden-fixture\\u001b[32m"\n');
-  assert.doesNotMatch(text('desc', 'redacted', ...opts), /Description:|hidden-fixture|\u001b/);
-  assert.doesNotMatch(text('list', '--long', ...opts), /hidden-fixture|PRIVATE_FIXTURE_TEXT|synthetic-auth/);
-  assert.doesNotMatch(text('list', '--json', ...opts), /hidden-fixture|PRIVATE_FIXTURE_TEXT|synthetic-auth/);
-  assert.ok(!fs.existsSync(f.store));
-  f.nativeUnchanged();
+test('full transfer to a clean device deduplicates Skill packages and supports re-entrant undo', supported, t => {
+  const f = fixture(t), source = exportSample(f), b = f.device('receiver');
+  const real = path.join(b.home, 'shared-agents-directory');
+  fs.mkdirSync(real, { mode: 0o700 });
+  fs.symlinkSync(real, path.join(b.home, '.agents'));
+  const first = b.run('import', '--source', f.archive);
+  assert.equal(first.status, 'imported');
+  assert.equal(first.results.filter(x => x.action === 'added').length, 4);
+  assert.equal(b.text('list', '--names'), 'alpha\nbeta\n');
+  assert.equal(b.run('check', 'alpha').status, 'ready');
+  assert.equal(b.run('check', 'beta').status, 'ready');
+  assert.equal(fs.statSync(path.join(b.skills, 'shared/scripts/tool.sh')).mode & 0o777, 0o700);
+  assert.equal(fs.readFileSync(path.join(b.skills, 'shared/references/sample.md'), 'utf8'), 'Skill reference.');
+  const repeat = b.run('import', '--source', f.archive);
+  assert.ok(repeat.results.every(x => x.action === 'reused'));
+  assert.deepEqual(b.run('undo-import', repeat.id).results, []);
+  const undo = b.run('undo-import', first.id);
+  assert.equal(undo.results.every(x => x.status === 'removed'), true);
+  assert.deepEqual(b.run('undo-import', first.id), undo);
+  assert.equal(b.text('list', '--names'), '');
+  assert.equal(fs.existsSync(path.join(b.skills, 'shared')), false);
+  assert.equal(fs.existsSync(path.join(b.home, '.local/share/acm/device-assets')), false);
+  assert.equal(fs.readdirSync(path.join(b.home, '.local/state/acm/imports')).length, 2);
+  source.nativeUnchanged();
+  b.nativeUnchanged();
 });
 
-test('desc reads confined skill metadata and fits independent tables without changing JSON', supported, t => {
-  const f = fixture(t), { text, run, source } = f;
-  const args = ['--source', source];
-  const longSkill = 'fixture-deliberately-long-shader-skill';
-  const longMcp = 'fixture-deliberately-long-service-definition';
-  const original = fs.readFileSync(f.alpha, 'utf8');
-  fs.writeFileSync(f.alpha, original.replace('[skills]\n', `[skills]\nvisible=["${longSkill}"]\ndisabled=["disabled-skill", "missing", "private-link", "unmatched"]\n`) +
-    `[mcp]\nenabled=["${longMcp}"]\n`);
-  const long = f.src(`skills/third-party/${longSkill}/SKILL.md`,
-    `---\nname: ${longSkill}\ndescription: >-\n  Multi-line public field.\n  ${'Keep only the public summary. '.repeat(4)}\n---\nASSET_BODY_HIDDEN\n`);
-  fs.utimesSync(long, new Date('2021-01-02T03:04:05Z'), new Date('2021-01-02T03:04:05Z'));
-  f.src('skills/personal/disabled-skill/SKILL.md', '---\nname: disabled-skill\n---\n');
-  f.src('skills/personal/unmatched/SKILL.md', '---\nname: different-name\ndescription: WRONG_IDENTITY\n---\n');
-  fs.mkdirSync(path.join(source, 'skills/personal/private-link'));
-  const secret = f.put(f.root, 'private.md', '---\nname: private-link\ndescription: PRIVATE_FILE_HIDDEN\n---\n');
-  fs.symlinkSync(secret, path.join(source, 'skills/personal/private-link/SKILL.md'));
-  f.src('skills/personal/a/SKILL.md', '---\nname: a\ndescription: "api_key=PRIVATE_VALUE_HIDDEN"\n---\nASSET_BODY_HIDDEN');
-  const desc = text('desc', 'alpha', ...args);
-  const [header, ...rows] = desc.split('Skills:\n')[1].split('\n\n')[0].split('\n');
-  assert.match(header, /NAME +SOURCE +MODE +VISIBLE +ORIGIN +LAST MODIFIED +DESCRIPTION/);
-  assert.match(rows.join('\n'), /a +profile +explicit +0 +self-developed +[\d-]+ +-/);
-  assert.match(rows.join('\n'), /disabled-skill +profile +disabled +0 +self-developed/);
-  assert.match(rows.join('\n'), /fixture-deliberately-long-sha… +profile +visible +1 +third-party +2021-01-02 +Multi-line public field\./);
-  assert.match(rows.join('\n'), /private-link +profile +disabled +0 +- +- +-/);
-  assert.match(rows.join('\n'), /unmatched +profile +disabled +0 +- +- +-/);
-  assert.doesNotMatch(desc, /PRIVATE_|ASSET_BODY_HIDDEN|WRONG_IDENTITY/);
-  for (const row of rows) assert.equal(row.indexOf('profile'), header.indexOf('SOURCE'));
-  const [mcpHeader, mcpRow] = desc.split('MCP:\n')[1].split('\n');
-  assert.equal(mcpRow.indexOf('profile'), mcpHeader.indexOf('SOURCE'));
-  assert.equal(mcpHeader.indexOf('SOURCE'), header.indexOf('SOURCE'));
-  assert.match(mcpRow, /fixture-deliberately-long-ser…/);
-  assert.doesNotMatch(mcpHeader, /VISIBLE/);
-  const all = run('desc', 'alpha', '--json', ...args);
-  assert.deepEqual(all.entries.skills.find(row => row.id === longSkill),
-    { id: longSkill, mode: 'visible', source: 'profile' });
-  const self = text('desc', 'alpha', '--origin', 'self-developed', ...args);
-  assert.match(self, /disabled-skill/);
-  assert.doesNotMatch(self, /fixture-deliberately|missing|private-link|MCP:|Hooks:|Rules:/);
-  const third = run('describe', 'alpha', '--json', '--origin', 'third-party', ...args);
-  assert.deepEqual(Object.keys(third.entries), ['skills']);
-  assert.deepEqual(third.entries.skills.map(row => row.id), [longSkill]);
-  assert.deepEqual(third.requireNativeHooks, { value: false, sources: [] });
-  assert.match(text('desc', 'default', '--origin', 'third-party', ...args), /No capabilities match origin: third-party/);
-  assert.match(f.refuse('desc', 'alpha', '--origin', 'guess', ...args).message, /must be self-developed or third-party/);
-
-  const vault = path.join(f.home, '.local/share/acm/vault/07_AI-Assets');
-  fs.mkdirSync(path.dirname(vault), { recursive: true, mode: 0o700 });
-  const copied = spawnSync('cp', ['-a', source, vault], { encoding: 'utf8' });
-  assert.equal(copied.status, 0, copied.stderr);
-  const installed = text('desc', 'alpha', '--source', vault);
-  assert.doesNotMatch(installed, /2021-01-02/);
-  assert.match(installed, /third-party +- +Multi-line public/);
-  f.nativeUnchanged();
-});
-
-test('device CLI browses declarations read-only and deploys the selected inventory', supported, t => {
-  const f = fixture(t), { run, current, source, store } = f;
-  assert.deepEqual(run('list', '--source', source, '--json').profiles, [
-    { name: 'alpha', deployed: false }, { name: 'beta', deployed: false }, { name: 'default', deployed: false },
-  ]);
-  const described = run('describe', 'alpha', '--source', source, '--json');
-  assert.deepEqual(described.entries.rules, [{ file: 'AGENTS.md', source: 'common' }]);
-  assert.deepEqual(described.entries.skills, [{ id: 'a', mode: 'explicit', source: 'profile' }]);
-  assert.deepEqual(described.requireNativeHooks, { value: true, sources: ['common'] });
-  assert.doesNotMatch(JSON.stringify(described), /PRIVATE_FIXTURE_TEXT|synthetic-auth/);
-  const preview = run('preview', '--device-sync', '--source', source, '--profile', 'alpha');
-  assert.equal(preview.status, 'preview');
-  assert.ok(preview.added.includes('workflows/flow/WORKFLOW.md'));
-  assert.equal(fs.existsSync(store), false);
-  const applied = run('apply', '--source', source, '--profile', 'alpha');
-  assert.deepEqual(applied, { ...preview, status: 'applied' });
-  assert.equal(fs.readFileSync(path.join(current, 'skills/personal/a/guide.md'), 'utf8'), 'shared bytes');
-  assert.equal(fs.existsSync(path.join(current, 'skills/third-party/b')), false);
-  const first = fs.readlinkSync(current);
-  assert.equal(run('apply', '--profile', 'alpha').status, 'unchanged');
-  assert.equal(fs.readlinkSync(current), first);
-  assert.equal(run('list', '--json').profiles[0].deployed, true);
-  const unmanaged = path.join(current, 'temporary-unmanaged.md');
-  fs.writeFileSync(unmanaged, 'private local content');
-  assert.equal(run('list', '--json').profiles[0].deployed, true);
-  assert.deepEqual(run('describe', 'alpha', '--json'), described);
-  fs.unlinkSync(unmanaged);
-  assert.equal(run('apply', '--profile', 'beta').status, 'applied');
-  assert.equal(fs.readFileSync(path.join(current, 'mcp/inspect/config.toml'), 'utf8'), 'fixture, never executed');
-  assert.equal(fs.statSync(path.join(current, 'hooks/guard/run.sh')).mode & 0o777, 0o700);
-  f.nativeUnchanged();
-});
-
-test('reconcile repairs byte, missing-file and mode drift and honors selective offline removal', supported, t => {
-  const f = fixture(t), { run, current, source } = f;
-  run('apply', '--source', source, '--profile', 'alpha');
-  run('apply', '--profile', 'beta');
-  const data = path.join(current, 'instructions/alpha.md');
-  const script = path.join(current, 'hooks/guard/run.sh');
-  const rule = path.join(current, 'rules/AGENTS.md');
-  fs.writeFileSync(data, 'personal edit in ACM inventory');
-  fs.chmodSync(script, 0o000);
-  fs.unlinkSync(rule);
-  const preview = run('preview', '--device-sync');
-  assert.deepEqual(preview.overwritten, ['hooks/guard/run.sh', 'instructions/alpha.md', 'rules/AGENTS.md']);
-  assert.equal(fs.readFileSync(data, 'utf8'), 'personal edit in ACM inventory');
-  assert.equal(fs.statSync(script).mode & 0o777, 0o000);
-  assert.deepEqual(run('apply').overwritten, preview.overwritten);
-  assert.equal(fs.readFileSync(data, 'utf8'), 'PRIVATE_FIXTURE_TEXT');
-  assert.equal(fs.statSync(script).mode & 0o777, 0o700);
-  f.src('skills/third-party/b/SKILL.md', 'source update deferred until apply');
-  const previous = fs.readlinkSync(current);
-  const remove = run('remove', 'alpha', '--dry-run');
-  assert.equal(fs.readlinkSync(current), previous);
-  assert.ok(remove.removed.includes('instructions/alpha.md'));
-  assert.ok(!remove.removed.includes('references/shared.md'));
-  assert.ok(!remove.removed.includes('rules/AGENTS.md'));
-  fs.renameSync(source, source + '-offline');
-  assert.deepEqual(run('remove', 'alpha'), { ...remove, status: 'removed' });
-  assert.equal(fs.existsSync(data), false);
-  assert.match(fs.readFileSync(path.join(current, 'skills/third-party/b/SKILL.md'), 'utf8'), /description: B/);
-  fs.renameSync(source + '-offline', source);
-  assert.equal(run('apply', '--profile', 'beta').status, 'applied');
-  assert.equal(fs.existsSync(data), false);
-  assert.equal(run('apply', '--profile', 'alpha').status, 'applied');
-  assert.equal(fs.existsSync(data), true);
-  fs.writeFileSync(f.alpha, '# Assets revoked\n');
-  assert.ok(run('apply').removed.includes('instructions/alpha.md'));
-  assert.ok(run('remove', 'beta').removed.includes('references/shared.md'));
-  assert.equal(fs.readFileSync(rule, 'utf8'), 'common text');
-  assert.equal(fs.existsSync(f.alpha), true);
-  assert.equal(fs.existsSync(path.join(source, 'instructions/alpha.md')), true);
-  fs.unlinkSync(f.alpha);
-  assert.equal(f.text('list', '--names'), 'beta\ndefault\n');
-  assert.deepEqual(run('list', '--json').undeclaredDeployments, ['alpha']);
-  assert.deepEqual(run('apply').profiles, []);
-  assert.deepEqual(run('list', '--json').undeclaredDeployments, []);
-  assert.equal(f.refuse('remove').code, 'INVALID');
-  f.nativeUnchanged();
-});
-
-test('failed publication leaves the active generation and native directory unchanged', supported, t => {
-  const f = fixture(t), { current, store, run, source } = f;
-  run('apply', '--source', source, '--profile', 'alpha');
-  const generation = fs.readlinkSync(current), inventory = fs.readdirSync(store).sort();
-  f.src('instructions/alpha.md', 'Revised.');
-  const injection = f.put(f.root, 'rename-error.mjs', `import fs from 'node:fs';
-const rename = fs.renameSync;
-fs.renameSync = (a,b) => { if (b.endsWith('/device-assets/current')) throw new Error('fixture publication failure'); return rename(a,b); };
-`);
-  const denied = f.invoke(['apply', '--profile', 'alpha'], { NODE_OPTIONS: `--import=${pathToFileURL(injection).href}` });
-  assert.equal(denied.status, 2, denied.stdout);
-  assert.equal(fs.readlinkSync(current), generation);
-  assert.deepEqual(fs.readdirSync(store).sort(), inventory);
-  const target = path.join(current, 'instructions/alpha.md');
-  assert.equal(fs.readFileSync(target, 'utf8'), 'PRIVATE_FIXTURE_TEXT');
-  const extra = path.join(current, 'keep.txt');
-  fs.writeFileSync(extra, 'outside ownership');
-  assert.equal(f.refuse('apply', '--profile', 'alpha').code, 'DEVICE_ASSETS');
-  assert.equal(f.refuse('remove', 'alpha').code, 'DEVICE_ASSETS');
-  assert.equal(fs.readFileSync(extra, 'utf8'), 'outside ownership');
-  fs.unlinkSync(extra);
-  assert.equal(run('apply').status, 'applied');
-  assert.equal(fs.readFileSync(target, 'utf8'), 'Revised.');
-  f.nativeUnchanged();
-});
-
-test('legacy launch preview and old apply options cannot route into device sync', supported, t => {
+test('skip and force report conflicts and preserve originals, later edits and shared consumers', supported, t => {
   const f = fixture(t);
-  const policy = path.join(f.source, 'acm/config.toml');
-  assert.equal(f.run('preview', '--policy', policy, '--acm-profile', 'alpha').simulation, true);
-  assert.equal(f.refuse('apply', '--policy', policy, '--device', path.join(f.root, 'absent.toml'), '--engine', 'codex').code, 'CONFIG_TOML');
-  assert.notEqual(f.refuse('apply', '--source', f.source, '--engine', 'codex').code, 'DEVICE_REQUIRED');
-  assert.equal(fs.existsSync(f.store), false);
-  assert.equal(f.refuse('preview', '--device-sync', '--source', f.source, '--engine', 'codex').code, 'INVALID');
-  assert.equal(f.refuse('apply', '--source', f.source, '--profile', 'missing').code, 'ACM_PROFILE_SOURCE');
-  f.nativeUnchanged();
+  exportSample(f);
+  const b = f.device('receiver');
+  const installed = f.put(path.join(b.skills, 'shared/SKILL.md'), skill('shared', 'Original local definition.'));
+  fs.chmodSync(installed, 0o640);
+  fs.chmodSync(path.dirname(installed), 0o750);
+  const standard = b.run('import', '--source', f.archive);
+  assert.equal(standard.results.find(row => row.kind === 'skill').reason, 'conflict');
+  assert.deepEqual(standard.incomplete.map(row => row.name), ['alpha', 'beta']);
+  assert.equal(b.text('list', '--names'), '');
+  const forced = b.run('import', '--source', f.archive, '-f');
+  assert.equal(forced.results.find(row => row.kind === 'skill').action, 'overwritten');
+  assert.deepEqual(forced.sharedImpact[0].profiles, ['alpha', 'beta']);
+  assert.match(fs.readFileSync(installed, 'utf8'), /public Skill/);
+  assert.equal(b.run('undo-import', forced.id).results.find(row => row.kind === 'skill').status, 'restored');
+  assert.match(fs.readFileSync(installed, 'utf8'), /Original local definition/);
+  assert.equal(fs.statSync(installed).mode & 0o777, 0o640);
+  assert.equal(fs.statSync(path.dirname(installed)).mode & 0o777, 0o750);
+
+  const again = b.run('import', '--source', f.archive, '-f');
+  const extra = f.put(path.join(f.root, 'later.toml'), profile('later'));
+  b.run('apply', '--source', extra);
+  assert.equal(b.run('undo-import', again.id).results.find(row => row.kind === 'skill').status, 'shared-kept');
+  b.run('remove', 'later');
+  fs.appendFileSync(installed, 'User edit.\n');
+  assert.equal(b.run('undo-import', again.id).results.find(row => row.kind === 'skill').status, 'changed-kept');
+  assert.match(fs.readFileSync(installed, 'utf8'), /User edit/);
+  b.nativeUnchanged();
+});
+
+test('ordinary import keeps a conflicting profile and installs independent ones', supported, t => {
+  const f = fixture(t);
+  exportSample(f);
+  const b = f.device('receiver');
+  const original = f.put(path.join(b.control, 'profiles/alpha.toml'), 'description = "Local alpha."\n');
+  const ordinary = b.run('import', '--source', f.archive);
+  assert.equal(ordinary.results.find(row => row.kind === 'profile' && row.name === 'alpha').action, 'skipped');
+  assert.equal(ordinary.results.find(row => row.kind === 'profile' && row.name === 'beta').action, 'added');
+  const forced = b.run('import', '--source', f.archive, '-f');
+  assert.equal(forced.results.find(row => row.kind === 'profile' && row.name === 'alpha').action, 'overwritten');
+  assert.match(fs.readFileSync(original, 'utf8'), /Profile alpha/);
+  assert.deepEqual(b.run('undo-import', forced.id).results, [{ kind: 'profile', name: 'alpha', status: 'restored' }]);
+  assert.match(fs.readFileSync(original, 'utf8'), /Local alpha/);
+  assert.equal(b.run('check', 'beta').status, 'ready');
+  b.nativeUnchanged();
+});
+
+test('scope display and prerequisites distinguish sources, explicit and disabled records', supported, t => {
+  const f = fixture(t), d = f.device('receiver');
+  const source = path.join(f.root, 'browse');
+  f.put(path.join(source, 'acm/config.toml'), 'version = 2\n[skills]\nvisible=["other"]\n');
+  f.put(path.join(source, 'acm/profiles/alpha.toml'), profile('alpha'));
+  f.put(path.join(source, 'skills/third-party/shared/SKILL.md'), skill('shared', 'Third-party public description.'));
+  f.put(path.join(source, 'skills/personal/other/SKILL.md'), skill('other'));
+  assert.equal(d.text('list', '--source', source, '--names'), 'alpha\n');
+  const third = d.text('desc', 'alpha', '--source', source, '--origin', 'third-party');
+  assert.match(third, /shared +profile +explicit +0 +third-party +\d{4}-\d\d-\d\d/);
+  assert.doesNotMatch(third, /other|Fixture body/);
+  const personal = d.text('describe', 'alpha', '--source', source, '--origin', 'self-developed');
+  assert.match(personal, /other +common +visible +1 +self-developed/);
+  assert.doesNotMatch(personal, /shared/);
+  const rule = f.put(path.join(f.root, 'writing.toml'), '[rules]\nfile="AGENTS.writing.md"\n');
+  assert.deepEqual(d.incomplete('apply', '--source', rule), [
+    { kind: 'rules', name: 'AGENTS.writing.md', reason: 'no-verified-portable-location' },
+  ]);
+  assert.equal(d.invoke('apply', '--source', rule, '--expect', 'unknown').status, 2);
+  assert.equal(fs.existsSync(d.control), false);
+  d.nativeUnchanged();
+});
+
+test('rejects hostile archive members, sensitive files, symlink targets and source collisions', supported, t => {
+  const f = fixture(t), b = f.device('receiver');
+  const zip = (member, mode = 0o100600) => {
+    const file = path.join(f.root, 'attack-' + Math.random() + '.zip');
+    const make = spawnSync('/usr/bin/python3', ['-I', '-c',
+      'import sys, zipfile; z = zipfile.ZipFile(sys.argv[1], "w"); i=zipfile.ZipInfo(sys.argv[2]); i.external_attr=int(sys.argv[3])<<16; z.writestr("acm/config.toml", "version = 2"); z.writestr(i, "bad"); z.close()',
+      file, member, String(mode)], { encoding: 'utf8' });
+    assert.equal(make.status, 0, make.stderr);
+    return file;
+  };
+  for (const [name, mode] of [['../escape'], ['.codex/auth.json'], ['skills/name/credentials.json'], ['skills/name/SKILL.md', 0o120777]]) {
+    const fail = b.invoke('import', '--source', zip(name, mode), '-f');
+    assert.equal(fail.status, 2, fail.stderr || fail.stdout);
+    assert.equal(fs.existsSync(b.control), false);
+  }
+  exportSample(f);
+  fs.mkdirSync(b.skills, { recursive: true, mode: 0o700 });
+  fs.symlinkSync(path.join(b.home, '.codex'), path.join(b.skills, 'shared'));
+  const imported = b.run('import', '--source', f.archive, '-f');
+  assert.equal(imported.results.find(row => row.kind === 'skill').reason, 'unsafe-local-resource');
+  assert.equal(b.text('list', '--names'), '');
+  b.nativeUnchanged();
 });

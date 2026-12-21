@@ -1,67 +1,47 @@
 # 部署和撤回
 
-## 设备库存
+## 配置与搬运
 
-库存来源是一个本地实体目录。其 `acm/config.toml` 使用 `version = 2`，命名配置位于 `acm/profiles/NAME.toml`。首次从仓库运行 CLI 时，也可用 `node bin/acm.mjs` 替代下表中的 `acm`。通过 `--source LOCAL_DIR` 指定来源。省略时优先读取显式 `ACM_CONFIG_DIR` 对应的来源或上次部署的来源，没有这两项时从当前默认 ACM 配置位置推导。
+`~/.agents/acm/config.toml` 是公共选择，`~/.agents/acm/profiles/NAME.toml` 独立声明环境。`~/.agents` 与 `acm` 根支持可信本机目录链接；禁止用配置内链接改变文件目的地。编辑 TOML 直接修改下一次选择。`acm list` 读环境名和可选英文 `description`，`acm desc NAME` 读声明，`acm check NAME` 列实际缺项。可用 `list --names`、显式 `--json` 与 `desc NAME --origin self-developed|third-party`。标准 Skill 的公开介绍取自 `SKILL.md` 头部，分类来自明确的 `metadata.ownership` 或 `--source LOCAL_DIR` 的可信分类目录。`LAST MODIFIED` 仅在可定位源原件时显示 UTC 日期。可见值是声明状态。
 
-| 意图 | 操作 |
-| --- | --- |
-| 列出环境及简介 | `acm list [--source LOCAL_DIR] [--names \| --json]` |
-| 按类别查看有效声明与来源 | `acm desc NAME [--source LOCAL_DIR] [--origin ORIGIN] [--json]` |
-| 预览库存的新增、覆盖和移除 | `acm preview --device-sync [--profile NAME] [--source LOCAL_DIR]` |
-| 同步库存 | `acm apply [--profile NAME] [--source LOCAL_DIR]` |
-| 预览或定向移除已选部署 | `acm remove NAME [--dry-run]` |
-
-`list` 与 `desc` 使用同一配置根。默认 `list` 列出名称和简介，`--names` 只输出可直接传给 `desc NAME` 的名称。`--long` 等同默认表格。空列表没有输出。显式 `list --json` 额外提供部署状态与无效配置诊断，`desc NAME --json` 提供声明结构。两者的输出均只用于读取和展示，配置来源是公共 `config.toml` 与各自的 `profiles/NAME.toml`。`describe NAME` 仍可作为兼容别名。
-
-每份命名 Profile 可在开头填写英文简介。简介是公开展示内容，请勿放入凭据或私密数据。显示器接受至多 160 个可打印 ASCII 字符的单行简介，无简介或格式不符时省略。该字段不进入能力计划、权限配置或会话上下文。
+最小新设备示例：
 
 ```toml
-# acm/profiles/rendering.toml
-description = "Shader authoring and rendering checks."
-
+# devops.toml
+description = "A small development environment."
 [skills]
-visible = ["godot-shaders"]
+explicit = ["release-notes"]
 ```
 
-```text
-$ acm list
-NAME       DESCRIPTION
-rendering  Shader authoring and rendering checks.
-
-$ acm desc rendering
-Name: rendering
-Description: Shader authoring and rendering checks.
-
-Skills:
-  NAME                            SOURCE   MODE     VISIBLE  ORIGIN       LAST MODIFIED  DESCRIPTION
-  godot-shaders                   profile  visible  1        third-party  -              Shader authoring guidance.
+```sh
+acm apply --source ./devops.toml --assets ./skills
+acm list
+acm desc devops
+acm check devops
+acm remove devops --dry-run
 ```
 
-`SOURCE` 区分公共与命名声明层，`ORIGIN` 使用可定位同名原件的 ACM Skill 分类。个人库显示 `self-developed`，第三方库显示 `third-party`。未知用 `-`。可用 `--origin self-developed` 或 `--origin third-party` 筛选，亦可与 `--json` 同用。未筛选的 JSON 保留原有结构。Skill 表的 `VISIBLE` 表示声明是否默认可见，`1` 为 visible，`0` 为 explicit 或 disabled，两种状态仍可由 MODE 区分。此值不代表原生装配结果。
+`./skills/release-notes/SKILL.md` 声明同名 Skill。已有同一份定义及包内资料便复用；只有缺少且用户提供 `--assets` 时才从该来源安装。首次可用 `--common ./config.toml` 提供公共 TOML；省略则建最小 `version = 2`。已有不同环境文件或公共文件时，`apply` 拒绝覆盖。`remove devops` 只移除本机同名 TOML。
 
-`LAST MODIFIED` 使用可核对的本地定义文件在源目录中的 UTC 修改日期。规则、指令、已定位的 Skill 与单文件 `WORKFLOW.md` 可提供日期。ACM 安装副本及无法定位独立原件时显示 `-`。公开能力简介只读经过核对的 Skill frontmatter，折叠空白、清理控制字符，有明显命令或凭据内容的简介省略。每个能力在输出中只有一行，NAME 在所有分表采用同一上限。字符空间不足时截断人读名称和简介，机器名称保持完整。
+```sh
+acm export --output ./environments.zip
+acm import --source ./environments.zip
+acm import --source ./environments.zip -f
+acm undo-import IMPORT_ID
+```
 
-省略 `--profile` 会同步公共层及本机已部署的 Profile。首次只同步公共层。显式 `--profile NAME` 把该名称加到本机部署集合。配置源已撤回的资产和命名文件会在同步时从该集合及库存移除。更换来源时，一次同步会对照新来源处理整个本机部署集合。收据只记录部署选择和文件归属，后续声明仍从原有的分层 TOML 读取。
+ZIP 包含公共 TOML、各环境 TOML 和引用到的 Skill 文件。共用 Skill 文件仅收录一次。包含整份 Skill 包及常规 Markdown 包内链接所指向的文件；缺项、跨包本地链接、软链接、空目录或不支持的选用资产会令导出拒绝。二进制/外部程序运行、Markdown 之外的动态依赖及原生授信不由 ZIP 自动推断。对规则、独立指令、Hook、MCP、Workflow 和角色，当前没有新的经验证可移植定位器，选用项会在 `check` 或导出中报告。`AGENTS.md` 是公共规则的完整文件引用，`AGENTS.NAME.md` 是相应环境的完整文件引用；本流程不会生成或覆写原生规则。
 
-`remove NAME` 根据收据精确移除一个命名部署，来源目录离线时也可执行。其他部署和公共层仍引用的文件继续保留，保留文件也不会在此时同步源目录里的更新。配置和资产原件保留，下一次显式 `apply --profile NAME` 可恢复该部署。缺少名称会报错。
+普通导入报告内容冲突并继续处理其他项。`-f` 可覆盖可验证的 ACM TOML 和标准位置的同名 Skill 包。依赖缺失或公共选择冲突的环境在报告中列出，导入不会为它写入新环境 TOML。账户、凭证、会话、审批和原生记忆均不在 ZIP。拒绝非文件归档项、重复或非法路径、无法确认的本机目标和可识别的私有文件。包内素材仍应由操作者审阅。
 
-以本地来源根为参照，库存约定如下。
+编号、备份与撤回结果在 `$XDG_STATE_HOME/acm/imports`，缺省为 `~/.local/state/acm/imports`。撤回只处理本批新增和覆盖，对保留的环境引用、后续编辑和中断时无法确认的资源留出保护；可再次运行相同编号。系统强停可能留下写锁或暂存文件，收据标注可辨认的执行状态。跨文件断电恢复及无人工介入的强停恢复未验证。
 
-| 声明 | 读取位置 |
-| --- | --- |
-| 规则、指令 | `rules/`、`instructions/` 下声明的文件 |
-| Skill | `skills/personal/ID/` 或 `skills/third-party/ID/` 中唯一的整包，含 `SKILL.md` |
-| Workflow、角色、MCP、Hook 资产 | `workflows/ID/`、`agents/ID/`、`mcp/ID/`、`hooks/ID/` 下的整包 |
-| 依赖 | 包内文件随整包同步。源中的相对文件链接可指向本包文件或共享的 `references/`、`skills/references/`。库存保留目标和链接位置的普通文件副本，以各部署引用做去重和清理。 |
+`check` 成功仅代表支持的资料检查通过。现有 Codex 的已验证原生能力仍通过原有启动门禁。Skill、Workflow 和环境专用规则尚无经验证的按会话正向投影，会话启动遇到该类请求会拒绝。准备、预览中看见原生条目也不是会话投影通过的证据。标准位置可能被裸 Codex 扫描；ACM 不改写原生扫描或关闭官方能力。
 
-`disabled` 项不贡献设备资产。原生必需 Hook 约束仍用于会话核验。库存同步只读取声明及所引用的资产，工作区授权、账号、凭据、Hook 信任和引擎运行不参与设备事务。Skill、Workflow 和其他库存资产是否可用于会话，仍取决于现有适配器和原生能力。库存操作不切换现用启动入口。
+## 既有本地分发流程
 
-库存写入限定在 Linux/macOS 用户目录 `~/.local/share/acm/device-assets`，本轮在 Linux 实测。命令在完成暂存后原子替换活动指针，发布前发生故障保留原活动库存。发现活动库存内来源不明的文件、链接或特殊类型时保留目录并拒绝，需先核清归属。异常强停可能留下暂存目录或锁，确认没有写入进程后再处理。断电持久性未验证。常规回退是对经审阅的旧来源重新执行 `apply`，或显式重新选择刚移除的 Profile。
-
-原有会话预览仍通过 `preview --engine codex` 或静态 `preview --acm-profile NAME` 访问。旧式 `apply --engine ENGINE ...`、其他旧会话选择参数和 `rollback --session ID` 继续走会话路径。新旧设备参数混用会被拒绝。旧发行工具命令列在下文，继续使用各自的原有语义。
-
-## 多端安装与更新
+以下记录既有 CLI 试装与设备授权的运维路径。新环境安装和搬运使用上节流程。
+### 多端安装与更新
 
 每台设备先用原有的知识库版本管理方式更新本地检出。ACM 只从本机实体目录读取资产，支持相对路径或绝对路径。它不会自动拉取 Git、下载文件、读取压缩包或运行旧同步脚本。初次安装和更新均使用默认入口，不设置 `ACM_CONFIG_DIR` 或 `ACM_DEVICE_FILE`。
 
@@ -122,7 +102,7 @@ acm preview
 "$HOME/.local/bin/acm" preview
 ```
 
-工具安装与设备授权分开。默认设备文件为 `~/.config/acm/device.toml`。在已经获准的项目目录运行 `acm doctor --engine codex --workspace "$(pwd -P)"`，检查 `issues`。命名 Profile 要有本机对应授权，例如 `acm doctor --engine codex --acm-profile devops`。确认 `native.status` 为 `candidate` 后，可执行 `acm -- codex --version`，或 `acm --profile devops -- codex --version`。设备绑定、原生规则发现、Skill 链接、独立指令及 Hook 信任按本机实际诊断处理。裸 `codex` 仍是原生入口。
+工具安装与设备授权分开。默认设备文件为 `~/.config/acm/device.toml`。在已经获准的项目目录运行 `acm doctor --engine codex --workspace "$(pwd -P)"`，检查 `issues`。命名 Profile 要有本机对应授权，例如 `acm doctor --engine codex --acm-profile devops`。`native.status = candidate` 表示适配器已核对原生配置。包含未验证会话投影的请求仍会在启动前拒绝。裸 `codex` 仍是原生入口。
 
 需要撤回资产升级时，使用更新输出的 `backup` 和 `previous` 执行下文的[更新与恢复](#更新与恢复)。回退后的首次更新再次显式传入知识库的 `--source "$src"`。
 

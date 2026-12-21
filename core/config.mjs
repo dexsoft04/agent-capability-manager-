@@ -564,9 +564,14 @@ export function readUserConfig(file, label) {
     if (error instanceof AcmError) throw error;
     throw new AcmError('CONFIG_TOML', `无法读取 ${label} TOML 文件`);
   }
+  return parseUserToml(bytes, label);
+}
+
+export function parseUserToml(bytes, label) {
+  requireThat(bytes.length <= 512 * 1024, `${label} TOML 文件超限`, 'CONFIG_TOML');
   const python = pythonCommand();
   const result = spawnSync(python, ['-IBS', userParser], { input: bytes, encoding: 'utf8', timeout: 1800, maxBuffer: 1024 * 1024,
-    cwd: path.parse(file).root || undefined, windowsHide: true });
+    cwd: path.parse(process.execPath).root, windowsHide: true });
   if (result.status === 0) return JSON.parse(result.stdout);
   if (result.status === 2) {
     const { line, column, duplicate } = JSON.parse(result.stdout);

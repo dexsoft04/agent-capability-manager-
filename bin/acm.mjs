@@ -5,7 +5,7 @@ import { AcmError, defaultDevicePath, defaultPolicyPath, engines, isId, loadPoli
 import { codexProfileOption, isCodexProfile } from '../core/adapters.mjs';
 import { compare, doctor, linkSkill, prepare, requireTrustedConfiguration, skillDestination, verifyPolicyRoot } from '../core/plan.mjs';
 import { distribute } from '../core/distribution.mjs';
-import { deviceAssets } from '../core/device-assets.mjs';
+import { portable } from '../core/portable.mjs';
 import { run } from '../core/run.mjs';
 import { SessionStore } from '../core/store.mjs';
 import { assembleCodex } from '../core/codex-assembly.mjs';
@@ -29,27 +29,34 @@ available from a source, as opposed to an ACM copy. VISIBLE is a configured
 Skill value (1 default-visible; 0 explicit or disabled). A dash means unknown
 or inapplicable. Inventory browsing does not verify native availability.
 
-Manage the local ACM inventory
-  acm preview --device-sync [--profile NAME] [--source LOCAL_DIR]   Read-only
-  acm apply [--profile NAME] [--source LOCAL_DIR]                 Write
-  acm remove NAME [--dry-run]                                    Write unless dry-run
+Check assets (read-only)
+  acm check devops
 
-Point --source at a local directory containing acm/config.toml and
-acm/profiles/NAME.toml. Omit it when a local source is already configured.
-Preview before saving changes. Apply syncs the common layer and selected
-local environments. Remove targets one environment and keeps shared assets.
-
-  acm preview --device-sync --profile devops --source ./07_AI-Assets
-  acm apply --profile devops --source ./07_AI-Assets
-  acm remove devops --dry-run
+Install or remove one environment
+  acm apply --source ./devops.toml [--common ./config.toml] [--assets ./skills]
   acm remove devops
 
-Start a new Codex session with the selected environment
+Apply validates the common and named TOML, then installs missing Skill
+packages from ./skills/NAME only when --assets explicitly names the source.
+Remove deletes only the local environment TOML.
+
+Move the whole control plane
+  acm export --output ./environments.zip
+  acm import --source ./environments.zip
+  acm import --source ./environments.zip -f
+  acm undo-import IMPORT_ID
+
+Import reports conflicts and incomplete environments. -f can replace
+eligible content after saving the original. Use the returned import ID to
+undo the batch where later changes and shared references permit it.
+
+Start an authorized native configuration
   acm --profile devops -- codex
   acm --profile devops -- codex -p NATIVE_PROFILE
 
-Arguments after -- select the native engine and its options. Launcher
-authorization and native capability checks still apply.
+Arguments after -- select the native engine and its options. Installation
+does not grant launcher permissions or provide native Skill, Workflow or
+environment rule projection. Unsupported session selections are blocked.
 `;
 const contextFlags = ['policy', 'device', 'project', 'acm-profile', 'engine', 'workspace', 'role'];
 const flags = Object.freeze({ registry: ['policy'], resolve: [...contextFlags, 'simulate', 'alias'], doctor: contextFlags, preview: contextFlags,
@@ -89,40 +96,39 @@ function parse([action, ...args]) {
 }
 function parseDeviceEntry([action, ...args]) {
   if (action === 'desc') action = 'describe';
-  if (action === 'preview') args = args.filter(arg => arg !== '--device-sync');
   const allowed = {
-    list: ['source', 'names', 'long', 'json'], describe: ['source', 'origin', 'json'], preview: ['source', 'profile'],
-    apply: ['source', 'profile'], remove: ['dry-run'],
+    list: ['source', 'names', 'long', 'json'], describe: ['source', 'origin', 'json'], check: [],
+    apply: ['source', 'common', 'assets'], remove: ['dry-run'], export: ['output'], import: ['source', 'force'], 'undo-import': [],
   }[action];
   const opts = {};
-  if (action === 'describe' || action === 'remove') {
-    requireThat(isId(args[0]), `${action} 需要有效 Profile 名称`);
-    opts.name = args.shift();
+  if (['describe', 'remove', 'check', 'undo-import'].includes(action)) {
+    const name = args.shift();
+    requireThat(action === 'undo-import' ? Boolean(name) : isId(name), `${action} requires a valid name`);
+    opts.name = name;
   }
   while (args.length) {
     const token = args.shift();
-    const key = token.slice(2);
-    requireThat(token.startsWith('--') && allowed.includes(key) && !Object.hasOwn(opts, key),
-      '设备同步不接受旧会话选择参数或重复选项');
-    if (key === 'dry-run') opts.dryRun = true;
-    else if (['json', 'names', 'long'].includes(key)) opts[key] = true;
+    const key = token === '-f' ? 'force' : token.slice(2);
+    requireThat((token.startsWith('--') || token === '-f') && allowed.includes(key) && !Object.hasOwn(opts, key),
+      'Unsupported or repeated option');
+    if (['json', 'names', 'long', 'force', 'dry-run'].includes(key)) opts[key] = true;
     else {
-      requireThat(args.length && args[0] && !args[0].startsWith('-'), `--${key} 缺少参数`);
+      requireThat(args.length && args[0] && !args[0].startsWith('-'), `--${key} requires an argument`);
       opts[key] = args.shift();
     }
   }
   requireThat(['json', 'names', 'long'].filter(key => opts[key]).length <= 1, '--names, --long and --json cannot be used together');
   requireThat(opts.origin === undefined || ['self-developed', 'third-party'].includes(opts.origin),
     '--origin must be self-developed or third-party');
-  return { action, opts, deviceAction: true };
+  if (['apply', 'import'].includes(action)) requireThat(opts.source, `${action} requires --source`);
+  if (action === 'export') requireThat(opts.output, 'export requires --output');
+  return { action, opts: { ...opts, dryRun: opts['dry-run'] }, deviceAction: true };
 }
 
 function parseEntry(args) {
   const [action, ...rest] = args;
-  if (['list', 'desc', 'describe', 'remove'].includes(action) ||
-      (action === 'preview' && rest.includes('--device-sync')) ||
-      (action === 'apply' && (!rest.length || rest.includes('--profile') || rest.includes('--source')))) {
-    requireThat(rest.filter(token => token === '--device-sync').length <= 1, '--device-sync 不能重复');
+  if (['list', 'desc', 'describe', 'remove', 'check', 'export', 'import', 'undo-import'].includes(action) ||
+      (action === 'apply' && (!rest.length || rest.includes('--source') || rest.includes('--assets') || rest.includes('--common')))) {
     return parseDeviceEntry(args);
   }
   if (!args.length || Object.hasOwn(flags, args[0]) || ['help', '--help', '-h'].includes(args[0])) return parse(args);
@@ -214,7 +220,8 @@ function capabilityTable(result, terminalWidth) {
 }
 
 function outputDevice(action, opts) {
-  const result = deviceAssets(action, opts);
+  const result = portable(action, opts);
+  if (result.status === 'incomplete' || result.status === 'interrupted') process.exitCode = 2;
   if (opts.json) return output(result);
   if (action === 'list') {
     const profiles = result.profiles.filter(row => !row.issue);

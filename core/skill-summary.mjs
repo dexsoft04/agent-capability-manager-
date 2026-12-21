@@ -23,10 +23,12 @@ export function skillSummary(text, id) {
   if (front === undefined) return;
   const fields = front.replaceAll('\r\n', '\n');
   if (field(fields, 'name')?.trim() !== id) return;
+  const ownership = /^metadata:[ \t]*\n(?:[ \t]+[^\n]*\n)*?[ \t]+ownership:[ \t]*(personal|third-party)[ \t]*$/m.exec(fields)?.[1];
+  const metadata = ownership ? { origin: ownership === 'personal' ? 'self-developed' : ownership } : {};
   const description = field(fields, 'description')?.replace(/\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
     .replace(/\s+/gu, ' ').replace(/[\p{Cc}\p{Cf}]/gu, '').trim();
   if (!description || /(?:\b(?:api[_ -]?key|password|secret|token|authorization)\s*[:=]|\bBearer\s+\S+|-----BEGIN |\b(?:sk-[\w-]{12,}|gh[pousr]_[\w]{12,}|AKIA[A-Z0-9]{16})\b|\$\(|```|^\$\s|^`?(?:sudo|curl|wget|python3?|bash|sh|export)\s)/i.test(description)) {
-    return {};
+    return metadata;
   }
-  return { description };
+  return { ...metadata, description };
 }

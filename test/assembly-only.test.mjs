@@ -96,7 +96,12 @@ test('assembly v2 merges IDs and uses one controlled native invocation without c
   assert.doesNotMatch(JSON.stringify(view), /Fixture independent developer text|\/usr\/bin\/true/);
   const raw = ['-p', 'dev', '--no-alt-screen', 'Synthetic prompt'];
   const originalNative = fs.readFileSync(f.abs('native/config.toml'), 'utf8');
-  const ran = ok(f.invoke('--profile', 'sample', '--expect', view.digest, '--', 'codex', ...raw));
+  denied(f.invoke('--profile', 'sample', '--expect', view.digest, '--', 'codex', ...raw), /SESSION_PROJECTION_UNVERIFIED/);
+  f.put('home/.agents/acm/config.toml', encodeToml({ ...f.policy, skills: { visible: ['beta'] } }));
+  const { workflows, ...withoutWorkflow } = f.profile;
+  f.put('home/.agents/acm/profiles/sample.toml', encodeToml(withoutWorkflow));
+  const supported = ok(f.invoke('preview', ...v2));
+  const ran = ok(f.invoke('--profile', 'sample', '--expect', supported.digest, '--', 'codex', ...raw));
   assert.deepEqual(ran.argv.slice(-raw.length), raw);
   assert.deepEqual(ran.argv.slice(0, 3), ['--no-daemon', '-c', `developer_instructions=${JSON.stringify(f.instruction)}`]);
   assert.ok(ran.argv.includes('mcp_servers.fixture-server.required=true'));
@@ -105,9 +110,9 @@ test('assembly v2 merges IDs and uses one controlled native invocation without c
   assert.equal(fs.readFileSync(f.abs('native/config.toml'), 'utf8'), originalNative);
   const sessionRoot = fs.readdirSync(f.abs('.')).find(name => name.startsWith('acm-sessions-v1-'));
   assert.deepEqual(fs.readdirSync(f.abs(sessionRoot)), []);
-  f.put('home/.agents/skills/alpha/SKILL.md', '---\nname: alpha\ndescription: Updated.\n---\nNew content.\n');
-  denied(f.invoke('--profile', 'sample', '--expect', view.digest, '--', 'codex', ...raw), /PREVIEW_DRIFT/);
-  assert.notEqual(ok(f.invoke('preview', ...v2)).digest, view.digest);
+  f.put('home/.agents/skills/beta/SKILL.md', '---\nname: beta\ndescription: Updated.\n---\nNew content.\n');
+  denied(f.invoke('--profile', 'sample', '--expect', supported.digest, '--', 'codex', ...raw), /PREVIEW_DRIFT/);
+  assert.notEqual(ok(f.invoke('preview', ...v2)).digest, supported.digest);
 });
 
 test('the shared loader ignores sibling profiles and a named layer needs no native engine', unix, t => {
@@ -175,7 +180,9 @@ test('missing, colliding, untrusted and unsupported required selections fail clo
   f.put('native/dev.config.toml', 'developer_instructions="Conflicting native text"\n');
   denied(launch('-p', 'dev'), /developer_instructions.*冲突/);
   f.put('native/dev.config.toml', encodeToml({ developer_instructions: f.instruction }));
-  assert.ok(!ok(launch('-p', 'dev')).argv.some(arg => arg.startsWith('developer_instructions=')));
+  const matching = ok(f.invoke('preview', '--acm-profile', 'sample', '--engine', 'codex', '-p', 'dev'));
+  assert.equal(matching.native.selection.instructions.status, 'native-instructions-matched');
+  denied(launch('-p', 'dev'), /SESSION_PROJECTION_UNVERIFIED/);
   const projectSkill = f.put('work/.agents/skills/alpha/SKILL.md', '---\nname: alpha\ndescription: Duplicate.\n---\n');
   denied(launch(), /同名/);
   fs.rmSync(projectSkill);
@@ -203,6 +210,10 @@ test('default ACM HOME can link only to its pinned root and CLI install/remove i
   f.device.policyRoot = truth;
   f.saveDevice();
   assert.ok(ok(f.invoke('preview')).assembly.skills.length);
+  denied(f.invoke('--profile', 'sample', '--', 'codex'), /SESSION_PROJECTION_UNVERIFIED/);
+  const { workflows, ...withoutWorkflow } = f.profile;
+  f.put('library/acm/config.toml', encodeToml({ ...f.policy, skills: { visible: ['beta'] } }));
+  f.put('library/acm/profiles/sample.toml', encodeToml(withoutWorkflow));
   assert.ok(ok(f.invoke('--profile', 'sample', '--', 'codex')).argv.length);
   const actual = f.abs('library/acm/profiles/sample.toml');
   fs.renameSync(actual, actual + '.bak');
@@ -367,8 +378,9 @@ test('explicit skill installation links one trusted package and survives later p
   assert.equal(ok(f.invoke('asset-path', '--kind', 'third-party', '--id', 'more')).exists, false);
   for (const mode of ['disabled', 'visible']) {
     f.put('home/.agents/acm/config.toml', encodeToml({ version: 2, skills: { [mode]: [id] } }));
-    const args = ok(f.invoke('--', 'codex')).argv;
-    assert.equal(args.some(arg => arg.includes('skills.config')), mode === 'disabled');
+    const result = f.invoke('--', 'codex');
+    if (mode === 'disabled') assert.ok(ok(result).argv.some(arg => arg.includes('skills.config')));
+    else denied(result, /SESSION_PROJECTION_UNVERIFIED/);
     assert.equal(fs.realpathSync(entry), path.dirname(source));
   }
   f.put('library/vendor/alpha/SKILL.md', '---\nname: alpha\n---\n');
@@ -434,6 +446,9 @@ test('native nested roles conflict even when two entries point to the same insta
 
 test('plugin collisions only permit disabling verified personal paths', unix, t => {
   const f = fixture(t);
+  const { workflows, ...withoutWorkflow } = f.profile;
+  f.put('home/.agents/acm/config.toml', encodeToml({ ...f.policy, skills: { visible: ['beta'] } }));
+  f.put('home/.agents/acm/profiles/sample.toml', encodeToml(withoutWorkflow));
   f.put('native/plugins/cache/sample/skills/beta/SKILL.md', '---\nname: beta\ndescription: Plugin.\n---\n');
   const args = ['--profile', 'sample', '--', 'codex'];
   assert.equal(f.invoke(...args).status, 2);
