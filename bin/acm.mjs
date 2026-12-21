@@ -5,35 +5,31 @@ import { AcmError, defaultDevicePath, defaultPolicyPath, engines, isId, loadPoli
 import { codexProfileOption, isCodexProfile } from '../core/adapters.mjs';
 import { compare, doctor, linkSkill, prepare, requireTrustedConfiguration, skillDestination, verifyPolicyRoot } from '../core/plan.mjs';
 import { distribute } from '../core/distribution.mjs';
+import { deviceAssets } from '../core/device-assets.mjs';
 import { run } from '../core/run.mjs';
 import { SessionStore } from '../core/store.mjs';
 import { assembleCodex } from '../core/codex-assembly.mjs';
 
 const usage = `Agent Capability Manager
-  acm [--profile NAME] -- AGENT [原生参数...]
-  acm [--policy FILE.toml] [--device FILE.toml] [--workspace DIR] [--profile NAME] -- codex [-p NATIVE_PROFILE]
 
-  acm install --source LOCAL_DIR [--expect SHA256] [--npx FILE] [--dry-run]
-  acm update [--source LOCAL_DIR] [--expect SHA256] [--npx FILE] [--dry-run]
-  acm registry [--policy FILE.toml]
-  acm resolve|preview [--policy FILE.toml] [--acm-profile ID] [--engine ID] [--workspace DIR]
-  acm doctor|diff|apply|run [--policy FILE.toml] [--device FILE.toml] [--acm-profile ID] --engine ID [--workspace DIR]
-  旧作用域/迁移策略使用 --project ID（不与 --acm-profile 并用）
-  acm diff [selection flags] [--against SESSION]
-  acm apply [selection flags] [--expect SHA256]
-  acm run [selection flags] [--expect SHA256] [--native | --auth] [--allow-limited] [-- 'single prompt']
-  acm rollback --session SESSION
-  acm link-skill --kind personal|third-party --id ID [--device FILE.toml]
-  acm asset-path --kind personal|third-party --id ID [--device FILE.toml]
+启动
+  acm -- codex
+  acm --profile NAME -- codex [-p NATIVE_PROFILE]
 
-ACM 默认加载 ~/.agents/acm/config.toml；--policy 或 ACM_CONFIG_DIR 可覆盖。
---acm-profile NAME 才加载同根 profiles/NAME.toml。设备位置见 docs/configuration.md。
-没有引擎或 device.toml 时 resolve/preview 仅预览配置，不核对授权、不生成启动计划。
-启动语法在首个 -- 后接引擎及其原生 argv；Codex -p/--profile 在该边界之后属于 Codex。
-保留原生设置；可能变更信任、运行范围或加载器的参数会拒绝。选择仅影响新启动。
-管理命令的 --acm-profile 选择 ACM Profile，-p 选择原生 Codex Profile。
---native 只用于已登记的 Pi 试点；Codex 沿用调用者认证，不传 --auth。
-输出为 JSON（run 转交引擎终端输入/输出）。--simulate 只解析策略，不访问工作区或资产。
+浏览能力
+  acm list [--source LOCAL_DIR]
+  acm describe NAME [--source LOCAL_DIR]
+
+安装或更新本机库存
+  acm preview --device-sync [--profile NAME] [--source LOCAL_DIR]
+  acm apply [--profile NAME] [--source LOCAL_DIR]
+
+定向移除本机部署
+  acm remove NAME [--dry-run]
+
+设备同步只写 ACM 自有库存。会话预览使用 acm preview --engine codex。
+设备库存中的 Skill 和 Workflow 仍需独立核对原生会话装配。
+旧命令及其参数见 docs/configuration.md。
 `;
 const contextFlags = ['policy', 'device', 'project', 'acm-profile', 'engine', 'workspace', 'role'];
 const flags = Object.freeze({ registry: ['policy'], resolve: [...contextFlags, 'simulate', 'alias'], doctor: contextFlags, preview: contextFlags,
@@ -71,7 +67,39 @@ function parse([action, ...args]) {
   }
   return { action, opts, prompt };
 }
+function parseDeviceEntry([action, ...args]) {
+  if (action === 'preview') args = args.filter(arg => arg !== '--device-sync');
+  const allowed = {
+    list: ['source'], describe: ['source'], preview: ['source', 'profile'],
+    apply: ['source', 'profile'], remove: ['dry-run'],
+  }[action];
+  const opts = {};
+  if (action === 'describe' || action === 'remove') {
+    requireThat(isId(args[0]), `${action} 需要有效 Profile 名称`);
+    opts.name = args.shift();
+  }
+  while (args.length) {
+    const token = args.shift();
+    const key = token.slice(2);
+    requireThat(token.startsWith('--') && allowed.includes(key) && !Object.hasOwn(opts, key),
+      '设备同步不接受旧会话选择参数或重复选项');
+    if (key === 'dry-run') opts.dryRun = true;
+    else {
+      requireThat(args.length && args[0] && !args[0].startsWith('-'), `--${key} 缺少参数`);
+      opts[key] = args.shift();
+    }
+  }
+  return { action, opts, deviceAction: true };
+}
+
 function parseEntry(args) {
+  const [action, ...rest] = args;
+  if (['list', 'describe', 'remove'].includes(action) ||
+      (action === 'preview' && rest.includes('--device-sync')) ||
+      (action === 'apply' && (!rest.length || rest.includes('--profile') || rest.includes('--source')))) {
+    requireThat(rest.filter(token => token === '--device-sync').length <= 1, '--device-sync 不能重复');
+    return parseDeviceEntry(args);
+  }
   if (!args.length || Object.hasOwn(flags, args[0]) || ['help', '--help', '-h'].includes(args[0])) return parse(args);
   const boundary = args.indexOf('--');
   const engine = args[boundary + 1];
@@ -92,8 +120,9 @@ function parseEntry(args) {
 const output = (data) => console.log(JSON.stringify(data, null, 2));
 async function main() {
   requireThat(Number(process.versions.node.split('.')[0]) >= 22, '需要 Node.js 22 或更新版本');
-  const { action, opts, prompt, agentArgv } = parseEntry(process.argv.slice(2));
+  const { action, opts, prompt, agentArgv, deviceAction } = parseEntry(process.argv.slice(2));
   if (action === 'help') return console.log(usage.trimEnd());
+  if (deviceAction) return output(deviceAssets(action, opts));
   if (['install', 'update'].includes(action)) return output(distribute(action, opts));
   if (action === 'rollback') return output(new SessionStore().rollback(opts.session));
   const policyPath = opts.policy ? path.resolve(opts.policy) : defaultPolicyPath();
