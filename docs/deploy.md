@@ -6,15 +6,15 @@
 
 | 意图 | 操作 |
 | --- | --- |
-| 列出可选环境，每行一个名称 | `acm list [--source LOCAL_DIR] [--long \| --json]` |
-| 按类别查看有效声明与来源 | `acm desc NAME [--source LOCAL_DIR] [--json]` |
+| 列出环境及简介 | `acm list [--source LOCAL_DIR] [--names \| --json]` |
+| 按类别查看有效声明与来源 | `acm desc NAME [--source LOCAL_DIR] [--origin ORIGIN] [--json]` |
 | 预览库存的新增、覆盖和移除 | `acm preview --device-sync [--profile NAME] [--source LOCAL_DIR]` |
 | 同步库存 | `acm apply [--profile NAME] [--source LOCAL_DIR]` |
 | 预览或定向移除已选部署 | `acm remove NAME [--dry-run]` |
 
-`list` 与 `desc` 使用同一配置根。先用 `list` 获取名称，再把名称交给 `desc NAME`。空列表没有输出。显式 `list --json` 额外提供部署状态与无效配置诊断，`desc NAME --json` 提供声明结构。两者的输出均只用于读取和展示，配置来源是公共 `config.toml` 与各自的 `profiles/NAME.toml`。`describe NAME` 仍可作为兼容别名。
+`list` 与 `desc` 使用同一配置根。默认 `list` 列出名称和简介，`--names` 只输出可直接传给 `desc NAME` 的名称。`--long` 等同默认表格。空列表没有输出。显式 `list --json` 额外提供部署状态与无效配置诊断，`desc NAME --json` 提供声明结构。两者的输出均只用于读取和展示，配置来源是公共 `config.toml` 与各自的 `profiles/NAME.toml`。`describe NAME` 仍可作为兼容别名。
 
-每份命名 Profile 可在开头填写英文简介。简介是公开展示内容，请勿放入凭据或私密数据。显示器接受至多 160 个可打印 ASCII 字符的单行简介，无简介或格式不符时省略。该字段不进入能力计划、权限配置或会话上下文。旧版客户端可能拒绝这个新字段，混用旧客户端的设备应先确认兼容性。
+每份命名 Profile 可在开头填写英文简介。简介是公开展示内容，请勿放入凭据或私密数据。显示器接受至多 160 个可打印 ASCII 字符的单行简介，无简介或格式不符时省略。该字段不进入能力计划、权限配置或会话上下文。
 
 ```toml
 # acm/profiles/rendering.toml
@@ -25,7 +25,7 @@ visible = ["godot-shaders"]
 ```
 
 ```text
-$ acm list --long
+$ acm list
 NAME       DESCRIPTION
 rendering  Shader authoring and rendering checks.
 
@@ -34,9 +34,13 @@ Name: rendering
 Description: Shader authoring and rendering checks.
 
 Skills:
-  NAME           SOURCE   MODE
-  godot-shaders  profile  visible
+  NAME                            SOURCE   MODE     VISIBLE  ORIGIN       LAST MODIFIED  DESCRIPTION
+  godot-shaders                   profile  visible  1        third-party  -              Shader authoring guidance.
 ```
+
+`SOURCE` 区分公共与命名声明层，`ORIGIN` 使用可定位同名原件的 ACM Skill 分类。个人库显示 `self-developed`，第三方库显示 `third-party`。未知用 `-`。可用 `--origin self-developed` 或 `--origin third-party` 筛选，亦可与 `--json` 同用。未筛选的 JSON 保留原有结构。Skill 表的 `VISIBLE` 表示声明是否默认可见，`1` 为 visible，`0` 为 explicit 或 disabled，两种状态仍可由 MODE 区分。此值不代表原生装配结果。
+
+`LAST MODIFIED` 使用可核对的本地定义文件在源目录中的 UTC 修改日期。规则、指令、已定位的 Skill 与单文件 `WORKFLOW.md` 可提供日期。ACM 安装副本及无法定位独立原件时显示 `-`。公开能力简介只读经过核对的 Skill frontmatter，折叠空白、清理控制字符，有明显命令或凭据内容的简介省略。每个能力在输出中只有一行，NAME 在所有分表采用同一上限。字符空间不足时截断人读名称和简介，机器名称保持完整。
 
 省略 `--profile` 会同步公共层及本机已部署的 Profile。首次只同步公共层。显式 `--profile NAME` 把该名称加到本机部署集合。配置源已撤回的资产和命名文件会在同步时从该集合及库存移除。更换来源时，一次同步会对照新来源处理整个本机部署集合。收据只记录部署选择和文件归属，后续声明仍从原有的分层 TOML 读取。
 

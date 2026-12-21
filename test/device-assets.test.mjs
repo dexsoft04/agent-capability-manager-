@@ -78,13 +78,14 @@ test('list feeds desc directly on the default and explicit independent TOML sour
   f.src('acm/profiles/old.json', '{}');
   f.src('acm/profiles/broken.toml', 'invalid TOML fixture');
 
-  const defaultList = text('list');
+  assert.match(text('list'), /^NAME +DESCRIPTION\nalpha\nbeta\ndefault\n$/);
+  const defaultList = text('list', '--names');
   assert.equal(defaultList, 'alpha\nbeta\ndefault\n');
   const name = defaultList.split('\n')[0];
   const desc = text('desc', name);
   assert.equal(desc.split('\n')[0], 'Name: ' + name);
   assert.match(desc, /AGENTS\.md +common/);
-  assert.match(desc, /\nSkills:\n  NAME +SOURCE +MODE\n  a +profile +explicit/);
+  assert.match(desc, /\nSkills:\n  NAME +SOURCE +MODE +VISIBLE +ORIGIN +LAST MODIFIED +DESCRIPTION\n  a +profile +explicit +0 +self-developed/);
   assert.match(desc, /alpha\.md +profile/);
   assert.doesNotMatch(desc, /inspect|reviewer|PRIVATE_FIXTURE_TEXT|synthetic-auth/);
   assert.equal(text('describe', name), desc);
@@ -96,7 +97,7 @@ test('list feeds desc directly on the default and explicit independent TOML sour
   f.put(other, 'acm/profiles/check.toml', '[mcp]\nenabled=["read-only"]\n');
   f.put(other, 'acm/profiles/independent.toml', '[mcp]\nenabled=["other-tool"]\n');
   const selected = ['--source', other];
-  const explicit = text('list', ...selected);
+  const explicit = text('list', '--names', ...selected);
   assert.equal(explicit, 'check\nindependent\n');
   const named = explicit.split('\n')[0];
   const detail = text('desc', named, ...selected);
@@ -127,7 +128,7 @@ test('optional English descriptions and aligned columns stay outside the policy 
   assert.deepEqual(run(...preview), oldPlan);
   assert.deepEqual(run('preview', '--device-sync', '--profile', 'alpha', ...opts), oldInventory);
 
-  const name = text('list', ...opts).split('\n')[0];
+  const name = text('list', '--names', ...opts).split('\n')[0];
   assert.equal(name, 'alpha');
   assert.match(text('list', '--long', ...opts), /^NAME +DESCRIPTION\nalpha +Read-only build and shader guidance\.\nbeta\ndefault\n$/);
   assert.match(text('desc', name, ...opts), /^Name: alpha\nDescription: Read-only build and shader guidance\./);
@@ -137,23 +138,66 @@ test('optional English descriptions and aligned columns stay outside the policy 
   assert.ok(!Object.hasOwn(run('desc', 'beta', '--json', ...opts), 'description'));
   assert.match(f.refuse('list', '--long', '--json', ...opts).message, /cannot be used together/);
 
-  const longName = 'fixture-deliberately-long-shader-skill';
-  fs.writeFileSync(f.alpha, configuration.replace('explicit=["a"]', 'explicit=["a"]\nvisible=["' + longName + '"]'));
   f.src('acm/profiles/redacted.toml', 'description = "hidden-fixture\\u001b[32m"\n');
-  const desc = text('desc', name, ...opts);
-  const rows = desc.split('Skills:\n')[1].split('\n\n')[0].split('\n');
-  assert.deepEqual(rows.map(row => row.trim().split(/ +/)), [
-    ['NAME', 'SOURCE', 'MODE'], ['a', 'profile', 'explicit'], [longName, 'profile', 'visible'],
-  ]);
-  const [header, ...body] = rows;
-  for (const row of body) {
-    assert.equal(row.indexOf('profile'), header.indexOf('SOURCE'));
-    assert.equal(row.search(/explicit|visible/), header.indexOf('MODE'));
-  }
   assert.doesNotMatch(text('desc', 'redacted', ...opts), /Description:|hidden-fixture|\u001b/);
   assert.doesNotMatch(text('list', '--long', ...opts), /hidden-fixture|PRIVATE_FIXTURE_TEXT|synthetic-auth/);
   assert.doesNotMatch(text('list', '--json', ...opts), /hidden-fixture|PRIVATE_FIXTURE_TEXT|synthetic-auth/);
   assert.ok(!fs.existsSync(f.store));
+  f.nativeUnchanged();
+});
+
+test('desc reads confined skill metadata and fits independent tables without changing JSON', supported, t => {
+  const f = fixture(t), { text, run, source } = f;
+  const args = ['--source', source];
+  const longSkill = 'fixture-deliberately-long-shader-skill';
+  const longMcp = 'fixture-deliberately-long-service-definition';
+  const original = fs.readFileSync(f.alpha, 'utf8');
+  fs.writeFileSync(f.alpha, original.replace('[skills]\n', `[skills]\nvisible=["${longSkill}"]\ndisabled=["disabled-skill", "missing", "private-link", "unmatched"]\n`) +
+    `[mcp]\nenabled=["${longMcp}"]\n`);
+  const long = f.src(`skills/third-party/${longSkill}/SKILL.md`,
+    `---\nname: ${longSkill}\ndescription: >-\n  Multi-line public field.\n  ${'Keep only the public summary. '.repeat(4)}\n---\nASSET_BODY_HIDDEN\n`);
+  fs.utimesSync(long, new Date('2021-01-02T03:04:05Z'), new Date('2021-01-02T03:04:05Z'));
+  f.src('skills/personal/disabled-skill/SKILL.md', '---\nname: disabled-skill\n---\n');
+  f.src('skills/personal/unmatched/SKILL.md', '---\nname: different-name\ndescription: WRONG_IDENTITY\n---\n');
+  fs.mkdirSync(path.join(source, 'skills/personal/private-link'));
+  const secret = f.put(f.root, 'private.md', '---\nname: private-link\ndescription: PRIVATE_FILE_HIDDEN\n---\n');
+  fs.symlinkSync(secret, path.join(source, 'skills/personal/private-link/SKILL.md'));
+  f.src('skills/personal/a/SKILL.md', '---\nname: a\ndescription: "api_key=PRIVATE_VALUE_HIDDEN"\n---\nASSET_BODY_HIDDEN');
+  const desc = text('desc', 'alpha', ...args);
+  const [header, ...rows] = desc.split('Skills:\n')[1].split('\n\n')[0].split('\n');
+  assert.match(header, /NAME +SOURCE +MODE +VISIBLE +ORIGIN +LAST MODIFIED +DESCRIPTION/);
+  assert.match(rows.join('\n'), /a +profile +explicit +0 +self-developed +[\d-]+ +-/);
+  assert.match(rows.join('\n'), /disabled-skill +profile +disabled +0 +self-developed/);
+  assert.match(rows.join('\n'), /fixture-deliberately-long-sha… +profile +visible +1 +third-party +2021-01-02 +Multi-line public field\./);
+  assert.match(rows.join('\n'), /private-link +profile +disabled +0 +- +- +-/);
+  assert.match(rows.join('\n'), /unmatched +profile +disabled +0 +- +- +-/);
+  assert.doesNotMatch(desc, /PRIVATE_|ASSET_BODY_HIDDEN|WRONG_IDENTITY/);
+  for (const row of rows) assert.equal(row.indexOf('profile'), header.indexOf('SOURCE'));
+  const [mcpHeader, mcpRow] = desc.split('MCP:\n')[1].split('\n');
+  assert.equal(mcpRow.indexOf('profile'), mcpHeader.indexOf('SOURCE'));
+  assert.equal(mcpHeader.indexOf('SOURCE'), header.indexOf('SOURCE'));
+  assert.match(mcpRow, /fixture-deliberately-long-ser…/);
+  assert.doesNotMatch(mcpHeader, /VISIBLE/);
+  const all = run('desc', 'alpha', '--json', ...args);
+  assert.deepEqual(all.entries.skills.find(row => row.id === longSkill),
+    { id: longSkill, mode: 'visible', source: 'profile' });
+  const self = text('desc', 'alpha', '--origin', 'self-developed', ...args);
+  assert.match(self, /disabled-skill/);
+  assert.doesNotMatch(self, /fixture-deliberately|missing|private-link|MCP:|Hooks:|Rules:/);
+  const third = run('describe', 'alpha', '--json', '--origin', 'third-party', ...args);
+  assert.deepEqual(Object.keys(third.entries), ['skills']);
+  assert.deepEqual(third.entries.skills.map(row => row.id), [longSkill]);
+  assert.deepEqual(third.requireNativeHooks, { value: false, sources: [] });
+  assert.match(text('desc', 'default', '--origin', 'third-party', ...args), /No capabilities match origin: third-party/);
+  assert.match(f.refuse('desc', 'alpha', '--origin', 'guess', ...args).message, /must be self-developed or third-party/);
+
+  const vault = path.join(f.home, '.local/share/acm/vault/07_AI-Assets');
+  fs.mkdirSync(path.dirname(vault), { recursive: true, mode: 0o700 });
+  const copied = spawnSync('cp', ['-a', source, vault], { encoding: 'utf8' });
+  assert.equal(copied.status, 0, copied.stderr);
+  const installed = text('desc', 'alpha', '--source', vault);
+  assert.doesNotMatch(installed, /2021-01-02/);
+  assert.match(installed, /third-party +- +Multi-line public/);
   f.nativeUnchanged();
 });
 
@@ -230,7 +274,7 @@ test('reconcile repairs byte, missing-file and mode drift and honors selective o
   assert.equal(fs.existsSync(f.alpha), true);
   assert.equal(fs.existsSync(path.join(source, 'instructions/alpha.md')), true);
   fs.unlinkSync(f.alpha);
-  assert.equal(f.text('list'), 'beta\ndefault\n');
+  assert.equal(f.text('list', '--names'), 'beta\ndefault\n');
   assert.deepEqual(run('list', '--json').undeclaredDeployments, ['alpha']);
   assert.deepEqual(run('apply').profiles, []);
   assert.deepEqual(run('list', '--json').undeclaredDeployments, []);

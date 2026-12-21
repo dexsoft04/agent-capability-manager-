@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { skillSummary } from './skill-summary.mjs';
 import { defaultPolicyPath, isId, isLocalPath, isRelative, loadPolicy, own, requireThat, resolveSelection } from './config.mjs';
 
 const check = (ok, message) => requireThat(ok, message, 'DEVICE_ASSETS');
@@ -191,7 +192,48 @@ function declared(file, profile) {
   return { policy, profileDescriptions, assembly: resolveSelection(policy, undefined, { acmProfile: profile }).assembly };
 }
 
-function description(file, name) {
+function definition(source, relative, readHeader = false) {
+  if (!safeAsset(relative) || ![source, ...parents(relative).map(dir => path.join(source, dir))].every(verifyDirectory)) return;
+  const file = path.join(source, relative), info = stat(file);
+  if (!info) return;
+  check(info.isFile() && info.nlink === 1 && fs.realpathSync(file) === file &&
+    (process.platform === 'win32' || [0, process.getuid()].includes(info.uid) && !(info.mode & 0o022)),
+  'Untrusted capability definition');
+  if (!readHeader) return info;
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+  try {
+    const open = fs.fstatSync(fd);
+    check(open.isFile() && open.dev === info.dev && open.ino === info.ino && open.nlink === 1,
+      'Capability definition changed while opening');
+    const buffer = Buffer.alloc(8192);
+    return { mtimeMs: open.mtimeMs, header: buffer.subarray(0, fs.readSync(fd, buffer)).toString('utf8') };
+  } finally { fs.closeSync(fd); }
+}
+
+function capabilityMetadata(source, kind, row, originalDates) {
+  const date = info => originalDates && info?.mtimeMs > 0
+    ? { lastModified: new Date(info.mtimeMs).toISOString().slice(0, 10) } : {};
+  try {
+    if (kind === 'skills') {
+      const definitions = ['personal', 'third-party'].flatMap(category => {
+        const info = definition(source, `skills/${category}/${row.id}/SKILL.md`, true);
+        return info ? [{ category, info }] : [];
+      });
+      if (definitions.length !== 1) return {};
+      const [{ category, info }] = definitions;
+      const summary = skillSummary(info.header, row.id);
+      return summary ? { origin: category === 'personal' ? 'self-developed' : 'third-party', ...date(info), ...summary } : {};
+    }
+    const file = kind === 'rules' || kind === 'instructions' ? `${kind}/${row.file}` :
+      kind === 'workflows' ? `workflows/${row.id}/WORKFLOW.md` : undefined;
+    return file && originalDates ? date(definition(source, file)) : {};
+  } catch (error) {
+    if (error.code !== 'DEVICE_ASSETS' && !['ENOENT', 'ENOTDIR', 'ELOOP', 'EACCES', 'EPERM'].includes(error.code)) throw error;
+    return {};
+  }
+}
+
+function description(file, name, { local, originalDates, json, origin }) {
   check(stat(path.join(path.dirname(file), 'profiles', name + '.toml')),
     `配置源中找不到环境「${name}」，可用 acm list 查看名称`);
   const { policy, profileDescriptions, assembly } = declared(file, name);
@@ -206,7 +248,19 @@ function description(file, name) {
   const requireNativeHooks = { value: assembly.hooks.require_native,
     sources: [...(policy.hooks?.require_native ? ['common'] : []), ...(named.hooks?.require_native ? ['profile'] : [])] };
   const description = profileDescriptions?.[name];
-  return { name, ...(description && { description }), entries, requireNativeHooks };
+  if (!json || origin) {
+    for (const [kind, rows] of Object.entries(entries)) {
+      const matched = rows.flatMap(row => {
+        const metadata = capabilityMetadata(local, kind, row, originalDates);
+        if (origin && metadata.origin !== origin) return [];
+        return [json ? row : { ...row, metadata }];
+      });
+      if (origin && !matched.length) delete entries[kind];
+      else entries[kind] = matched;
+    }
+  }
+  return { name, ...(description && { description }), entries,
+    requireNativeHooks: origin ? { value: false, sources: [] } : requireNativeHooks };
 }
 
 function inventory(source, previous, profile) {
@@ -317,7 +371,9 @@ export function deviceAssets(action, opts = {}) {
         undeclaredDeployments: active.filter(name => !profiles.some(row => row.name === name)),
         ...(current.receipt && !sameSource && { differentDeploymentSource: true }) };
     }
-    if (action === 'describe') return description(file, name);
+    if (action === 'describe') return description(file, name, {
+      ...opts, local, originalDates: !inTree(path.dirname(root), local),
+    });
     if (action === 'remove' && !current.receipt?.profiles.includes(name)) {
       return { mode: 'device', status: dryRun ? 'preview' : 'unchanged', added: [], overwritten: [], removed: [],
         profiles: current.receipt?.profiles ?? [] };

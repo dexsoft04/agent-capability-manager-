@@ -12,27 +12,44 @@ import { assembleCodex } from '../core/codex-assembly.mjs';
 
 const usage = `Agent Capability Manager
 
-启动
-  acm -- codex
-  acm --profile NAME -- codex [-p NATIVE_PROFILE]
+Browse (read-only)
+  acm list [--source LOCAL_DIR] [--names | --json]
+  acm desc NAME [--source LOCAL_DIR] [--origin self-developed|third-party] [--json]
+  acm list
+  acm list --names
+  acm desc devops
+  acm desc devops --origin self-developed
+  acm desc devops --origin third-party
 
-浏览能力
-  acm list [--source LOCAL_DIR] [--long | --json]
-  acm desc NAME [--source LOCAL_DIR] [--json]
+List shows names and descriptions. Use --names for one bare name per line
+or --json for structured data. Describe is an alias for desc.
+SOURCE identifies the common/profile layer. ORIGIN uses verified asset
+classification. LAST MODIFIED is the local definition's UTC date when
+available from a source, as opposed to an ACM copy. VISIBLE is a configured
+Skill value (1 default-visible; 0 explicit or disabled). A dash means unknown
+or inapplicable. Inventory browsing does not verify native availability.
 
-  先运行 acm list，再用返回的名称查看详情，例如 acm desc notebook。
-  describe 是 desc 的兼容别名。
+Manage the local ACM inventory
+  acm preview --device-sync [--profile NAME] [--source LOCAL_DIR]   Read-only
+  acm apply [--profile NAME] [--source LOCAL_DIR]                 Write
+  acm remove NAME [--dry-run]                                    Write unless dry-run
 
-安装或更新本机库存
-  acm preview --device-sync [--profile NAME] [--source LOCAL_DIR]
-  acm apply [--profile NAME] [--source LOCAL_DIR]
+Point --source at a local directory containing acm/config.toml and
+acm/profiles/NAME.toml. Omit it when a local source is already configured.
+Preview before saving changes. Apply syncs the common layer and selected
+local environments. Remove targets one environment and keeps shared assets.
 
-定向移除本机部署
-  acm remove NAME [--dry-run]
+  acm preview --device-sync --profile devops --source ./07_AI-Assets
+  acm apply --profile devops --source ./07_AI-Assets
+  acm remove devops --dry-run
+  acm remove devops
 
-设备同步只写 ACM 自有库存。会话预览使用 acm preview --engine codex。
-设备库存中的 Skill 和 Workflow 仍需独立核对原生会话装配。
-旧命令及其参数见 docs/configuration.md。
+Start a new Codex session with the selected environment
+  acm --profile devops -- codex
+  acm --profile devops -- codex -p NATIVE_PROFILE
+
+Arguments after -- select the native engine and its options. Launcher
+authorization and native capability checks still apply.
 `;
 const contextFlags = ['policy', 'device', 'project', 'acm-profile', 'engine', 'workspace', 'role'];
 const flags = Object.freeze({ registry: ['policy'], resolve: [...contextFlags, 'simulate', 'alias'], doctor: contextFlags, preview: contextFlags,
@@ -74,7 +91,7 @@ function parseDeviceEntry([action, ...args]) {
   if (action === 'desc') action = 'describe';
   if (action === 'preview') args = args.filter(arg => arg !== '--device-sync');
   const allowed = {
-    list: ['source', 'long', 'json'], describe: ['source', 'json'], preview: ['source', 'profile'],
+    list: ['source', 'names', 'long', 'json'], describe: ['source', 'origin', 'json'], preview: ['source', 'profile'],
     apply: ['source', 'profile'], remove: ['dry-run'],
   }[action];
   const opts = {};
@@ -88,13 +105,15 @@ function parseDeviceEntry([action, ...args]) {
     requireThat(token.startsWith('--') && allowed.includes(key) && !Object.hasOwn(opts, key),
       '设备同步不接受旧会话选择参数或重复选项');
     if (key === 'dry-run') opts.dryRun = true;
-    else if (key === 'json' || key === 'long') opts[key] = true;
+    else if (['json', 'names', 'long'].includes(key)) opts[key] = true;
     else {
       requireThat(args.length && args[0] && !args[0].startsWith('-'), `--${key} 缺少参数`);
       opts[key] = args.shift();
     }
   }
-  requireThat(!(opts.json && opts.long), '--long and --json cannot be used together');
+  requireThat(['json', 'names', 'long'].filter(key => opts[key]).length <= 1, '--names, --long and --json cannot be used together');
+  requireThat(opts.origin === undefined || ['self-developed', 'third-party'].includes(opts.origin),
+    '--origin must be self-developed or third-party');
   return { action, opts, deviceAction: true };
 }
 
@@ -135,30 +154,86 @@ function table(headers, rows) {
   return values.map(row => headers.map((_, index) => (row[index] ?? '').padEnd(widths[index])).join('  ').trimEnd());
 }
 
+const graphemes = new Intl.Segmenter('en', { granularity: 'grapheme' });
+const wide = /[\p{Emoji_Presentation}\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe10-\ufe6f\uff01-\uff60\uffe0-\uffe6\u{20000}-\u{3ffff}]/u;
+const widthOf = segment => /[\uFE0F]/u.test(segment) || wide.test(segment) ? 2 : 1;
+function clip(text, limit) {
+  const segments = [...graphemes.segment(text)];
+  let width = 0, value = '';
+  for (const { segment } of segments) {
+    width += widthOf(segment);
+    if (width > limit - 1) {
+      if (width === limit && value.length + segment.length === text.length) return text;
+      return value + '…';
+    }
+    value += segment;
+  }
+  return text;
+}
+
+function nameCell(text, width) {
+  const value = clip(text, width);
+  const used = [...graphemes.segment(value)].reduce((sum, { segment }) => sum + widthOf(segment), 0);
+  return value + ' '.repeat(width - used);
+}
+
+function capabilityTable(result, terminalWidth) {
+  const gap = terminalWidth < 85 ? ' ' : '  ';
+  const sections = [];
+  for (const [kind, entries] of Object.entries(result.entries)) {
+    const hasMode = entries.some(({ mode }) => mode);
+    const visible = kind === 'skills';
+    const headers = ['NAME', 'SOURCE', ...(hasMode ? ['MODE'] : []), ...(visible ? ['VISIBLE'] : []),
+      'ORIGIN', 'LAST MODIFIED', 'DESCRIPTION'];
+    const rows = entries.map(({ id, file, mode, source, metadata }) => [
+      id ?? file, source, ...(hasMode ? [mode ?? '-'] : []),
+      ...(visible ? [mode === 'visible' ? '1' : ['explicit', 'disabled'].includes(mode) ? '0' : '-'] : []),
+      metadata.origin ?? '-', metadata.lastModified ?? '-', metadata.description ?? '-',
+    ]);
+    if (kind === 'hooks' && result.requireNativeHooks.value) {
+      rows.push(['Require native Hooks', result.requireNativeHooks.sources.join(', '), ...(hasMode ? ['-'] : []), '-', '-', '-']);
+    }
+    if (rows.length) {
+      const middleWidths = headers.slice(1, -1).map((header, idx) =>
+        Math.max(header.length, ...rows.map(row => row[idx + 1].length)));
+      const fixedWidth = 2 + gap.length * (headers.length - 1) + middleWidths.reduce((a, b) => a + b, 0);
+      sections.push({ kind, headers, rows, middleWidths, fixedWidth });
+    }
+  }
+  const lastHeader = 'DESCRIPTION'.length;
+  const nameWidth = Math.max(4, Math.min(30, terminalWidth - lastHeader - Math.max(0, ...sections.map(s => s.fixedWidth))));
+  return sections.flatMap(({ kind, headers, rows, middleWidths, fixedWidth }) => {
+    const lastWidth = Math.max(1, terminalWidth - nameWidth - fixedWidth);
+    const rendered = [headers, ...rows].map((row, index) => '  ' + [
+      nameCell(row[0], nameWidth),
+      ...middleWidths.map((width, col) => row[col + 1].padEnd(width)),
+      index ? clip(row.at(-1), lastWidth) : row.at(-1),
+    ].join(gap));
+    return ['', capabilityLabels[kind] + ':', ...rendered];
+  });
+}
+
 function outputDevice(action, opts) {
   const result = deviceAssets(action, opts);
   if (opts.json) return output(result);
   if (action === 'list') {
     const profiles = result.profiles.filter(row => !row.issue);
-    if (opts.long && profiles.length) {
+    if (opts.names) {
+      for (const { name } of profiles) console.log(name);
+    } else if (profiles.length) {
       console.log(table(['NAME', 'DESCRIPTION'], profiles.map(({ name, description }) => [name, description])).join('\n'));
-    } else for (const { name } of profiles) console.log(name);
+    }
     return;
   }
   if (action !== 'describe') return output(result);
 
   const lines = [`Name: ${result.name}`];
   if (result.description) lines.push(`Description: ${result.description}`);
-  for (const [kind, entries] of Object.entries(result.entries)) {
-    const headers = ['NAME', 'SOURCE'];
-    if (entries.some(({ mode }) => mode)) headers.push('MODE');
-    const rows = entries.map(({ id, file, mode, source }) => [id ?? file, source, mode]);
-    if (kind === 'hooks' && result.requireNativeHooks.value) {
-      rows.push(['Require native Hooks', result.requireNativeHooks.sources.join(', ')]);
-    }
-    if (rows.length) lines.push('', capabilityLabels[kind] + ':', ...table(headers, rows).map(row => '  ' + row));
+  const capabilities = capabilityTable(result, process.stdout.columns || 120);
+  lines.push(...capabilities);
+  if (!capabilities.length) {
+    lines.push(opts.origin ? `No capabilities match origin: ${opts.origin}.` : 'No capability declarations.');
   }
-  if (lines.length === (result.description ? 2 : 1)) lines.push('No capability declarations.');
   console.log(lines.join('\n'));
 }
 
