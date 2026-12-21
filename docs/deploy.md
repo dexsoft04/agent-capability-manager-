@@ -30,11 +30,45 @@ acm import --source ./environments.zip -f
 acm undo-import IMPORT_ID
 ```
 
-ZIP 包含公共 TOML、各环境 TOML 和引用到的 Skill 文件。共用 Skill 文件仅收录一次。包含整份 Skill 包及常规 Markdown 包内链接所指向的文件；缺项、跨包本地链接、软链接、空目录或不支持的选用资产会令导出拒绝。二进制/外部程序运行、Markdown 之外的动态依赖及原生授信不由 ZIP 自动推断。对规则、独立指令、Hook、MCP、Workflow 和角色，当前没有新的经验证可移植定位器，选用项会在 `check` 或导出中报告。`AGENTS.md` 是公共规则的完整文件引用，`AGENTS.NAME.md` 是相应环境的完整文件引用；本流程不会生成或覆写原生规则。
+ZIP 包含整套公共与命名 TOML、标准位置 Skill，以及能沿绑定解析的文档与定义。共享文件按类型和相对路径去重。本机目录绑定保存在独立的 `locations.toml`，每台设备自己指定，归档只保存相对引用。
+
+```toml
+# locations.toml，使用各设备真实的本机绝对路径
+[roots]
+rules = "/home/alice/material/rules"
+instructions = "/home/alice/material/instructions"
+workflows = "/home/alice/material/workflows"
+mcp = "/home/alice/material/service-definitions"
+subagents = "/home/alice/material/role-definitions"
+
+# 可选，只供 apply 读取原件
+[sources]
+rules = "/home/alice/incoming-review/rules"
+```
+
+对含绑定资产的环境，使用：
+
+```sh
+acm apply --source ./review.toml --common ./config.toml --locations ./locations.toml
+acm check review --locations ./locations.toml
+acm export --output ./environments.zip --locations ./locations.toml
+acm import --source ./environments.zip --locations ./receiving-locations.toml
+acm undo-import IMPORT_ID --locations ./receiving-locations.toml
+```
+
+| 类型 | 绑定目录下的可搬运原件及边界 |
+| --- | --- |
+| 规则与独立指令 | 按 TOML 的完整 Markdown 文件相对路径读取。公共规则引用 `AGENTS.md`，环境规则引用 `AGENTS.NAME.md`。整文件保存，不拼接。 |
+| Workflow | `NAME/WORKFLOW.md` 及同工作流目录内的静态 Markdown 链接目标。普通内联链接和引用定义可带入 Markdown 资料，循环引用去重；越界路径、非 Markdown 本地依赖或缺文件会阻断导出。参与者仍须在环境中分别声明。 |
+| MCP | `NAME.mcp.toml` 使用原生 `[mcp_servers.NAME]` 的单服务格式。支持无认证参数的 HTTPS URL，或无参数的裸 stdio 程序名与环境变量名称；可带工具限制及超时。禁止内联凭据、机器路径、参数式外部脚本与包内二进制。 `check` 单列缺失的本机程序，检查和导入均不执行该程序或连接服务。 |
+| 角色 | 与 ID 匹配的独立 `NAME.toml`，保存描述、内联指令、模型字段及明确的只读或工作区写入沙箱值。 |
+| Hook | 继续报告缺少可移植的注册/依赖合同。现有原生 Hook 配置的事件、匹配器、机器命令路径、信任与脚本依赖不能从 Hook ID 安全重建。 |
+
+各接收位置必须独立、无重叠、可校验，写入拒绝原生状态、敏感目录、当前工作位置和 Git 工作树。规则及定义放在操作者指定的独立资料目录，既有原生配置、发现入口、注册与审批由原 owner 维护。导出只检查可移植文件闭包；缺少目标本机程序会在导入和 `check` 单列，尚不可用的环境不发布。软件程序本体、认证、动态脚本依赖均由设备自行配置。
 
 普通导入报告内容冲突并继续处理其他项。`-f` 可覆盖可验证的 ACM TOML 和标准位置的同名 Skill 包。依赖缺失或公共选择冲突的环境在报告中列出，导入不会为它写入新环境 TOML。账户、凭证、会话、审批和原生记忆均不在 ZIP。拒绝非文件归档项、重复或非法路径、无法确认的本机目标和可识别的私有文件。包内素材仍应由操作者审阅。
 
-编号、备份与撤回结果在 `$XDG_STATE_HOME/acm/imports`，缺省为 `~/.local/state/acm/imports`。撤回只处理本批新增和覆盖，对保留的环境引用、后续编辑和中断时无法确认的资源留出保护；可再次运行相同编号。系统强停可能留下写锁或暂存文件，收据标注可辨认的执行状态。跨文件断电恢复及无人工介入的强停恢复未验证。
+编号、备份与撤回结果在 `$XDG_STATE_HOME/acm/imports`，缺省为 `~/.local/state/acm/imports`。撤回只处理本批新增和覆盖，对保留的环境引用、后续编辑和中断时无法确认的资源留出保护；可再次运行相同编号。涉及绑定资产时，撤回须提供导入时相同的本机目标目录；绑定变化会在改动任何资料前拒绝。系统强停可能留下写锁或暂存文件，收据标注可辨认的执行状态。跨文件断电恢复及无人工介入的强停恢复未验证。
 
 `check` 成功仅代表支持的资料检查通过。现有 Codex 的已验证原生能力仍通过原有启动门禁。Skill、Workflow 和环境专用规则尚无经验证的按会话正向投影，会话启动遇到该类请求会拒绝。准备、预览中看见原生条目也不是会话投影通过的证据。标准位置可能被裸 Codex 扫描；ACM 不改写原生扫描或关闭官方能力。
 

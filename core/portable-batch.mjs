@@ -1,12 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { isId } from './config.mjs';
-import { bytesOf, capture, ensureDirectory, fail, fingerprint, maxBytes, maxFiles, readLocalFile,
-  resourcePath, safeMember, stat, validatePayload, validateSkill } from './portable-files.mjs';
+import { bytesOf, capture, ensureDirectory, fail, fingerprint, isBoundAsset, maxBytes, maxFiles, readLocalFile,
+  resourcePath, safeMember, stat, validResource, validatePayload, validateSkill } from './portable-files.mjs';
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
-const allowed = (kind, name) => kind === 'common' ? name === 'common' : ['profile', 'skill'].includes(kind) && isId(name);
 
 export function withDeviceLock(dir, use) {
   ensureDirectory(dir.state);
@@ -59,7 +57,7 @@ function stageAt(folder, kind, files) {
 
 export function replace(dir, change, save = () => {}) {
   const { kind, name, before, after } = change;
-  fail(allowed(kind, name), 'Invalid transaction resource.');
+  fail(validResource(kind, name), 'Invalid transaction resource.');
   const file = resourcePath(dir, kind, name);
   const folder = path.dirname(file);
   ensureDirectory(folder);
@@ -105,7 +103,7 @@ export function publishImport(dir, changes, report) {
   const id = randomUUID(), file = receiptPath(dir, id);
   ensureDirectory(path.dirname(file));
   const batch = { version: 1, id, report, entries: changes.map(({ kind, name, before, after }) =>
-    ({ kind, name, before, expected: fingerprint(after), state: 'planned' })) };
+    ({ kind, name, target: resourcePath(dir, kind, name), before, expected: fingerprint(after), state: 'planned' })) };
   const save = () => atomicJson(file, batch);
   save();
   // Install ready assets and the common TOML before publishing any profiles.
@@ -139,7 +137,7 @@ function loadReceipt(dir, id) {
     'Invalid import receipt.', 'IMPORT_RECEIPT');
   let bytes = 0;
   for (const { kind, name, before } of batch.entries) {
-    fail(allowed(kind, name), 'Invalid import receipt resource.', 'IMPORT_RECEIPT');
+    fail(validResource(kind, name), 'Invalid import receipt resource.', 'IMPORT_RECEIPT');
     if (!before) continue;
     if (kind === 'skill') {
       validateSkill(name, before);
@@ -163,6 +161,10 @@ function loadReceipt(dir, id) {
 export function undoImport(dir, id, inUse) {
   const batch = loadReceipt(dir, id);
   const file = receiptPath(dir, id);
+  for (const entry of batch.entries) if (entry.state === 'applied' && !entry.reverted && isBoundAsset(entry.kind, entry.name)) {
+    fail(entry.target === resourcePath(dir, entry.kind, entry.name),
+      'Asset locations changed since import; supply the original local destinations.', 'PORTABLE_LOCATION');
+  }
   const results = [];
   for (const entry of [...batch.entries].reverse()) {
     const { kind, name, before } = entry;
@@ -170,8 +172,10 @@ export function undoImport(dir, id, inUse) {
     if (entry.reverted) { record(entry.reverted); continue; }
     if (entry.state !== 'applied') { record(entry.state === 'planned' ? 'not-applied' : 'interrupted-kept'); continue; }
     let current;
-    try { current = capture(dir, kind, name); }
-    catch { record('changed-kept'); continue; }
+    try {
+      if (entry.target && resourcePath(dir, kind, name) !== entry.target) { record('location-changed-kept'); continue; }
+      current = capture(dir, kind, name);
+    } catch { record('changed-kept'); continue; }
     if (entry.undoStarted && fingerprint(current) === fingerprint(before)) {
       entry.reverted = before ? 'restored' : 'removed';
       atomicJson(file, batch);

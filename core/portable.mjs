@@ -8,18 +8,14 @@ import { isId, isLocalPath, parseUserToml } from './config.mjs';
 import { pythonCommand } from './host.mjs';
 import { publishImport, replace, undoImport, withDeviceLock } from './portable-batch.mjs';
 import { bytesOf, capture, fail, fingerprint, maxBytes, maxFiles, physicalDirectory,
-  readLocalFile, readSkill, readTomlFile, resourceSnapshot, safeMember, stat, validatePayload, validateSkill } from './portable-files.mjs';
+  readLocalFile, readSkill, readTomlFile, isBoundAsset, resourceSnapshot, safeMember, stat, validatePayload, validateSkill } from './portable-files.mjs';
+import { assetKey, boundedReader, contains, inspectBoundAsset, loadLocations, resolveAsset } from './portable-assets.mjs';
 import { skillSummary } from './skill-summary.mjs';
 
 const minimalCommon = { '': { data: Buffer.from('version = 2\n').toString('base64'), executable: false } };
 const limitZip = maxBytes + 1024 * 1024;
 const kinds = ['rules', 'instructions', 'skills', 'workflows', 'subagents', 'mcp', 'hooks'];
 const zipTool = fileURLToPath(new URL('./acm-zip.py', import.meta.url));
-
-function contains(parent, child) {
-  const relative = path.relative(parent, child);
-  return relative === '' || !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep);
-}
 
 function directories() {
   const home = physicalDirectory(process.platform === 'win32' ? process.env.USERPROFILE : process.env.HOME);
@@ -34,7 +30,7 @@ function directories() {
   fail([control, skills, state].every((root, index, roots) =>
     roots.every((other, j) => index === j || !contains(other, root)) &&
     native.every(other => !contains(other, root) && !contains(root, other))), 'ACM locations overlap native state or each other.');
-  return { control, profiles: physicalDirectory(path.join(control, 'profiles')), skills, state, native };
+  return { home, agents, control, profiles: physicalDirectory(path.join(control, 'profiles')), skills, state, native };
 }
 
 function browseSource(source) {
@@ -88,22 +84,24 @@ function commonSnapshot(dir) {
   return { files, layer: commonLayer(files ?? minimalCommon) };
 }
 
-function availability(dir, references, offered = new Map()) {
-  return references.flatMap(({ kind, name }) => {
-    if (kind !== 'skills') return [{ kind, name, reason: 'no-verified-portable-location' }];
-    const candidate = offered.get(name);
-    if (candidate) return candidate.missing ? [{ kind, name, reason: candidate.missing,
-      ...(candidate.detail && { detail: candidate.detail }) }] : [];
-    const current = resourceSnapshot(dir, 'skill', name);
-    return current.files ? [] : [{ kind, name, reason: current.unsafe ?? 'missing', ...(current.detail && { detail: current.detail }) }];
-  });
+const readPlan = (dir, offered = new Map()) => boundedReader(({ kind, name }) =>
+  offered.get(assetKey({ kind, name })) ?? resourceSnapshot(dir, kind, name));
+
+function availability(references, read, checkExecutable = true) {
+  const missing = [], resources = new Map();
+  for (const ref of references) {
+    const result = resolveAsset(ref, read, { checkExecutable });
+    missing.push(...result.missing);
+    for (const [key, resource] of result.resources) resources.set(key, resource);
+  }
+  return { missing, resources };
 }
 
 function checkProfile(dir, name) {
   const profile = capture(dir, 'profile', name);
   fail(profile, `Unknown local profile: ${name}.`, 'PORTABLE_CONFIG');
   const selection = required(commonSnapshot(dir).layer, profileLayer(profile, name).layer);
-  const missing = availability(dir, selection);
+  const { missing } = availability(selection, readPlan(dir));
   return { name, status: missing.length ? 'incomplete' : 'ready', missing };
 }
 
@@ -182,23 +180,28 @@ function apply(dir, opts) {
   const ordinary = capture(dir, 'profile', name);
   fail(!ordinary || fingerprint(ordinary) === fingerprint(profile.files), 'Profile already exists with different content. Edit it directly or remove it first.', 'PORTABLE_CONFLICT');
   const sources = opts.assets && physicalDirectory(path.resolve(opts.assets));
-  const selected = required(common.layer, profile.layer);
-  const offered = new Map();
-  const changes = [], reused = [];
-  for (const { kind, name: id } of selected) {
-    if (kind !== 'skills') continue;
-    const before = resourceSnapshot(dir, 'skill', id);
-    const incoming = sources && readSkill(path.join(sources, id), id);
-    if (before.unsafe) offered.set(id, { missing: before.unsafe, detail: before.detail });
-    else if (before.files && incoming && fingerprint(before.files) !== fingerprint(incoming)) offered.set(id, { missing: 'conflict' });
-    else if (before.files) reused.push(id);
-    else if (incoming) {
-      offered.set(id, {});
-      changes.push({ kind: 'skill', name: id, before: null, after: incoming });
+  const sourceDir = { ...dir, roots: dir.sources, skills: sources || dir.skills, writeLocations: false };
+  const selection = [...required(common.layer, {}), ...required(common.layer, profile.layer)];
+  const decisions = new Map(), changes = [], reused = [];
+  const read = boundedReader(({ kind, name }) => {
+    const key = assetKey({ kind, name });
+    const before = resourceSnapshot(dir, kind, name);
+    let choice = before;
+    if (!before.unsafe && (kind === 'skill' ? sources : dir.sources[kind])) {
+      const incoming = resourceSnapshot(sourceDir, kind, name);
+      if (incoming.unsafe) choice = incoming;
+      else if (before.files && incoming.files && fingerprint(before.files) !== fingerprint(incoming.files)) choice = { unsafe: 'conflict' };
+      else if (!before.files && incoming.files) {
+        choice = incoming;
+        decisions.set(key, { kind, name, before: null, after: incoming.files });
+      }
     }
-  }
-  const missing = availability(dir, selected, offered);
-  if (missing.length) return { name, status: 'incomplete', missing };
+    if (choice.files && !decisions.has(key)) reused.push(kind === 'skill' ? name : key);
+    return choice;
+  });
+  const { missing } = availability(selection, read);
+  if (missing.length) return { name, status: 'incomplete', missing: [...new Map(missing.map(issue => [JSON.stringify(issue), issue])).values()] };
+  changes.push(...decisions.values());
   if (!current.files) changes.push({ kind: 'common', name: 'common', before: null, after: common.files });
   if (!ordinary) changes.push({ kind: 'profile', name, before: null, after: profile.files });
   for (const change of changes) replace(dir, change);
@@ -215,7 +218,7 @@ function zip(mode, input) {
 function pack(dir, destination) {
   const archive = path.resolve(destination);
   fail(path.extname(archive).toLowerCase() === '.zip', 'Export destination must end in .zip.', 'PORTABLE_ZIP');
-  fail(![dir.control, dir.skills, dir.state, ...dir.native].some(root => contains(root, archive)),
+  fail(![dir.control, dir.skills, dir.state, ...dir.native, ...Object.values(dir.roots)].some(root => contains(root, archive)),
     'Choose an export destination outside native state, ACM and Skill directories.');
   physicalDirectory(path.dirname(archive));
   const common = commonSnapshot(dir);
@@ -223,16 +226,21 @@ function pack(dir, destination) {
   const profiles = activeProfiles(dir);
   fail(!profiles.some(profile => profile.invalid), 'Repair invalid Profile TOML before export.', 'PORTABLE_CONFIG');
   const layers = [{ name: 'common', layer: {} }, ...profiles];
-  const missing = layers.flatMap(({ name, layer }) => availability(dir, required(common.layer, layer))
-    .map(issue => ({ profile: name, ...issue })));
+  const assets = new Map(), missing = [];
+  const read = readPlan(dir);
+  for (const { name, layer } of layers) {
+    const result = availability(required(common.layer, layer), read, false);
+    missing.push(...result.missing.map(issue => ({ profile: name, ...issue })));
+    for (const [key, resource] of result.resources) assets.set(key, resource);
+  }
   if (missing.length) return { status: 'incomplete', missing };
-  const files = { 'acm/config.toml': common.files[''] };
+  const files = { 'acm/config.toml': common.files[''] }, ids = [];
   for (const profile of profiles) files[`acm/profiles/${profile.name}.toml`] = profile.files[''];
-  const ids = new Set(layers.flatMap(({ layer }) => required(common.layer, layer).filter(row => row.kind === 'skills').map(row => row.name)));
-  for (const id of ids) {
-    const skill = capture(dir, 'skill', id);
-    fail(skill, `Required Skill ${id} changed during export.`, 'PORTABLE_DRIFT');
-    for (const [name, row] of Object.entries(skill)) files[`skills/${id}/${name}`] = row;
+  for (const { kind, name, files: content } of assets.values()) {
+    if (kind === 'skill') {
+      ids.push(name);
+      for (const [child, row] of Object.entries(content)) files[`skills/${name}/${child}`] = row;
+    } else files[`${kind}/${name}`] = content[''];
   }
   verifyArchiveFiles(files);
   const data = zip('write', JSON.stringify(files));
@@ -241,7 +249,7 @@ function pack(dir, destination) {
     fs.writeFileSync(stage, data, { flag: 'wx', mode: 0o600, flush: true });
     fs.linkSync(stage, archive);
   } finally { if (stat(stage)) fs.unlinkSync(stage); }
-  return { status: 'exported', profiles: profiles.map(({ name }) => name), skills: [...ids].sort(), files: Object.keys(files).length };
+  return { status: 'exported', profiles: profiles.map(({ name }) => name), skills: ids.sort(), files: Object.keys(files).length };
 }
 
 function verifyArchiveFiles(files) {
@@ -250,7 +258,8 @@ function verifyArchiveFiles(files) {
   for (const [name, row] of Object.entries(files)) {
     const [kind, id, ...rest] = name.split('/');
     const valid = name === 'acm/config.toml' || /^acm\/profiles\/[a-z0-9-]+\.toml$/.test(name) && isId(path.posix.basename(name, '.toml')) ||
-      kind === 'skills' && isId(id) && safeMember(rest.join('/'));
+      kind === 'skills' && isId(id) && safeMember(rest.join('/')) ||
+      isBoundAsset(kind, [id, ...rest].join('/'));
     fail(valid && !names.has(name.toLowerCase()), 'Invalid, private or duplicate ZIP member.', 'PORTABLE_ZIP');
     names.add(name.toLowerCase());
     bytes += validatePayload(row);
@@ -266,7 +275,7 @@ function unpack(source) {
   const files = JSON.parse(zip('read', bytesOf(row)));
   verifyArchiveFiles(files);
   let common;
-  const profiles = new Map(), skills = new Map();
+  const profiles = new Map(), assets = new Map();
   for (const [name, item] of Object.entries(files)) {
     if (name === 'acm/config.toml') common = { files: { '': item }, layer: commonLayer({ '': item }) };
     else if (/^acm\/profiles\/[a-z0-9-]+\.toml$/.test(name) && isId(path.posix.basename(name, '.toml'))) {
@@ -274,19 +283,32 @@ function unpack(source) {
       const files = { '': item };
       profiles.set(id, { files, ...profileLayer(files, id) });
     } else {
-      const [root, id, ...trail] = name.split('/');
-      fail(root === 'skills' && isId(id) && trail.length, 'ZIP contains a path outside the portable format.', 'PORTABLE_ZIP');
-      if (!skills.has(id)) skills.set(id, Object.create(null));
-      skills.get(id)[trail.join('/')] = item;
+      const [folder, ...parts] = name.split('/');
+      if (folder === 'skills') {
+        const [id, ...trail] = parts;
+        const resource = { kind: 'skill', name: id }, key = assetKey(resource);
+        if (!assets.has(key)) assets.set(key, { ...resource, files: Object.create(null) });
+        assets.get(key).files[trail.join('/')] = item;
+      } else {
+        const resource = { kind: folder, name: parts.join('/') };
+        const files = { '': item };
+        inspectBoundAsset(resource.kind, resource.name, files);
+        assets.set(assetKey(resource), { ...resource, files });
+      }
     }
   }
   fail(common && profiles.size <= 64, 'ZIP must contain one common TOML and at most 64 profiles.', 'PORTABLE_ZIP');
   const chosen = [required(common.layer, {}), ...[...profiles.values()].map(({ layer }) => required(common.layer, layer))].flat();
-  for (const [id, files] of skills) {
-    fail(chosen.some(ref => ref.kind === 'skills' && ref.name === id), 'ZIP contains an unreferenced Skill.', 'PORTABLE_ZIP');
-    validateSkill(id, files);
+  const referenced = new Set();
+  for (const ref of chosen) {
+    const closure = resolveAsset(ref, resource => assets.get(assetKey(resource)) ?? {});
+    for (const key of closure.resources.keys()) referenced.add(key);
   }
-  return { common, profiles, skills };
+  for (const [key, { kind, name, files }] of assets) {
+    fail(referenced.has(key), 'ZIP contains an unreferenced asset.', 'PORTABLE_ZIP');
+    if (kind === 'skill') validateSkill(name, files);
+  }
+  return { common, profiles, assets };
 }
 
 function importPackage(dir, incoming, force) {
@@ -307,9 +329,10 @@ function importPackage(dir, incoming, force) {
     if (change) changes.push(change);
     results.push(result);
   }
-  for (const [name, files] of incoming.skills) {
-    const decision = decide('skill', name, files);
-    offered.set(name, decision.reason ? { missing: decision.reason } : {});
+  for (const [key, { kind, name, files }] of incoming.assets) {
+    const validate = kind === 'skill' ? undefined : existing => inspectBoundAsset(kind, name, existing);
+    const decision = decide(kind, name, files, validate);
+    offered.set(key, decision.reason ? { unsafe: decision.reason } : { files });
     record(decision);
   }
   const previousProfiles = activeProfiles(dir);
@@ -320,7 +343,8 @@ function importPackage(dir, incoming, force) {
     try { current = commonLayer(knownCommon.files); } catch { /* Keep unrecognized local data. */ }
   }
   const common = decide('common', 'common', incoming.common.files, commonLayer);
-  const missingCommon = availability(dir, required(incoming.common.layer, {}), offered);
+  const projected = readPlan(dir, offered);
+  const { missing: missingCommon } = availability(required(incoming.common.layer, {}), projected);
   if (missingCommon.length && !common.reason) {
     held.push({ name: 'common', missing: missingCommon });
     record({ kind: 'common', name: 'common', action: 'skipped', reason: 'incomplete' });
@@ -328,7 +352,7 @@ function importPackage(dir, incoming, force) {
   const plannedCommon = common.change && !missingCommon.length ? incoming.common.layer : current;
   const published = new Map();
   for (const [name, profile] of incoming.profiles) {
-    const missing = availability(dir, required(incoming.common.layer, profile.layer), offered);
+    const { missing } = availability(required(incoming.common.layer, profile.layer), projected);
     if (!plannedCommon || fingerprintAssembly(plannedCommon, profile.layer) !== fingerprintAssembly(incoming.common.layer, profile.layer)) {
       missing.push({ kind: 'common', name: 'common', reason: 'missing-or-conflicting-common-config' });
     }
@@ -343,11 +367,22 @@ function importPackage(dir, incoming, force) {
   }
   fail(new Set([...previousProfiles.map(row => row.name), ...published.keys()]).size <= 64, 'Profile import would exceed the local limit.');
   const consumers = new Map([...prior, ...published]);
+  const overwrittenAssets = changes.filter(change => change.before && change.kind !== 'profile' && change.kind !== 'common');
+  const uses = new Map();
+  if (overwrittenAssets.length) {
+    const existing = readPlan(dir);
+    for (const [owner, layer] of [['', {}], ...consumers]) {
+      const oldLayer = owner ? prior.get(owner) : {};
+      const old = current && oldLayer ? availability(required(current, oldLayer), existing, false).resources.keys() : [];
+      const added = plannedCommon ? availability(required(plannedCommon, layer), projected, false).resources.keys() : [];
+      uses.set(owner, new Set([...old, ...added]));
+    }
+  }
   const sharedImpact = changes.filter(change => change.before && change.kind !== 'profile').map(({ kind, name }) => ({
-    kind, name, profiles: [...consumers].filter(([, layer]) => kind === 'common'
-      ? !current || fingerprintAssembly(plannedCommon, layer) !== fingerprintAssembly(current, layer)
-      : plannedCommon && required(plannedCommon, layer).some(ref => ref.kind === 'skills' && ref.name === name)).map(([id]) => id).sort(),
-    commonProfile: kind === 'common' || Boolean(plannedCommon && required(plannedCommon, {}).some(ref => ref.kind === 'skills' && ref.name === name)),
+    kind, name, profiles: (kind === 'common' ? [...consumers].filter(([, layer]) =>
+      !current || fingerprintAssembly(plannedCommon, layer) !== fingerprintAssembly(current, layer)).map(([id]) => id) :
+      [...consumers.keys()].filter(owner => uses.get(owner)?.has(assetKey({ kind, name })))).sort(),
+    commonProfile: kind === 'common' || uses.get('')?.has(assetKey({ kind, name })) || false,
   }));
   let backupBytes = 0;
   for (const { before } of changes) for (const row of Object.values(before ?? {})) backupBytes += bytesOf(row).length;
@@ -365,12 +400,19 @@ function neededElsewhere(dir, kind, name) {
   if (profiles.some(row => row.invalid)) return true;
   if (kind === 'common') return profiles.length > 0;
   const common = commonSnapshot(dir).layer;
-  return [{ layer: {} }, ...profiles].some(({ layer }) => required(common, layer)
-    .some(ref => ref.kind === 'skills' && ref.name === name));
+  const key = assetKey({ kind, name });
+  const read = readPlan(dir);
+  return [{ layer: {} }, ...profiles].some(({ layer }) => {
+    const result = availability(required(common, layer), read, false);
+    return result.resources.has(key) || result.missing.some(issue => issue.kind === kind);
+  });
 }
 
 export function portable(action, opts) {
   const dir = opts.source && ['list', 'describe'].includes(action) ? browseSource(opts.source) : directories();
+  if (opts.locations) Object.assign(dir, loadLocations(opts.locations, dir));
+  else { dir.roots = {}; dir.sources = {}; }
+  dir.writeLocations = ['apply', 'import', 'undo-import'].includes(action);
   if (action === 'list') return { profiles: activeProfiles(dir).filter(row => !row.invalid)
     .map(({ name, description }) => ({ name, ...(description && { description }) })) };
   if (action === 'describe') return describe(dir, opts);

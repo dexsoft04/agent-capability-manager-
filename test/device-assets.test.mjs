@@ -19,7 +19,7 @@ function fixture(t) {
     fs.writeFileSync(file, content, { mode: 0o600 });
     return file;
   };
-  function device(name) {
+  function device(name, searchPath = '/usr/bin:/bin') {
     const home = path.join(root, name);
     const control = path.join(home, '.agents/acm');
     const skills = path.join(home, '.agents/skills');
@@ -30,7 +30,7 @@ function fixture(t) {
     put(auth, 'PRIVATE_AUTH_SENTINEL\n');
     put(path.join(home, '.config/acm/device.toml'), 'DEVICE_GATE_SENTINEL\n');
     const invoke = (...args) => spawnSync(process.execPath, [cli, ...args], {
-      env: { HOME: home, PATH: '/usr/bin:/bin', CODEX_HOME: path.dirname(native) },
+      env: { HOME: home, PATH: searchPath, CODEX_HOME: path.dirname(native) },
       cwd: root, encoding: 'utf8', timeout: 20000,
     });
     const text = (...args) => {
@@ -223,4 +223,168 @@ test('rejects hostile archive members, sensitive files, symlink targets and sour
   assert.equal(imported.results.find(row => row.kind === 'skill').reason, 'unsafe-local-resource');
   assert.equal(b.text('list', '--names'), '');
   b.nativeUnchanged();
+});
+
+function boundLocations(f, d, sources = {}) {
+  const roots = Object.fromEntries(['rules', 'instructions', 'workflows', 'mcp', 'subagents']
+    .map(kind => [kind, path.join(d.home, 'portable-documents', kind + '-files')]));
+  const section = (label, values) => `[${label}]\n` + Object.entries(values)
+    .map(([key, p]) => `${key} = ${JSON.stringify(p)}\n`).join('');
+  const file = f.put(path.join(d.home, 'locations.toml'), section('roots', roots) + section('sources', sources));
+  return { roots, file, args: ['--locations', file] };
+}
+
+function definitions(f) {
+  const library = path.join(f.root, 'provided-material');
+  const sources = Object.fromEntries(['rules', 'instructions', 'workflows', 'mcp', 'subagents']
+    .map(kind => [kind, path.join(library, kind)]));
+  f.put(path.join(sources.rules, 'AGENTS.md'), 'Public rules. See [shared](reference.md).\n');
+  f.put(path.join(sources.rules, 'AGENTS.alpha.md'), 'Alpha rules. See [shared][guide].\n\n[guide]: reference.md\n');
+  f.put(path.join(sources.rules, 'reference.md'), 'One common rule reference.\n');
+  f.put(path.join(sources.instructions, 'brief.md'), 'Separate developer brief.\n');
+  f.put(path.join(sources.workflows, 'review/WORKFLOW.md'), 'Review workflow. Read [checklist](checklist.md).\n');
+  f.put(path.join(sources.workflows, 'review/checklist.md'), 'Review checklist.\n');
+  f.put(path.join(sources.mcp, 'catalog.mcp.toml'), '[mcp_servers.catalog]\nurl = "https://catalog.example.invalid/mcp"\nenabled_tools = ["list"]\n');
+  f.put(path.join(sources.subagents, 'reviewer.toml'), 'name = "reviewer"\ndescription = "Reviews portable documents."\n' +
+    'developer_instructions = "Review the provided documents."\nsandbox_mode = "read-only"\n');
+  const common = f.put(path.join(library, 'config.toml'), 'version = 2\n[rules]\nfile = "AGENTS.md"\n' +
+    '[instructions]\nfile = "brief.md"\n[workflows]\nexplicit = ["review"]\n[mcp]\nenabled = ["catalog"]\n[subagents]\nenabled = ["reviewer"]\n');
+  fs.appendFileSync(f.alpha, '\n[rules]\nfile = "AGENTS.alpha.md"\n');
+  return { common, sources };
+}
+
+test('exports a complete mixed environment, deduplicates documents and resolves different receiving locations', supported, t => {
+  const f = fixture(t), seed = f.device('mixed-seed'), receiver = f.device('mixed-receiver');
+  const { common, sources } = definitions(f);
+  const from = boundLocations(f, seed, sources), to = boundLocations(f, receiver);
+  seed.run('apply', '--source', f.alpha, '--common', common, '--assets', f.assets, ...from.args);
+  const reused = seed.run('apply', '--source', f.beta, ...from.args).reused;
+  assert.ok(reused.includes('rules/reference.md') && reused.includes('mcp/catalog.mcp.toml') && reused.includes('shared'));
+  assert.equal(seed.run('check', 'alpha', ...from.args).status, 'ready');
+  assert.equal(seed.run('check', 'beta', ...from.args).status, 'ready');
+
+  const exportReport = seed.run('export', '--output', f.archive, ...from.args);
+  assert.equal(exportReport.files, 14);
+  const inspected = spawnSync('/usr/bin/python3', ['-I', '-c',
+    'import sys,zipfile,json; z=zipfile.ZipFile(sys.argv[1]); print(json.dumps(z.namelist())); assert not any(sys.argv[2].encode() in z.read(i) for i in z.namelist())',
+    f.archive, seed.home], { encoding: 'utf8' });
+  assert.equal(inspected.status, 0, inspected.stderr);
+  const members = JSON.parse(inspected.stdout);
+  assert.equal(members.filter(name => name === 'rules/reference.md').length, 1);
+  assert.ok(!members.some(name => /locations|receipt|native|auth/.test(name)));
+
+  const baseline = receiver.run('import', '--source', f.archive, ...to.args);
+  assert.deepEqual(baseline.incomplete, []);
+  assert.equal(receiver.run('check', 'alpha', ...to.args).status, 'ready');
+  assert.equal(receiver.run('check', 'beta', ...to.args).status, 'ready');
+  for (const [kind, file] of [['rules', 'AGENTS.md'], ['rules', 'AGENTS.alpha.md'], ['rules', 'reference.md'],
+    ['instructions', 'brief.md'], ['workflows', 'review/checklist.md'], ['mcp', 'catalog.mcp.toml'], ['subagents', 'reviewer.toml']]) {
+    assert.deepEqual(fs.readFileSync(path.join(from.roots[kind], file)), fs.readFileSync(path.join(to.roots[kind], file)));
+  }
+  assert.equal(fs.existsSync(path.join(receiver.home, '.codex/AGENTS.md')), false);
+  assert.equal(fs.existsSync(path.join(receiver.home, '.codex/agents/reviewer.toml')), false);
+  assert.equal(fs.existsSync(path.join(receiver.home, '.agents/acm/mcp')), false);
+  assert.equal(receiver.invoke('undo-import', baseline.id).status, 2);
+  assert.equal(receiver.text('list', '--names'), 'alpha\nbeta\n');
+  const later = f.put(path.join(f.root, 'later.toml'), '# Later operator environment inheriting the common layer.\n');
+  receiver.run('apply', '--source', later, ...to.args);
+  const kept = receiver.run('undo-import', baseline.id, ...to.args).results;
+  assert.equal(kept.find(row => row.kind === 'rules' && row.name === 'reference.md').status, 'shared-kept');
+  assert.equal(kept.find(row => row.kind === 'workflows' && row.name === 'review/checklist.md').status, 'shared-kept');
+  assert.equal(kept.find(row => row.kind === 'mcp').status, 'shared-kept');
+  assert.equal(receiver.run('check', 'later', ...to.args).status, 'ready');
+  receiver.run('remove', 'later');
+  assert.ok(receiver.run('undo-import', baseline.id, ...to.args).results.every(row => row.status === 'removed'));
+  assert.equal(receiver.text('list', '--names'), '');
+  seed.nativeUnchanged();
+  receiver.nativeUnchanged();
+});
+
+test('forces eligible mixed conflicts, preserves later edits and requires a local binding to undo', supported, t => {
+  const f = fixture(t), seed = f.device('force-seed'), receiver = f.device('force-receiver');
+  const { common, sources } = definitions(f), from = boundLocations(f, seed, sources), to = boundLocations(f, receiver);
+  seed.run('apply', '--source', f.alpha, '--common', common, '--assets', f.assets, ...from.args);
+  seed.run('apply', '--source', f.beta, ...from.args);
+  seed.run('export', '--output', f.archive, ...from.args);
+  const oldRule = f.put(path.join(to.roots.rules, 'AGENTS.alpha.md'), 'Operator version.\n');
+  const oldRole = f.put(path.join(to.roots.subagents, 'reviewer.toml'), 'name="reviewer"\ndescription="Old role."\ndeveloper_instructions="Keep old text."\n');
+  fs.chmodSync(oldRule, 0o640);
+
+  const conflicted = receiver.run('import', '--source', f.archive, ...to.args);
+  assert.ok(conflicted.incomplete.some(row => row.name === 'alpha'));
+  assert.equal(fs.readFileSync(oldRule, 'utf8'), 'Operator version.\n');
+  assert.equal(receiver.text('list', '--names'), '');
+
+  const forced = receiver.run('import', '--source', f.archive, '-f', ...to.args);
+  assert.equal(receiver.text('list', '--names'), 'alpha\nbeta\n');
+  assert.deepEqual(forced.sharedImpact.find(row => row.kind === 'rules').profiles, ['alpha']);
+  assert.deepEqual(forced.sharedImpact.find(row => row.kind === 'subagents').profiles, ['alpha', 'beta']);
+  fs.appendFileSync(oldRole, '# Operator edit after import.\n');
+  const undo = receiver.run('undo-import', forced.id, ...to.args);
+  assert.equal(undo.results.find(row => row.kind === 'rules' && row.name === 'AGENTS.alpha.md').status, 'restored');
+  assert.equal(undo.results.find(row => row.kind === 'subagents').status, 'changed-kept');
+  assert.equal(fs.readFileSync(oldRule, 'utf8'), 'Operator version.\n');
+  assert.equal(fs.statSync(oldRule).mode & 0o777, 0o640);
+  assert.match(fs.readFileSync(oldRole, 'utf8'), /Operator edit after import/);
+  receiver.nativeUnchanged();
+});
+
+test('checks MCP program separately without executing it and reports an unportable Hook independently', supported, t => {
+  const f = fixture(t), bin = path.join(f.root, 'isolated-bin');
+  const seed = f.device('stdio-seed', bin + ':/usr/bin:/bin'), receiver = f.device('stdio-receiver', bin + ':/usr/bin:/bin');
+  const from = boundLocations(f, seed), to = boundLocations(f, receiver);
+  f.put(seed.config, 'version=2\n');
+  f.put(path.join(seed.control, 'profiles/wire.toml'), '[mcp]\nenabled=["wire"]\n');
+  const mcp = f.put(path.join(from.roots.mcp, 'wire.mcp.toml'), '[mcp_servers.wire]\ncommand="acm-fixture-missing-program"\nenv_vars=["ACCESS_TOKEN"]\n');
+  assert.deepEqual(seed.incomplete('check', 'wire', ...from.args), [
+    { kind: 'mcp', name: 'wire', reason: 'missing-mcp-executable', file: 'wire.mcp.toml', detail: 'acm-fixture-missing-program' },
+  ]);
+  seed.run('export', '--output', f.archive, ...from.args);
+  const report = receiver.run('import', '--source', f.archive, ...to.args);
+  assert.ok(fs.existsSync(path.join(to.roots.mcp, 'wire.mcp.toml')));
+  assert.equal(receiver.text('list', '--names'), '');
+  assert.equal(report.incomplete[0].missing[0].reason, 'missing-mcp-executable');
+
+  const hook = f.put(path.join(f.root, 'hook.toml'), '[hooks]\nenabled=["local_hook"]\n');
+  assert.equal(receiver.incomplete('apply', '--source', hook, ...to.args)[0].reason, 'hook-needs-portable-registration-and-dependencies');
+  const program = f.put(path.join(bin, 'acm-fixture-missing-program'), '#!/bin/sh\nprintf ran > "$HOME/mcp-ran"\n');
+  fs.chmodSync(program, 0o700);
+  assert.equal(seed.run('check', 'wire', ...from.args).status, 'ready');
+  assert.deepEqual(receiver.run('import', '--source', f.archive, ...to.args).incomplete, []);
+  assert.equal(receiver.run('check', 'wire', ...to.args).status, 'ready');
+  assert.equal(fs.existsSync(path.join(seed.home, 'mcp-ran')), false);
+  assert.equal(fs.existsSync(path.join(receiver.home, 'mcp-ran')), false);
+  assert.ok(fs.existsSync(mcp));
+  receiver.nativeUnchanged();
+});
+
+test('rejects private and active targets, path-escaping document dependencies and inline MCP secrets', supported, t => {
+  const f = fixture(t), seed = f.device('safe-seed'), receiver = f.device('safe-receiver');
+  const { common, sources } = definitions(f), from = boundLocations(f, seed, sources);
+  const hookArchive = path.join(f.root, 'protected-boundaries.zip');
+  f.put(path.join(sources.rules, 'reference.md'), 'Unexpected [private](../../.codex/auth.json).\n');
+  assert.equal(seed.incomplete('apply', '--source', f.alpha, '--common', common, '--assets', f.assets, ...from.args)
+    .find(row => row.kind === 'rules').reason, 'nonportable-dependency');
+  f.put(path.join(sources.rules, 'reference.md'), 'Legitimate reference.\n');
+  const mcp = path.join(sources.mcp, 'catalog.mcp.toml');
+  fs.writeFileSync(mcp, '[mcp_servers.catalog]\ncommand="true"\n[mcp_servers.catalog.env]\nOPENAI_API_KEY="synthetic-test-only"\n');
+  assert.equal(seed.incomplete('apply', '--source', f.alpha, '--common', common, '--assets', f.assets, ...from.args)
+    .find(row => row.kind === 'mcp').reason, 'invalid-definition');
+  fs.writeFileSync(mcp, '[mcp_servers.catalog]\ncommand="true"\n');
+  seed.run('apply', '--source', f.alpha, '--common', common, '--assets', f.assets, ...from.args);
+  seed.run('export', '--output', hookArchive, ...from.args);
+
+  const badNative = f.put(path.join(receiver.home, 'unsafe.toml'),
+    `[roots]\nrules = ${JSON.stringify(path.join(receiver.home, '.codex'))}\n`);
+  assert.equal(receiver.invoke('import', '--source', hookArchive, '--locations', badNative, '-f').status, 2);
+  assert.equal(fs.existsSync(receiver.control), false);
+  const project = path.join(receiver.home, 'project');
+  f.put(path.join(project, '.git/HEAD'), 'synthetic Git marker');
+  const inGit = f.put(path.join(receiver.home, 'git-target.toml'),
+    `[roots]\nrules = ${JSON.stringify(path.join(project, 'docs'))}\n`);
+  const rejected = receiver.run('import', '--source', hookArchive, '--locations', inGit, '-f');
+  assert.ok(rejected.results.some(row => row.kind === 'rules' && row.action === 'skipped'));
+  assert.equal(fs.existsSync(path.join(project, 'docs/AGENTS.md')), false);
+  assert.equal(receiver.text('list', '--names'), '');
+  receiver.nativeUnchanged();
 });

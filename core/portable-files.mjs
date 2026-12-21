@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { AcmError, isLocalPath, isRelative, requireThat } from './config.mjs';
+import { AcmError, isId, isLocalPath, isRelative, requireThat } from './config.mjs';
 import { skillSummary } from './skill-summary.mjs';
 
 export const maxFiles = 4096;
@@ -19,6 +19,14 @@ const privateName = /^\.|^(?:auth(?:entication)?|credentials?|secrets?|tokens?|c
 const privateText = /-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:sk-(?:ant-|proj-)?[a-zA-Z0-9_-]{24,}|gh[pousr]_[a-zA-Z0-9]{30,}|github_pat_[a-zA-Z0-9_]{30,}|AKIA[A-Z0-9]{16})\b|\b(?:api[-_]?key|access[-_]?token|password|client[-_]?secret)\s*[:=]\s*['"][A-Za-z0-9_./+-]{16,}/i;
 export const safeMember = name => isRelative(name) && name.split('/').every(part => !privateName.test(part) &&
   !['node_modules', '__pycache__'].includes(part.toLowerCase()));
+export const documentKinds = ['rules', 'instructions', 'workflows'];
+export const definitionKinds = ['mcp', 'subagents'];
+export const boundKinds = [...documentKinds, ...definitionKinds];
+export const isBoundAsset = (kind, name) => safeMember(name) && (documentKinds.includes(kind) ? name.endsWith('.md') :
+  kind === 'mcp' ? /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}\.mcp\.toml$/.test(name) :
+    kind === 'subagents' && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}\.toml$/.test(name));
+export const validResource = (kind, name) => kind === 'common' ? name === 'common' :
+  ['profile', 'skill'].includes(kind) ? isId(name) : isBoundAsset(kind, name);
 export const digest = value => createHash('sha256').update(value).digest('hex');
 
 export function physicalDirectory(dir, { windThroughRootLink = false } = {}) {
@@ -155,11 +163,31 @@ export function readSkill(dir, id) {
 export function capture(dir, kind, name) {
   const target = resourcePath(dir, kind, name);
   if (kind === 'skill') return readSkill(target, name);
-  const entry = readTomlFile(target);
+  const entry = documentKinds.includes(kind) ? readLocalFile(target, 512 * 1024) : readTomlFile(target);
+  if (entry && isBoundAsset(kind, name)) {
+    validatePayload(entry);
+    fail(!entry.executable, 'Portable documents and definitions must be non-executable.');
+  }
   return entry && { '': entry };
 }
 
 export function resourcePath(dir, kind, name) {
+  fail(validResource(kind, name), 'Invalid ACM resource.');
+  if (isBoundAsset(kind, name)) {
+    const root = dir.roots?.[kind];
+    fail(root, 'No local location bound for this asset type.', 'PORTABLE_LOCATION');
+    physicalDirectory(root);
+    const file = path.join(root, name);
+    if (dir.writeLocations) {
+      const cwdFromRoot = path.relative(root, process.cwd());
+      fail(cwdFromRoot === '..' || cwdFromRoot.startsWith('..' + path.sep) || path.isAbsolute(cwdFromRoot),
+        'Use a document or definition destination outside the current workspace.', 'PORTABLE_LOCATION_UNSAFE');
+      for (let folder = path.dirname(file); folder !== path.dirname(folder); folder = path.dirname(folder)) {
+        fail(!stat(path.join(folder, '.git')), 'Asset placement inside a Git worktree is blocked.', 'PORTABLE_LOCATION_UNSAFE');
+      }
+    }
+    return file;
+  }
   if (kind === 'skill') return path.join(dir.skills, name);
   if (kind === 'profile') return path.join(dir.profiles, name + '.toml');
   fail(kind === 'common' && name === 'common', 'Invalid ACM resource.');
@@ -179,6 +207,7 @@ export function resourceSnapshot(dir, kind, name) {
   catch (error) {
     if (error instanceof AcmError || ['EACCES', 'EPERM', 'ENOTDIR', 'ELOOP'].includes(error.code)) {
       if (error.code === 'SKILL_DEPENDENCY') return { unsafe: 'skill-dependency', detail: error.message };
+      if (error.code === 'PORTABLE_LOCATION') return { unsafe: 'no-verified-portable-location' };
       return { unsafe: error.code === 'SKILL_DEFINITION' ? 'invalid-definition' : 'unsafe-local-resource' };
     }
     throw error;

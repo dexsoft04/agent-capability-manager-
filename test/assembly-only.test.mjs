@@ -201,6 +201,17 @@ test('missing, colliding, untrusted and unsupported required selections fail clo
   denied(f.invoke('--profile', 'sample', '--', 'pi'), /暂无 version = 2/);
 });
 
+test('an exact native pointer to a portable environment rule is still not session projection', unix, t => {
+  const f = fixture(t);
+  const candidate = f.put('library/rules/AGENTS.sample.md', 'Portable environment rule.\n');
+  fs.unlinkSync(f.abs('native/AGENTS.md'));
+  fs.symlinkSync(candidate, f.abs('native/AGENTS.md'));
+  f.put('home/.agents/acm/config.toml', 'version = 2\n');
+  f.put('home/.agents/acm/profiles/sample.toml', '[rules]\nfile = "AGENTS.sample.md"\n');
+  assert.equal(ok(f.invoke('preview', '--acm-profile', 'sample', '--engine', 'codex')).native.selection.rules.status, 'native-file-matched');
+  denied(f.invoke('--profile', 'sample', '--', 'codex'), /SESSION_PROJECTION_UNVERIFIED/);
+});
+
 test('default ACM HOME can link only to its pinned root and CLI install/remove is scoped to the current HOME', unix, t => {
   const f = fixture(t);
   const logical = f.abs('home/.agents/acm'), truth = f.abs('library/acm');

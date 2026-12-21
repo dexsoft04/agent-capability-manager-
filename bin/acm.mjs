@@ -30,7 +30,7 @@ Skill value (1 default-visible; 0 explicit or disabled). A dash means unknown
 or inapplicable. Inventory browsing does not verify native availability.
 
 Check assets (read-only)
-  acm check devops
+  acm check devops [--locations FILE.toml]
 
 Install or remove one environment
   acm apply --source ./devops.toml [--common ./config.toml] [--assets ./skills]
@@ -38,13 +38,15 @@ Install or remove one environment
 
 Apply validates the common and named TOML, then installs missing Skill
 packages from ./skills/NAME only when --assets explicitly names the source.
-Remove deletes only the local environment TOML.
+Remove deletes only the local environment TOML. Use --locations FILE.toml
+for explicitly bound document and definition locations. [roots] declares
+this device’s destinations; optional [sources] supplies apply originals.
 
 Move the whole control plane
-  acm export --output ./environments.zip
-  acm import --source ./environments.zip
+  acm export --output ./environments.zip [--locations FILE.toml]
+  acm import --source ./environments.zip [--locations FILE.toml]
   acm import --source ./environments.zip -f
-  acm undo-import IMPORT_ID
+  acm undo-import IMPORT_ID [--locations FILE.toml]
 
 Import reports conflicts and incomplete environments. -f can replace
 eligible content after saving the original. Use the returned import ID to
@@ -97,8 +99,9 @@ function parse([action, ...args]) {
 function parseDeviceEntry([action, ...args]) {
   if (action === 'desc') action = 'describe';
   const allowed = {
-    list: ['source', 'names', 'long', 'json'], describe: ['source', 'origin', 'json'], check: [],
-    apply: ['source', 'common', 'assets'], remove: ['dry-run'], export: ['output'], import: ['source', 'force'], 'undo-import': [],
+    list: ['source', 'names', 'long', 'json'], describe: ['source', 'origin', 'json'], check: ['locations'],
+    apply: ['source', 'common', 'assets', 'locations'], remove: ['dry-run'], export: ['output', 'locations'],
+    import: ['source', 'force', 'locations'], 'undo-import': ['locations'],
   }[action];
   const opts = {};
   if (['describe', 'remove', 'check', 'undo-import'].includes(action)) {
@@ -128,7 +131,7 @@ function parseDeviceEntry([action, ...args]) {
 function parseEntry(args) {
   const [action, ...rest] = args;
   if (['list', 'desc', 'describe', 'remove', 'check', 'export', 'import', 'undo-import'].includes(action) ||
-      (action === 'apply' && (!rest.length || rest.includes('--source') || rest.includes('--assets') || rest.includes('--common')))) {
+      (action === 'apply' && (!rest.length || rest.includes('--source') || rest.includes('--assets') || rest.includes('--common') || rest.includes('--locations')))) {
     return parseDeviceEntry(args);
   }
   if (!args.length || Object.hasOwn(flags, args[0]) || ['help', '--help', '-h'].includes(args[0])) return parse(args);
