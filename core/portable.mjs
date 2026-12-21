@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { validateAssemblyLayer, mergeAssembly } from './assembly.mjs';
-import { isId, isLocalPath, parseUserToml } from './config.mjs';
+import { defaultPolicyPath, isId, isLocalPath, parseUserToml } from './config.mjs';
 import { pythonCommand } from './host.mjs';
 import { publishImport, replace, undoImport, withDeviceLock } from './portable-batch.mjs';
 import { bytesOf, capture, fail, fingerprint, maxBytes, maxFiles, physicalDirectory,
@@ -22,7 +22,8 @@ function directories() {
   const home = physicalDirectory(process.platform === 'win32' ? process.env.USERPROFILE : process.env.HOME);
   fail(stat(home)?.isDirectory(), 'Expected an existing local home.');
   const agents = physicalDirectory(path.join(home, '.agents'), { windThroughRootLink: true });
-  const control = physicalDirectory(path.join(agents, 'acm'), { windThroughRootLink: true });
+  const control = process.env.ACM_CONFIG_DIR ? physicalDirectory(path.dirname(defaultPolicyPath())) :
+    physicalDirectory(path.join(agents, 'acm'), { windThroughRootLink: true });
   const skills = path.join(agents, 'skills');
   const stateRoot = process.env.XDG_STATE_HOME || path.join(home, '.local', 'state');
   const state = physicalDirectory(path.join(physicalDirectory(stateRoot), 'acm'));

@@ -4,6 +4,8 @@
 
 `~/.agents/acm/config.toml` 是公共选择，`~/.agents/acm/profiles/NAME.toml` 独立声明环境。`~/.agents` 与 `acm` 根支持可信本机目录链接；禁止用配置内链接改变文件目的地。编辑 TOML 直接修改下一次选择。`acm list` 读环境名和可选英文 `description`，`acm desc NAME` 读声明，`acm check NAME` 列实际缺项。可用 `list --names`、显式 `--json` 与 `desc NAME --origin self-developed|third-party`。标准 Skill 的公开介绍取自 `SKILL.md` 头部，分类来自明确的 `metadata.ownership` 或 `--source LOCAL_DIR` 的可信分类目录。`LAST MODIFIED` 仅在可定位源原件时显示 UTC 日期。可见值是声明状态。
 
+需要独立配置时，可用 `ACM_CONFIG_DIR` 指定包含 `config.toml` 与 `profiles/` 的绝对实体目录。浏览、设备操作和启动预览采用同一根。Skill 仍从用户的标准位置读取，设备授权仍由独立的 ACM 设备配置决定。
+
 最小新设备示例：
 
 ```toml

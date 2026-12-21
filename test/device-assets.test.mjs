@@ -19,7 +19,7 @@ function fixture(t) {
     fs.writeFileSync(file, content, { mode: 0o600 });
     return file;
   };
-  function device(name, searchPath = '/usr/bin:/bin') {
+  function device(name, searchPath = '/usr/bin:/bin', overrides = {}) {
     const home = path.join(root, name);
     const control = path.join(home, '.agents/acm');
     const skills = path.join(home, '.agents/skills');
@@ -30,7 +30,7 @@ function fixture(t) {
     put(auth, 'PRIVATE_AUTH_SENTINEL\n');
     put(path.join(home, '.config/acm/device.toml'), 'DEVICE_GATE_SENTINEL\n');
     const invoke = (...args) => spawnSync(process.execPath, [cli, ...args], {
-      env: { HOME: home, PATH: searchPath, CODEX_HOME: path.dirname(native) },
+      env: { HOME: home, PATH: searchPath, CODEX_HOME: path.dirname(native), ...overrides },
       cwd: root, encoding: 'utf8', timeout: 20000,
     });
     const text = (...args) => {
@@ -64,6 +64,26 @@ function fixture(t) {
   const archive = path.join(root, 'transfer.zip');
   return { root, put, device, alpha, beta, assets, archive };
 }
+
+test('explicit ACM_CONFIG_DIR separates device configuration while keeping standard assets', supported, t => {
+  const f = fixture(t);
+  const alternate = path.join(f.root, 'alternate-acm');
+  const d = f.device('alternate-device', '/usr/bin:/bin', { ACM_CONFIG_DIR: alternate });
+  f.put(d.config, 'version = 2\n');
+  f.put(path.join(d.control, 'profiles/default-only.toml'), 'description = "Existing environment."\n');
+  assert.equal(d.run('apply', '--source', f.alpha, '--assets', f.assets).status, 'applied');
+  assert.equal(d.text('list', '--names'), 'alpha\n');
+  assert.equal(d.run('desc', 'alpha', '--json').name, 'alpha');
+  assert.equal(d.run('check', 'alpha').status, 'ready');
+  const preview = d.run('preview', '--acm-profile', 'alpha');
+  assert.equal(preview.executionAllowed, false);
+  assert.deepEqual(preview.assembly.skills, [{ id: 'ignored', mode: 'disabled' }, { id: 'shared', mode: 'explicit' }]);
+  assert.ok(fs.existsSync(path.join(d.skills, 'shared/SKILL.md')));
+  assert.ok(fs.existsSync(path.join(alternate, 'profiles/alpha.toml')));
+  assert.equal(fs.existsSync(path.join(d.control, 'profiles/alpha.toml')), false);
+  assert.ok(fs.existsSync(path.join(d.control, 'profiles/default-only.toml')));
+  d.nativeUnchanged();
+});
 
 function exportSample(f) {
   const a = f.device('source-device');
