@@ -82,10 +82,10 @@ test('list feeds desc directly on the default and explicit independent TOML sour
   assert.equal(defaultList, 'alpha\nbeta\ndefault\n');
   const name = defaultList.split('\n')[0];
   const desc = text('desc', name);
-  assert.equal(desc.split('\n')[0], name);
-  assert.match(desc, /AGENTS\.md（公共层）/);
-  assert.match(desc, /\nSkill\n  a（环境专属，显式调用）/);
-  assert.match(desc, /alpha\.md（环境专属）/);
+  assert.equal(desc.split('\n')[0], 'Name: ' + name);
+  assert.match(desc, /AGENTS\.md +common/);
+  assert.match(desc, /\nSkills:\n  NAME +SOURCE +MODE\n  a +profile +explicit/);
+  assert.match(desc, /alpha\.md +profile/);
   assert.doesNotMatch(desc, /inspect|reviewer|PRIVATE_FIXTURE_TEXT|synthetic-auth/);
   assert.equal(text('describe', name), desc);
   assert.equal(run('desc', name, '--json').name, name);
@@ -100,8 +100,8 @@ test('list feeds desc directly on the default and explicit independent TOML sour
   assert.equal(explicit, 'check\nindependent\n');
   const named = explicit.split('\n')[0];
   const detail = text('desc', named, ...selected);
-  assert.match(detail, /AGENTS\.override\.md（公共层）/);
-  assert.match(detail, /read-only（环境专属，启用）/);
+  assert.match(detail, /AGENTS\.override\.md +common/);
+  assert.match(detail, /read-only +profile +enabled/);
   assert.doesNotMatch(detail, /other-tool|alpha\.md/);
   assert.match(f.refuse('desc', 'missing', ...selected).message, /找不到环境「missing」/);
   assert.match(f.refuse('desc', named).message, /找不到环境「check」/);
@@ -110,6 +110,49 @@ test('list feeds desc directly on the default and explicit independent TOML sour
   f.put(empty, 'acm/config.toml', 'version=2\n');
   assert.equal(text('list', '--source', empty), '');
   assert.deepEqual(run('list', '--source', empty, '--json').profiles, []);
+  assert.ok(!fs.existsSync(f.store));
+  f.nativeUnchanged();
+});
+
+test('optional English descriptions and aligned columns stay outside the policy and inventory', supported, t => {
+  const f = fixture(t), { text, run, source } = f;
+  const opts = ['--source', source];
+  const preview = ['preview', '--policy', f.shared, '--acm-profile', 'alpha'];
+  const oldPlan = run(...preview);
+  const oldInventory = run('preview', '--device-sync', '--profile', 'alpha', ...opts);
+  const before = fs.readFileSync(f.alpha, 'utf8');
+  const metadata = 'Read-only build and shader guidance.';
+  const configuration = 'description = "' + metadata + '"\n' + before;
+  fs.writeFileSync(f.alpha, configuration);
+  assert.deepEqual(run(...preview), oldPlan);
+  assert.deepEqual(run('preview', '--device-sync', '--profile', 'alpha', ...opts), oldInventory);
+
+  const name = text('list', ...opts).split('\n')[0];
+  assert.equal(name, 'alpha');
+  assert.match(text('list', '--long', ...opts), /^NAME +DESCRIPTION\nalpha +Read-only build and shader guidance\.\nbeta\ndefault\n$/);
+  assert.match(text('desc', name, ...opts), /^Name: alpha\nDescription: Read-only build and shader guidance\./);
+  assert.doesNotMatch(text('desc', 'beta', ...opts), /Description:/);
+  assert.equal(run('desc', name, '--json', ...opts).description, metadata);
+  assert.equal(run('list', '--json', ...opts).profiles[0].description, metadata);
+  assert.ok(!Object.hasOwn(run('desc', 'beta', '--json', ...opts), 'description'));
+  assert.match(f.refuse('list', '--long', '--json', ...opts).message, /cannot be used together/);
+
+  const longName = 'fixture-deliberately-long-shader-skill';
+  fs.writeFileSync(f.alpha, configuration.replace('explicit=["a"]', 'explicit=["a"]\nvisible=["' + longName + '"]'));
+  f.src('acm/profiles/redacted.toml', 'description = "hidden-fixture\\u001b[32m"\n');
+  const desc = text('desc', name, ...opts);
+  const rows = desc.split('Skills:\n')[1].split('\n\n')[0].split('\n');
+  assert.deepEqual(rows.map(row => row.trim().split(/ +/)), [
+    ['NAME', 'SOURCE', 'MODE'], ['a', 'profile', 'explicit'], [longName, 'profile', 'visible'],
+  ]);
+  const [header, ...body] = rows;
+  for (const row of body) {
+    assert.equal(row.indexOf('profile'), header.indexOf('SOURCE'));
+    assert.equal(row.search(/explicit|visible/), header.indexOf('MODE'));
+  }
+  assert.doesNotMatch(text('desc', 'redacted', ...opts), /Description:|hidden-fixture|\u001b/);
+  assert.doesNotMatch(text('list', '--long', ...opts), /hidden-fixture|PRIVATE_FIXTURE_TEXT|synthetic-auth/);
+  assert.doesNotMatch(text('list', '--json', ...opts), /hidden-fixture|PRIVATE_FIXTURE_TEXT|synthetic-auth/);
   assert.ok(!fs.existsSync(f.store));
   f.nativeUnchanged();
 });

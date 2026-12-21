@@ -186,15 +186,15 @@ function assetCollector(source) {
 }
 
 function declared(file, profile) {
-  const { policy } = loadPolicy(file, { profile });
+  const { policy, profileDescriptions } = loadPolicy(file, { profile });
   check(policy.version === 2, '设备同步使用 version = 2 的 ACM 配置');
-  return { policy, assembly: resolveSelection(policy, undefined, { acmProfile: profile }).assembly };
+  return { policy, profileDescriptions, assembly: resolveSelection(policy, undefined, { acmProfile: profile }).assembly };
 }
 
 function description(file, name) {
   check(stat(path.join(path.dirname(file), 'profiles', name + '.toml')),
     `配置源中找不到环境「${name}」，可用 acm list 查看名称`);
-  const { policy, assembly } = declared(file, name);
+  const { policy, profileDescriptions, assembly } = declared(file, name);
   const named = policy.acmProfiles[name];
   const entries = {};
   for (const kind of ['rules', 'instructions']) entries[kind] = assembly[kind]
@@ -205,7 +205,8 @@ function description(file, name) {
   }
   const requireNativeHooks = { value: assembly.hooks.require_native,
     sources: [...(policy.hooks?.require_native ? ['common'] : []), ...(named.hooks?.require_native ? ['profile'] : [])] };
-  return { name, entries, requireNativeHooks };
+  const description = profileDescriptions?.[name];
+  return { name, ...(description && { description }), entries, requireNativeHooks };
 }
 
 function inventory(source, previous, profile) {
@@ -300,11 +301,14 @@ export function deviceAssets(action, opts = {}) {
     const local = action === 'remove' ? null : sourceFor(root, current.receipt, source);
     const file = local && configFile(local);
     if (action === 'list') {
-      const { policy, profileErrors = [] } = loadPolicy(file, { allProfiles: true, listInvalid: true });
+      const { policy, profileErrors = [], profileDescriptions } = loadPolicy(file, { allProfiles: true, listInvalid: true });
       check(policy.version === 2, '浏览环境使用 version = 2 的 ACM 配置');
       const sameSource = current.receipt?.source === local;
       const active = sameSource ? current.receipt.profiles : [];
-      const profiles = Object.keys(policy.acmProfiles ?? {}).map(name => ({ name, deployed: active.includes(name) }));
+      const profiles = Object.keys(policy.acmProfiles ?? {}).map(name => {
+        const description = profileDescriptions?.[name];
+        return { name, deployed: active.includes(name), ...(description && { description }) };
+      });
       for (const { file, code } of profileErrors) if (/^[a-z0-9-]+\.toml$/.test(file)) {
         const name = path.basename(file, '.toml');
         profiles.push({ name, deployed: active.includes(name), issue: code });

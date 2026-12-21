@@ -15,10 +15,11 @@ acm --profile NAME -- codex
 
 ```sh
 acm list
+acm list --long
 acm desc notebook
 ```
 
-`list` 每行输出一个可选环境名。把其中一个名称原样交给 `desc`，即可按能力类别查看公共层和环境专属声明。两个命令都可加相同的 `--source /path/to/07_AI-Assets` 浏览尚未部署的本地配置。脚本可显式使用 `--json`，`describe` 仍是 `desc` 的别名。
+`list` 每行输出一个可选环境名，`--long` 另列已填写的简介。把名称原样交给 `desc`，即可按类别查看英语能力表及已填写的简介。两个命令都可加相同的 `--source /path/to/07_AI-Assets` 浏览尚未部署的本地配置。脚本可显式使用 `--json`，`describe` 仍是 `desc` 的别名。
 
 ## 安装或更新本机库存
 

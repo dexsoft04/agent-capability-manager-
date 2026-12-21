@@ -17,7 +17,7 @@ const usage = `Agent Capability Manager
   acm --profile NAME -- codex [-p NATIVE_PROFILE]
 
 浏览能力
-  acm list [--source LOCAL_DIR] [--json]
+  acm list [--source LOCAL_DIR] [--long | --json]
   acm desc NAME [--source LOCAL_DIR] [--json]
 
   先运行 acm list，再用返回的名称查看详情，例如 acm desc notebook。
@@ -74,7 +74,7 @@ function parseDeviceEntry([action, ...args]) {
   if (action === 'desc') action = 'describe';
   if (action === 'preview') args = args.filter(arg => arg !== '--device-sync');
   const allowed = {
-    list: ['source', 'json'], describe: ['source', 'json'], preview: ['source', 'profile'],
+    list: ['source', 'long', 'json'], describe: ['source', 'json'], preview: ['source', 'profile'],
     apply: ['source', 'profile'], remove: ['dry-run'],
   }[action];
   const opts = {};
@@ -88,12 +88,13 @@ function parseDeviceEntry([action, ...args]) {
     requireThat(token.startsWith('--') && allowed.includes(key) && !Object.hasOwn(opts, key),
       '设备同步不接受旧会话选择参数或重复选项');
     if (key === 'dry-run') opts.dryRun = true;
-    else if (key === 'json') opts.json = true;
+    else if (key === 'json' || key === 'long') opts[key] = true;
     else {
       requireThat(args.length && args[0] && !args[0].startsWith('-'), `--${key} 缺少参数`);
       opts[key] = args.shift();
     }
   }
+  requireThat(!(opts.json && opts.long), '--long and --json cannot be used together');
   return { action, opts, deviceAction: true };
 }
 
@@ -124,33 +125,40 @@ function parseEntry(args) {
 }
 const output = (data) => console.log(JSON.stringify(data, null, 2));
 const capabilityLabels = {
-  rules: '规则', instructions: '指令', skills: 'Skill', workflows: 'Workflow',
-  subagents: '角色', mcp: 'MCP', hooks: 'Hook',
+  rules: 'Rules', instructions: 'Instructions', skills: 'Skills', workflows: 'Workflows',
+  subagents: 'Roles', mcp: 'MCP', hooks: 'Hooks',
 };
-const modeLabels = { visible: '可见', explicit: '显式调用', enabled: '启用', disabled: '禁用' };
-const sourceLabel = source => source === 'common' ? '公共层' : '环境专属';
+
+function table(headers, rows) {
+  const values = [headers, ...rows];
+  const widths = headers.map((_, index) => Math.max(...values.map(row => row[index]?.length ?? 0)));
+  return values.map(row => headers.map((_, index) => (row[index] ?? '').padEnd(widths[index])).join('  ').trimEnd());
+}
 
 function outputDevice(action, opts) {
   const result = deviceAssets(action, opts);
   if (opts.json) return output(result);
   if (action === 'list') {
-    for (const { name, issue } of result.profiles) if (!issue) console.log(name);
+    const profiles = result.profiles.filter(row => !row.issue);
+    if (opts.long && profiles.length) {
+      console.log(table(['NAME', 'DESCRIPTION'], profiles.map(({ name, description }) => [name, description])).join('\n'));
+    } else for (const { name } of profiles) console.log(name);
     return;
   }
   if (action !== 'describe') return output(result);
 
-  const lines = [result.name];
+  const lines = [`Name: ${result.name}`];
+  if (result.description) lines.push(`Description: ${result.description}`);
   for (const [kind, entries] of Object.entries(result.entries)) {
-    const rows = entries.map(({ id, file, mode, source }) => {
-      const detail = [sourceLabel(source), ...(mode ? [modeLabels[mode]] : [])];
-      return `  ${id ?? file}（${detail.join('，')}）`;
-    });
+    const headers = ['NAME', 'SOURCE'];
+    if (entries.some(({ mode }) => mode)) headers.push('MODE');
+    const rows = entries.map(({ id, file, mode, source }) => [id ?? file, source, mode]);
     if (kind === 'hooks' && result.requireNativeHooks.value) {
-      rows.push(`  要求原生 Hook（${result.requireNativeHooks.sources.map(sourceLabel).join('、')}）`);
+      rows.push(['Require native Hooks', result.requireNativeHooks.sources.join(', ')]);
     }
-    if (rows.length) lines.push(capabilityLabels[kind], ...rows);
+    if (rows.length) lines.push('', capabilityLabels[kind] + ':', ...table(headers, rows).map(row => '  ' + row));
   }
-  if (lines.length === 1) lines.push('无能力声明。');
+  if (lines.length === (result.description ? 2 : 1)) lines.push('No capability declarations.');
   console.log(lines.join('\n'));
 }
 

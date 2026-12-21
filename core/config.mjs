@@ -508,6 +508,7 @@ export function loadPolicy(file, { profile, allProfiles = false, listInvalid = f
   const tomlNames = names.filter((name) => name.endsWith('.toml'));
   requireThat(tomlNames.length <= 64, 'profiles/ 最多列出 64 个 TOML 环境文件', 'ACM_PROFILE_SOURCE');
   const profileFiles = [], profileErrors = legacy.map(file => ({ file, code: 'CONFIG_MIGRATION' }));
+  const profileDescriptions = Object.create(null);
   function readProfile(file) {
     const id = path.basename(file, '.toml'), st = fs.lstatSync(file, { throwIfNoEntry: false });
     requireThat(st, '指定的 ACM Profile 文件不存在，不退回共享层', 'ACM_PROFILE_SOURCE');
@@ -515,8 +516,13 @@ export function loadPolicy(file, { profile, allProfiles = false, listInvalid = f
     const row = readUserConfig(file, `ACM Profile ${id}`);
     rejectLegacyBot(row, `ACM Profile ${id}`);
     if (raw.version === 2) {
-      validatePolicy({ ...raw, acmProfiles: { [id]: row } });
-      return [id, row];
+      const { description, ...layer } = row;
+      validatePolicy({ ...raw, acmProfiles: { [id]: layer } });
+      // Display metadata is kept outside the policy used for plans and runtime checks.
+      if (typeof description === 'string' && description.length <= 160 && !/[^ -~]/.test(description) && description.trim()) {
+        profileDescriptions[id] = description.trim();
+      }
+      return [id, layer];
     }
     checkScopedProfile(row, raw);
     requireThat(!own(row, 'id'), `ACM Profile ${id} 以文件名为唯一逻辑名称；移除重复的内部 id`, 'ACM_PROFILE_SOURCE');
@@ -543,7 +549,7 @@ export function loadPolicy(file, { profile, allProfiles = false, listInvalid = f
       return [];
     }
   }));
-  return { policy: validatePolicy({ ...raw, acmProfiles: profiles }), profileFiles, profileErrors };
+  return { policy: validatePolicy({ ...raw, acmProfiles: profiles }), profileFiles, profileErrors, profileDescriptions };
 }
 
 const userParser = fileURLToPath(new URL('./acm-toml.py', import.meta.url));
