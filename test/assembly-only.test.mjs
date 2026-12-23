@@ -212,6 +212,28 @@ test('an exact native pointer to a portable environment rule is still not sessio
   denied(f.invoke('--profile', 'sample', '--', 'codex'), /SESSION_PROJECTION_UNVERIFIED/);
 });
 
+test('Linux reuses only matching already-discovered standard Skills on the verified version', { skip: process.platform !== 'linux' }, t => {
+  const f = fixture(t);
+  const { workflows, ...profile } = f.profile;
+  const launch = () => f.invoke('--profile', 'sample', '--', 'codex', '-p', 'dev');
+  const stub = f.abs('stub.mjs');
+  const source = fs.readFileSync(stub, 'utf8');
+  f.put('home/.agents/acm/profiles/sample.toml', encodeToml({ ...profile, skills: { disabled: ['beta'], explicit: ['alpha'] } }));
+  denied(launch(), /Skill 原生调用方式与请求不一致/);
+  f.put('home/.agents/skills/alpha/agents/openai.yaml', 'policy:\n  allow_implicit_invocation: false\n');
+  denied(launch(), /SESSION_PROJECTION_UNVERIFIED/);
+  fs.writeFileSync(stub, source.replace('0.178.0', '0.179.0'));
+  const ran = ok(launch());
+  assert.ok(ran.argv.includes('dev'));
+  const switches = ran.argv.filter(arg => arg.startsWith('skills.config='));
+  assert.equal(switches.length, 1);
+  assert.match(switches[0], /beta\/SKILL.md",enabled=false/);
+  assert.doesNotMatch(switches[0], /alpha\/SKILL.md|enabled=true/);
+  f.native.skills = { config: [{ path: f.abs('home/.agents/skills/alpha/SKILL.md'), enabled: false }] };
+  f.saveNative();
+  denied(launch(), /Skill 被原生禁用/);
+});
+
 test('default ACM HOME can link only to its pinned root and CLI install/remove is scoped to the current HOME', unix, t => {
   const f = fixture(t);
   const logical = f.abs('home/.agents/acm'), truth = f.abs('library/acm');

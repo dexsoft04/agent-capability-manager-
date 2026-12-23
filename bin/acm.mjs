@@ -56,9 +56,10 @@ Start an authorized native configuration
   acm --profile devops -- codex
   acm --profile devops -- codex -p NATIVE_PROFILE
 
-Arguments after -- select the native engine and its options. Installation
-does not grant launcher permissions or provide native Skill, Workflow or
-environment rule projection. Unsupported session selections are blocked.
+Arguments after -- select the native engine and its options. On Linux with
+Codex 0.179.0, a session can reuse a matching, already-discovered standard
+user Skill. Installation grants no launcher permissions. Unverified Workflow,
+library-only Skill and environment rule projections remain blocked.
 `;
 const contextFlags = ['policy', 'device', 'project', 'acm-profile', 'engine', 'workspace', 'role'];
 const flags = Object.freeze({ registry: ['policy'], resolve: [...contextFlags, 'simulate', 'alias'], doctor: contextFlags, preview: contextFlags,

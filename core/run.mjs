@@ -36,10 +36,17 @@ export async function run(policy, device, context, { expect, auth = false, nativ
   }
   const plan = prepare(policy, device, context, { ambient, configRoot });
   requireThat(!plan.view.issues.length, `运行已拒绝：${plan.view.issues.join('；')}`, 'PLAN_BLOCKED');
+  let selectedStandardSkills = false;
   if (engine === 'codex' && policy.version === 2) {
     const { assembly } = resolveSelection(policy, device, context);
-    requireThat(![...assembly.skills, ...assembly.workflows].some(({ mode }) => mode !== 'disabled'),
-      'Codex session-scoped Skill and Workflow selection has not been verified; installed assets cannot satisfy this request.',
+    requireThat(!assembly.workflows.some(({ mode }) => mode !== 'disabled'),
+      'Codex session-scoped Workflow selection has not been verified.',
+      'SESSION_PROJECTION_UNVERIFIED');
+    const selected = assembly.skills.filter(({ mode }) => mode !== 'disabled');
+    selectedStandardSkills = selected.length > 0;
+    requireThat(selected.every(({ id, mode }) => plan.view.native?.selection?.skills?.some(row =>
+      row.id === id && row.mode === mode && row.status === 'native-skill-matched' && row.placement === 'standard-user')),
+      'Only an already discovered standard user Skill with matching native invocation policy can be reused.',
       'SESSION_PROJECTION_UNVERIFIED');
     requireThat(!/(?:^|\/)AGENTS\.(?!override\.md$)[^/]+\.md$/.test(assembly.rules?.file ?? ''),
       'Codex session-scoped environment rule projection has not been verified.', 'SESSION_PROJECTION_UNVERIFIED');
@@ -53,6 +60,9 @@ export async function run(policy, device, context, { expect, auth = false, nativ
   engineArgs('', engine, plan.view.items, prompt); // Validate before executing even --version.
   const spec = probeVersion(device, engine, { ambient, check: (...files) => requireExecutableOutsideWorkspace(device, ...files) });
   requireThat(spec.compatible, `引擎版本 ${spec.version} 未验证（预期 ${spec.expected}）`, 'ENGINE_VERSION');
+  requireThat(!selectedStandardSkills || process.platform === 'linux' && spec.version === '0.179.0',
+    'Embedded reuse of standard user Skills has only been verified for Codex 0.179.0 on Linux.',
+    'SESSION_PROJECTION_UNVERIFIED');
   const verifiedPlan = prepare(policy, device, context, { ambient, configRoot });
   const session = store.apply(verifiedPlan, { expect: plan.view.digest });
   let unlock;
