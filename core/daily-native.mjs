@@ -6,6 +6,7 @@ import { AcmError, requireThat, resolveSelection } from './config.mjs';
 import { checkPiSkillAddition } from './native.mjs';
 import { assemblyAssets, hash, normalizedInstruction, requireExecutableOutsideWorkspace } from './plan.mjs';
 import { processExit } from './run.mjs';
+import { dailyBindings } from './daily-bindings.mjs';
 
 const invocationField = /^(?:disable-model-invocation|"disable-model-invocation"|'disable-model-invocation')[ \t]*:.*$/m;
 
@@ -152,7 +153,8 @@ export function dailyPlan(policy, device, context, ambient = process.env) {
   requireThat(policy.version === 2, 'The Linux Pi and Claude entry requires ACM config version = 2.', 'ASSEMBLY_CONFIG');
   const { assembly } = resolveSelection(policy, device, context);
   const { root, home } = nativeRoot(engine, ambient);
-  const { readReference, locateSkill } = assemblyAssets(device);
+  const assets = assemblyAssets(device);
+  const { readReference, locateSkill } = assets;
   const skills = assembly.skills.map(row => outcome(() => selectedSkill(engine, root, home, workspace, locateSkill, row), row));
   const guidance = {}, documents = {};
   for (const kind of ['rules', 'instructions']) {
@@ -167,16 +169,21 @@ export function dailyPlan(policy, device, context, ambient = process.env) {
       return { status: 'session-append' };
     }, { file });
   }
+  const bindings = dailyBindings(assembly, device, context, { root, home, ambient, version: nativeEngines[engine].version, assets });
   const unsupported = {};
-  for (const kind of ['mcp', 'subagents', 'workflows']) {
+  if (bindings.mcp.some(row => row.status === 'unverified')) {
+    unsupported.mcp = bindings.mcp.filter(row => row.status === 'unverified').map(({ status, reason, ...row }) => row);
+  }
+  for (const kind of ['subagents', 'workflows']) {
     if (assembly[kind].length) unsupported[kind] = assembly[kind];
   }
-  if (assembly.hooks.require_native || assembly.hooks.selection?.length) unsupported.hooks = assembly.hooks;
+  if (assembly.hooks.require_native || bindings.hooks.some(row => row.status === 'unverified')) unsupported.hooks = assembly.hooks;
   const view = {
     engine, ...(context.acmProfile && { env: context.acmProfile }), workspace, verifiedVersion: nativeEngines[engine].version,
-    ...guidance, skills: skills.map(({ source, manualBody, filter, ...row }) => row), unsupported,
+    ...guidance, skills: skills.map(({ source, manualBody, filter, ...row }) => row),
+    mcp: bindings.mcp, hooks: bindings.hooks, issues: bindings.problems, unsupported,
   };
-  return { view, additions: skills.filter(row => row.source), filters: skills.flatMap(row => row.filter ? [row.filter] : []), documents };
+  return { view, additions: skills.filter(row => row.source), filters: skills.flatMap(row => row.filter ? [row.filter] : []), documents, bindings };
 }
 
 function warn(view) {
@@ -188,6 +195,8 @@ function warn(view) {
     ...['rules', 'instructions'].filter(kind => view[kind]?.status === 'unverified')];
   const messages = [];
   if (groups.length) messages.push(`unsupported or unverified ACM capabilities: ${groups.join(', ')}`);
+  const conflicts = view.mcp.filter(row => row.status === 'native-conflict-kept');
+  if (conflicts.length) messages.push(`native MCP retained: ${conflicts.map(row => row.id).join(', ')}`);
   if (unresolved) messages.push(`${unresolved} Skill selections could not be applied`);
   if (excluded) messages.push(`${excluded} Skills omitted by ACM; native discovery remains`);
   if (filtered) messages.push(`${filtered} Pi user Skill copies configured for exact-source prompt filtering; native commands remain`);
@@ -231,14 +240,16 @@ function stageSkill(directory, { id, source, manualBody }) {
   return path.join(target, 'SKILL.md');
 }
 
-function assemblePi(stage, plan) {
+function assemblePi(stage, plan, servers) {
   const args = plan.additions.flatMap(row => ['--skill', row.manualBody === undefined ? row.source : stageSkill(stage, row)]);
-  if (Object.keys(plan.documents).length || plan.filters.length) {
+  if (Object.keys(plan.documents).length || plan.filters.length || servers.length) {
     const file = path.join(stage, 'guidance.mjs');
     fs.writeFileSync(file, `import { realpathSync } from 'node:fs';
 const documents = ${JSON.stringify(plan.documents, (name, value) => name === 'approval' ? undefined : value)};
 const filters = new Map(${JSON.stringify(plan.filters.map(row => [row.id, row]))});
+const servers = ${JSON.stringify(servers)};
 export default function (pi) {
+  for (const { id, ...server } of servers) pi.registerMcpServer(id, server);
   pi.on('before_agent_start', (event) => {
     const context = event.systemPromptOptions;
     context.skills = context.skills.filter(skill => {
@@ -262,7 +273,7 @@ export default function (pi) {
   return args;
 }
 
-function assembleClaude(stage, plan, ambient) {
+function assembleClaude(stage, plan, ambient, servers, argv) {
   const env = { ...ambient };
   if (plan.additions.length) {
     const dir = path.join(stage, 'plugin');
@@ -279,7 +290,14 @@ function assembleClaude(stage, plan, ambient) {
     fs.writeFileSync(file, guidance.join('\n\n'), { mode: 0o600 });
     args.push('--append-system-prompt-file', file);
   }
-  return { args, env };
+  if (!servers.length) return { args: [...args, ...argv], env };
+  const file = path.join(stage, 'mcp.json');
+  const mcpServers = Object.fromEntries(servers.map(({ id, ...server }) => [id, server]));
+  fs.writeFileSync(file, JSON.stringify({ mcpServers }), { mode: 0o600 });
+  // The native option is variadic. Keep its value away from the caller's positional prompt.
+  const separator = argv.indexOf('--');
+  const boundary = separator < 0 ? argv.length : separator;
+  return { args: [...args, ...argv.slice(0, boundary), '--mcp-config', file, ...argv.slice(boundary)], env };
 }
 
 export function probeDaily(device, engine, ambient = process.env) {
@@ -300,11 +318,23 @@ export async function runDaily(policy, device, context, argv, checkConfiguration
   const plan = dailyPlan(policy, device, context, callerEnv);
   const boundary = argv.indexOf('--');
   const options = boundary < 0 ? argv : argv.slice(0, boundary);
-  const native = profile.commands.includes(argv[0]) || options.some(arg => /^(?:--help|-h|--version|-v|-V)$/.test(arg) || profile.redirects.test(arg)) ||
+  const utility = profile.commands.includes(argv[0]) || options.some(arg => /^(?:--help|-h|--version|-v|-V)$/.test(arg));
+  const native = utility || options.some(arg => profile.redirects.test(arg)) ||
     engine === 'claude' && Boolean(ambient.CLAUDE_CODE_SAFE_MODE || ambient.CLAUDE_CODE_RESTRICTED);
+  const required = [...plan.view.mcp, ...plan.view.hooks].filter(row => row.required);
   if (native) {
+    requireThat(utility || !required.length, 'The selected native mode cannot guarantee the required ACM Hook or MCP bindings.', 'SESSION_BINDING_REQUIRED');
     console.error(`ACM ${engine}: native command or mode selected; ACM session projection is unverified in this mode.`);
     return processExit(spec, argv, { cwd: workspace, env: callerEnv });
+  }
+  requireThat(!plan.view.issues.length, plan.view.issues.join(' '), 'SESSION_BINDING_REQUIRED');
+  const stopsBinding = engine === 'pi' ? /^(?:--no-mcp(?:=|$)|--extension(?:=|$)|-e)/ :
+    /^(?:--settings|--setting-sources|--mcp-config|--strict-mcp-config|--add-dir)(?:=|$)/;
+  const conflictingOptions = options.some(arg => stopsBinding.test(arg));
+  requireThat(!conflictingOptions || !required.length, 'Caller-supplied native source options prevent verification of required bindings.', 'SESSION_BINDING_REQUIRED');
+  const servers = conflictingOptions ? [] : plan.bindings.servers;
+  if (conflictingOptions && (plan.bindings.servers.length || plan.view.hooks.some(row => row.status === 'native-hook-matched'))) {
+    console.error(`ACM ${engine}: caller-supplied native source options take precedence over optional ACM bindings.`);
   }
   // Caller-supplied Pi resource options can override the collision checks for an additive Skill.
   if (engine === 'pi' && plan.additions.length &&
@@ -313,14 +343,19 @@ export async function runDaily(policy, device, context, argv, checkConfiguration
       ? { ...row, status: 'unverified', reason: 'Caller supplied native skill or extension sources.' } : row);
     plan.additions = [];
   }
-  const staged = plan.additions.length || plan.filters.length || Object.keys(plan.documents).length;
+  const staged = plan.additions.length || plan.filters.length || Object.keys(plan.documents).length || servers.length;
   warn(plan.view);
-  if (!staged) return processExit(spec, argv, { cwd: workspace, env: callerEnv });
+  if (!staged) {
+    plan.bindings.verify();
+    return processExit(spec, argv, { cwd: workspace, env: callerEnv });
+  }
   const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'acm-native-'));
   try {
-    const { args, env } = engine === 'pi' ? { args: assemblePi(stage, plan), env: callerEnv } : assembleClaude(stage, plan, callerEnv);
+    const { args, env } = engine === 'pi' ? { args: [...assemblePi(stage, plan, servers), ...argv], env: callerEnv }
+      : assembleClaude(stage, plan, callerEnv, servers, argv);
     checkConfiguration();
-    return await processExit(spec, [...args, ...argv], { cwd: workspace, env });
+    plan.bindings.verify();
+    return await processExit(spec, args, { cwd: workspace, env });
   } finally {
     fs.rmSync(stage, { recursive: true, force: true });
   }

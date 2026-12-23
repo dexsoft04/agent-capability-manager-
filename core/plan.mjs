@@ -599,7 +599,12 @@ export function prepare(policy, device, context, { ambient, home, configRoot } =
   const { version, explicit, limitations } = adapterInfo(context.engine);
   const files = [...contents].map(([name, bytes]) => ({ name, sha256: hash(bytes), bytes: bytes.length })).sort((a, b) => a.name.localeCompare(b.name, 'en'));
   const blocks = [...selection.issues, ...issues, ...instruction.issues, ...(native?.issues ?? [])];
-  if (!isCodex && hasAssemblyRequests(selection.assembly)) blocks.push(`${context.engine} 暂无 version = 2 装配适配，不能忽略请求`);
+  if (!isCodex && hasAssemblyRequests(selection.assembly)) {
+    for (const [kind, rows] of [['MCP', selection.assembly.mcp], ['Hook', selection.assembly.hooks.selection ?? []]]) {
+      for (const row of rows.filter(item => item.required)) blocks.push(`${process.platform}/${context.engine} 缺少必需 ${kind} ${row.id} 的原生会话适配`);
+    }
+    blocks.push(`${context.engine} 暂无 version = 2 装配适配，不能忽略请求`);
+  }
   if (selection.codex) {
     selection.codexAssembly = assembleCodex(selection.codex).summary;
     blocks.push('完整 Codex 装配仅供预览，原生依赖、工作区授权、内容信任和运行等价尚需独立验收');

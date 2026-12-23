@@ -19,13 +19,14 @@ acm doctor --engine claude --env zigo2048
 | 已有的 `visible`、`explicit` Skill | 匹配标准路径和元数据时沿用原生发现。若 ACM 将完全匹配的用户级原件选成 `explicit`，会话扩展从模型目录移除这一份原件，`/skill:NAME` 仍能读取正文。 | 原生目录和调用属性照常生效。同名原生来源分别报告。已设置原生手动模式的技能可用 `/NAME`。 |
 | 只在可信库中存在的选中 Skill | 通过 `--skill` 追加。现有包、扩展、资源规则或同名来源无法排除冲突时，预览列出未验证。 | 通过会话本地插件追加。用 `/acm-session:NAME` 显式选择。含原生工具授权、Hook 或命令展开等未核验前置的库内 Skill 留在库内。 |
 | `disabled` | ACM 排除投递。对可核对的同一用户级原件，另从模型目录移除这一份原件。Pi 原生命令、其他来源和直接文件读取仍由 Pi 管理。 | ACM 排除投递。独立发现的原生来源照常生效。Claude 的 `skillOverrides` 按名称匹配，可能影响独立项目、用户技能和内置命令别名。 |
-| ACM MCP、Hook、子代理和 Workflow 声明 | ACM 声明列为不支持或未验证。原生 MCP、扩展和项目可信机制由 Pi 管理。 | ACM 声明列为不支持或未验证。原生 MCP、Hook、子代理和权限由 Claude 管理。 |
+| ACM MCP 和 Hook | 可通过受审设备绑定追加 stdio MCP，项目及用户同名定义优先。复用既有原生 Hook。 | 可通过受审设备绑定追加唯一 stdio MCP，避免覆盖独立同名。按事件和位置复用既有原生 Hook。 |
+| ACM 子代理、Workflow | 声明仍列为未验证。 | 声明仍列为未验证。 |
 
 新增 Skill 使用原件的名称、描述及辅助文件。对于 ACM 独立追加的 `explicit` Skill，如果原件允许模型自动调用，ACM 在私有会话文件里设置 `disable-model-invocation: true`，保留原件。未选素材与 `disabled` 素材不会作为 ACM Skill 投递。相同名称指向不同原件、原生元数据与选择冲突、指令内容摘要未获批准时，预览列明原因。启动将差异摘要写到 stderr，完整条目可用同样的 `--env` 查看。 `native-candidate` 表示静态核对通过，实际出现在原生目录和模型请求仍取决于引擎发现、信任及禁用设置。`session-addition` 表示适配器会投递该 Skill，最终启用仍由引擎决定。`prompt-filtered` 表示 ACM 请求 Pi 按原件路径和原生归属从模型目录移除该用户级副本，手动命令及其他原生来源依旧有效。`excluded` 表示 ACM 排除投递，原生目录仍按自身配置发现素材。原生账号和环境变量沿用调用进程，ACM env 凭据绑定尚未实现。
 
 新会话的临时文件在引擎退出后清理。Pi 原生的后续 turn 可继续使用会话扩展。Claude 已记录的系统提示可能随原生会话历史继续存在。要撤回装配，用 `pi` 或 `claude` 直接开启新会话。
 
-相关接口见 [Pi Skills](https://pi.dev/docs/latest/skills)、[Pi 扩展](https://pi.dev/docs/latest/extensions) 和 [Claude Code Skills](https://code.claude.com/docs/en/skills#override-skill-visibility-from-settings)。
+设备绑定、必需项诊断和回退见 [会话绑定](native-session-bindings.md)。相关接口见 [Pi Skills](https://pi.dev/docs/latest/skills)、[Pi 扩展](https://pi.dev/docs/latest/extensions) 和 [Claude Code Skills](https://code.claude.com/docs/en/skills#override-skill-visibility-from-settings)。
 
 ## 本机更新和回退
 

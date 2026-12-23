@@ -3,11 +3,23 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
+import { resolveSelection } from '../core/config.mjs';
 import { fileURLToPath } from 'node:url';
 
 const cli = fileURLToPath(new URL('../bin/acm.mjs', import.meta.url));
 const linux = { skip: process.platform !== 'linux' };
+
+test('portable Hook and MCP requirements have the same logical selection on Linux and Windows', () => {
+  const policy = { version: 2, mcp: { disabled: ['editor'] }, hooks: { enabled: ['audit'] },
+    acmProfiles: { sample: { mcp: { required: ['editor'] }, hooks: { required: ['audit'] } } } };
+  for (const platform of ['linux', 'win32']) {
+    const { assembly } = resolveSelection(policy, { version: 1, platform }, { platform, engine: 'pi', acmProfile: 'sample' });
+    assert.deepEqual(assembly.mcp, [{ id: 'editor', mode: 'enabled', required: true }]);
+    assert.deepEqual(assembly.hooks.selection, [{ id: 'audit', mode: 'enabled', required: true }]);
+  }
+});
 
 test('the native Linux entries preserve cwd and argv and report unmapped selections', linux, t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'acm-daily-native-test-'));
@@ -24,18 +36,32 @@ test('the native Linux entries preserve cwd and argv and report unmapped selecti
   fs.mkdirSync(path.join(cwd, '.git'));
   put('acm/config.toml', 'version=2\n[hooks]\nrequire_native=true\n');
   put('acm/profiles/custom.toml', '[mcp]\nenabled=["selected-mcp"]\n');
+  put('acm/profiles/required.toml', '[mcp]\nrequired=["selected-mcp"]\n[hooks]\nrequired=["session-audit"]\n');
+  put('acm/profiles/projected.toml', '[mcp]\nrequired=["fixture-service"]\n');
   put('acm/profiles/unrelated.toml', 'invalid=true\n');
+  const command = put('fixture-service', '#!/bin/sh\nexit 0\n');
+  fs.chmodSync(command, 0o700);
+  put('mcp/config.toml', `[mcp_servers.fixture-service]\ncommand=${JSON.stringify(command)}\n`);
+  const commandHash = createHash('sha256').update(fs.readFileSync(command)).digest('hex');
   const entries = ['pi', 'claude'].map(engine => {
     const version = engine === 'pi' ? '1.11.0' : '2.1.356 (Claude Code)';
+    put(`bindings/linux-${engine}.toml`, `version=1\nengine_version="${version.split(' ')[0]}"\n[mcp.fixture-service]\ncommand_sha256="${commandHash}"\n`);
     const stub = put(`${engine}.mjs`, `
+      import fs from 'node:fs';
       const args = process.argv.slice(2);
       if (args[0] === '--version') console.log(${JSON.stringify(version)});
-      else console.log(JSON.stringify([process.cwd(), process.env.HOME, args]));
+      else {
+        const flag = args.indexOf(${JSON.stringify(engine === 'pi' ? '--extension' : '--mcp-config')});
+        const staged = flag < 0 ? [] : [fs.readFileSync(args[flag + 1], 'utf8')];
+        console.log(JSON.stringify([process.cwd(), process.env.HOME, args, ...staged]));
+      }
     `);
     return `[engines.${engine}]\nexecutable=${JSON.stringify(process.execPath)}\nnodeEntry=${JSON.stringify(stub)}\n`;
   });
-  put('acm/device.toml', 'version=1\nplatform="linux"\n' + entries.join('\n'));
-  const env = { HOME: home, TMPDIR: root, ACM_CONFIG_DIR: path.join(root, 'acm'), PATH: process.env.PATH };
+  put('acm/device.toml', 'version=1\nplatform="linux"\n[roots]\n' +
+    `mcp=${JSON.stringify(path.join(root, 'mcp'))}\nsession-bindings=${JSON.stringify(path.join(root, 'bindings'))}\n` + entries.join('\n'));
+  const env = { HOME: home, TMPDIR: root, ACM_CONFIG_DIR: path.join(root, 'acm'), PATH: process.env.PATH,
+    ENABLE_CLAUDEAI_MCP_SERVERS: 'false' };
   const invoke = (...argv) => spawnSync(process.execPath, [cli, ...argv], { cwd, env, encoding: 'utf8' });
   for (const engine of ['pi', 'claude']) {
     const args = ['-p', '--', 'Native --env value', '', '"quoted"'];
@@ -47,6 +73,31 @@ test('the native Linux entries preserve cwd and argv and report unmapped selecti
     assert.equal(named.status, 0, named.stderr);
     assert.deepEqual(JSON.parse(named.stdout), [cwd, home, args]);
     assert.match(named.stderr, /capabilities: mcp, hooks\./);
+    const preview = invoke('preview', '--engine', engine, '--env', 'required');
+    assert.equal(preview.status, 2);
+    const required = JSON.parse(preview.stdout);
+    assert.deepEqual(required.mcp.map(({ id, required }) => [id, required]), [['selected-mcp', true]]);
+    assert.equal(required.issues.length, 2);
+    const refused = invoke('--env', 'required', '--', engine, ...args);
+    assert.equal(refused.status, 2);
+    assert.equal(refused.stdout, '');
+    assert.match(refused.stderr, /SESSION_BINDING_REQUIRED/);
+    const projected = invoke('--env', 'projected', '--', engine, ...args);
+    assert.equal(projected.status, 0, projected.stderr);
+    const [, , argv, content] = JSON.parse(projected.stdout);
+    const flagIndex = argv.indexOf(engine === 'pi' ? '--extension' : '--mcp-config');
+    assert.ok(flagIndex >= 0);
+    if (engine === 'pi') {
+      assert.ok(content.includes('pi.registerMcpServer'));
+      assert.ok(content.includes(command));
+    } else assert.deepEqual(JSON.parse(content), { mcpServers: { 'fixture-service': { command } } });
+    assert.equal(fs.existsSync(argv[flagIndex+1]), false);
+    const projectMcp = put(engine === 'pi' ? 'unregistered/.pi/mcp.json' : 'unregistered/.mcp.json',
+      '{"mcpServers":{"fixture_service":{"command":"independent-fixture"}}}');
+    const conflict = invoke('preview', '--engine', engine, '--env', 'projected');
+    assert.equal(conflict.status, 2);
+    assert.deepEqual(JSON.parse(conflict.stdout).mcp[0].nativeScopes, ['project']);
+    fs.unlinkSync(projectMcp);
     assert.equal(invoke('--env', 'missing', '--', engine).status, 2);
   }
 });

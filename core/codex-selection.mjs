@@ -138,8 +138,9 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
     }));
   }
   let externalMcp;
-  if (assembly.mcp.length) results.mcp = assembly.mcp.map(({ id, mode }) => ({
-    id, mode, ...inspect(`MCP ${id}`, () => {
+  if (assembly.mcp.length) results.mcp = assembly.mcp.map(row => ({
+    ...row, ...inspect(`MCP ${row.id}`, () => {
+      const { id, mode } = row;
       if (!externalMcp) {
         const location = sourceRoot('mcp');
         const file = location && path.join(location, 'config.toml');

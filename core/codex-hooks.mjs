@@ -114,20 +114,21 @@ export function selectNativeHooks(selection, nativeSources, externalSources, tru
   const candidates = [...nativeSources, ...externalSources].flatMap(source =>
     namedHookCommands(source.data).map(entry => ({ ...entry, source })));
   const selected = new Set();
-  const resolutions = selection.map(({ id, mode }) => {
+  const resolutions = selection.map(row => {
+    const { id, mode } = row;
     const matches = candidates.filter(row => row.id.toLowerCase() === id.toLowerCase());
     checked(matches.length === 1 && matches[0].id === id, `Hook ${id} 缺少唯一、可核对的绝对脚本名称`);
     const { source, script, group, event, index } = matches[0];
     if (nativeSources.includes(source)) {
       checked(mode !== 'disabled', `原生 Hook ${id} 已注册，ACM 不禁用其保护`);
-      return { id, mode, status: 'native-hook-matched' };
+      return { ...row, status: 'native-hook-matched' };
     }
-    if (mode === 'disabled') return { id, mode, status: 'session-omitted' };
+    if (mode === 'disabled') return { ...row, status: 'session-omitted' };
     checked(group.hooks.length === 1, `Hook ${id} 原生分组包含多个处理器，无法保留每个处理器的信任位置`);
     trust(script);
     addStamp(script);
     selected.add(JSON.stringify([source.file, event, index]));
-    return { id, mode, status: 'session-hook-selected' };
+    return { ...row, status: 'session-hook-selected' };
   });
   const data = {};
   if (selected.size) {

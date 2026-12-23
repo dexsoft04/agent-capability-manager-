@@ -203,8 +203,8 @@ function capabilityTable(result, terminalWidth) {
     const visible = kind === 'skills';
     const headers = ['NAME', 'SOURCE', ...(hasMode ? ['MODE'] : []), ...(visible ? ['VISIBLE'] : []),
       'ORIGIN', 'LAST MODIFIED', 'DESCRIPTION'];
-    const rows = entries.map(({ id, file, mode, source, metadata }) => [
-      id ?? file, source, ...(hasMode ? [mode ?? '-'] : []),
+    const rows = entries.map(({ id, file, mode, required, source, metadata }) => [
+      id ?? file, source, ...(hasMode ? [required ? 'required' : mode ?? '-'] : []),
       ...(visible ? [mode === 'visible' ? '1' : ['explicit', 'disabled'].includes(mode) ? '0' : '-'] : []),
       metadata.origin ?? '-', metadata.lastModified ?? '-', metadata.description ?? '-',
     ]);
@@ -323,6 +323,7 @@ async function main() {
       view.installed = { version, compatible };
       if (!compatible) process.exitCode = 2;
     }
+    if (view.issues?.length) process.exitCode = 2;
     return output(view);
   }
   if (action === 'run') {

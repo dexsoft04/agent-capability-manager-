@@ -117,7 +117,7 @@ function describe(dir, opts) {
   for (const [kind, rows] of Object.entries(selected)) {
     selected[kind] = rows.flatMap(row => {
       const source = row.file ? (layer[kind] ? 'profile' : 'common') :
-        layer[kind]?.[row.mode]?.includes(row.id) ? 'profile' : 'common';
+        layer[kind]?.[row.required ? 'required' : row.mode]?.includes(row.id) ? 'profile' : 'common';
       const metadata = !opts.json || opts.origin ? describeAsset(dir, kind, row) : {};
       if (opts.origin && metadata.origin !== opts.origin) return [];
       return [{ ...row, source, ...(!opts.json && { metadata }) }];

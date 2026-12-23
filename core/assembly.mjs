@@ -3,10 +3,10 @@ import { isId, isRelative, own, requireThat } from './config.mjs';
 
 const states = {
   skills: ['visible', 'explicit', 'disabled'],
-  mcp: ['enabled', 'disabled'],
+  mcp: ['enabled', 'required', 'disabled'],
   subagents: ['enabled', 'disabled'],
   workflows: ['explicit', 'disabled'],
-  hooks: ['enabled', 'disabled'],
+  hooks: ['enabled', 'required', 'disabled'],
 };
 const nativeId = id => typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(id);
 const documentPath = (file, kind) => isRelative(file) &&
@@ -60,7 +60,7 @@ export function mergeAssembly(shared, profile = {}) {
         for (const id of ids) {
           const previous = selected.get(id.toLowerCase());
           requireThat(!previous || previous.id === id, `${kind} 跨层 ID 大小写冲突：${id}`, 'ASSEMBLY_CONFLICT');
-          selected.set(id.toLowerCase(), { id, mode });
+          selected.set(id.toLowerCase(), mode === 'required' ? { id, mode: 'enabled', required: true } : { id, mode });
         }
       }
     }
@@ -85,7 +85,7 @@ export function compareAssembly(current, desired) {
   }
   for (const kind of Object.keys(states)) {
     const rows = layer => kind === 'hooks' ? layer?.hooks?.selection : layer?.[kind];
-    const modes = layer => new Map((rows(layer) ?? []).map(({ id, mode }) => [id, mode]));
+    const modes = layer => new Map((rows(layer) ?? []).map(({ id, mode, required }) => [id, required ? 'required' : mode]));
     const before = modes(current), after = modes(desired);
     const ids = [...new Set([...before.keys(), ...after.keys()])].sort();
     const changes = ids.filter(id => before.get(id) !== after.get(id))
