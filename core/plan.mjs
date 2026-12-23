@@ -55,10 +55,11 @@ export function workspaceForSelection(device, { project, acmProfile, workspace }
   if (acmProfile === undefined && project !== undefined) return bindWorkspace(device, project, workspace);
   requireThat(device.platform === process.platform, '不能在非本机平台使用设备配置', 'PLATFORM');
   const cwd = canonicalDirectory(workspace, '工作区');
+  const audit = own(policy, 'codexContracts');
+  if (device[workspaceTrustRoot] && !audit) return cwd;
   const exact = (candidate) => {
     try { return path.relative(canonicalDirectory(candidate, '已登记工作区'), cwd) === ''; } catch { return false; }
   };
-  const audit = own(policy, 'codexContracts');
   if (acmProfile !== undefined && (audit || policy?.version === 2 || own(device.acmProfiles, acmProfile))) {
     requireThat(device.acmProfiles?.[acmProfile]?.some(exact), '当前工作区未获准启动此 ACM Profile', 'ACM_PROFILE_WORKSPACE');
   } else {
@@ -187,9 +188,17 @@ function workspaceAlias(device, cwd) {
 
 // Include the enclosing Git checkout for registered subdirectories/worktrees. No Git commands
 // or project configuration are evaluated. Trust the explicitly supplied files, not the launch cwd.
+const workspaceTrustRoot = Symbol('workspaceTrustRoot');
+export function withWorkspaceTrust(device, { engine, workspace }) {
+  if (process.platform !== 'linux' || engine !== 'codex') return device;
+  return { ...device, [workspaceTrustRoot]: canonicalDirectory(workspace, '工作区') };
+}
+
 function projectBoundaries(device) {
   const roots = new Set();
-  for (const dir of [...Object.values(device.workspaces ?? {}).flat(), ...(device.allowedWorkspaces ?? []), ...Object.values(device.acmProfiles ?? {}).flat()]) {
+  const paths = [...Object.values(device.workspaces ?? {}).flat(), ...(device.allowedWorkspaces ?? []), ...Object.values(device.acmProfiles ?? {}).flat()];
+  if (device[workspaceTrustRoot]) paths.push(device[workspaceTrustRoot]);
+  for (const dir of paths) {
     let local;
     try { local = fs.realpathSync(dir); } catch (error) { if (error.code === 'ENOENT') continue; throw error; }
     roots.add(local);
@@ -489,7 +498,9 @@ export function prepare(policy, device, context, { ambient, home, configRoot } =
   resolveSelection(policy, device, { ...context, alias: null, platform: process.platform });
   requireThat(context.engine, '装配需要明确 --engine', 'ENGINE_REQUIRED');
   const workspace = workspaceForSelection(device, context, policy);
-  const selection = resolveSelection(policy, device, { ...context, alias: workspaceAlias(device, workspace), platform: process.platform });
+  const alias = device[workspaceTrustRoot] && context.project === undefined && !own(policy, 'codexContracts')
+    ? null : workspaceAlias(device, workspace);
+  const selection = resolveSelection(policy, device, { ...context, alias, platform: process.platform });
   const binding = device.native?.[selection.context.project]?.[context.engine];
   const isCodex = context.engine === 'codex';
   const preserving = isCodex || Boolean(binding);
@@ -568,6 +579,7 @@ export function prepare(policy, device, context, { ambient, home, configRoot } =
     return dir;
   };
   const assemblyOptions = selection.assembly ? { assembly: selection.assembly, trust, readReference, locateSkill, sourceRoot,
+    approveSkillLink: (root, directory, candidate) => approvedSkillLink(device, root, directory, candidate),
     trustDirectory: dir => requireTrustedPath(device, true, dir),
     trustExecutable: file => requireExecutableOutsideWorkspace(device, file, fs.realpathSync(file)) } : undefined;
   const native = preserving ? nativePlan(context.engine, binding, workspace, selection.items, sourceOf,

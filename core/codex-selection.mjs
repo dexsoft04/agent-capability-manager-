@@ -180,44 +180,70 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
     }),
   }));
   if (assembly.subagents.length) results.subagents = inspect('原生子代理', () => {
+    const selected = new Set(assembly.subagents.map(({ id }) => id.toLowerCase()));
     const candidates = new Map();
-    const add = (id, file, external) => {
+    const add = (id, file, definition, external) => {
       const key = id.toLowerCase();
-      if (!assembly.subagents.some(row => row.id.toLowerCase() === key)) return;
+      if (!selected.has(key)) return;
       const rows = candidates.get(key) ?? [];
       const match = rows.find(row => row.id === id && row.file === file);
-      if (!match) rows.push({ id, file, external });
+      if (!match) rows.push({ id, file, definition, external });
       else if (!external) match.external = null;
       candidates.set(key, rows);
     };
-    const dirsToScan = [path.join(root, 'agents'), ...dirs.map(dir => path.join(dir, '.codex/agents'))];
+    const userRoles = path.join(root, 'agents');
+    const projectRoles = new Map(dirs.map(dir => [path.join(dir, '.codex/agents'), dir]));
+    projectRoles.delete(userRoles);
+    const projectNames = new Map();
     const library = sourceRoot('subagents');
     // Codex discovers roles recursively. Two native entries are duplicates
     // even when they resolve to the same installed definition.
     const discovered = new Map();
-    const pending = [...new Set([...dirsToScan, ...(library ? [library] : [])])];
+    const pending = [...new Set([userRoles, ...projectRoles.keys(), ...(library ? [library] : [])])];
     let budget = 4096;
     for (const folder of pending) {
       addStamp(folder);
       if (!present(folder)) continue;
       check(fs.lstatSync(folder).isDirectory(), '原生 agents 入口不是实体目录');
-      const external = folder === library && !dirsToScan.includes(folder);
+      const project = projectRoles.get(folder);
+      const external = folder === library && folder !== userRoles && !project;
       for (const name of fs.readdirSync(folder).sort()) {
         check(--budget >= 0, '原生角色目录超出核对预算');
         if (name.startsWith('.')) continue;
         const file = path.join(folder, name);
         const entry = fs.lstatSync(file);
         if (!external && entry.isDirectory()) {
+          if (project) projectRoles.set(file, project);
           pending.push(file);
           continue;
         }
         if (!name.endsWith('.toml')) {
-          check(external || !entry.isSymbolicLink(), '无法核对原生角色目录链接');
+          check(external || project || !entry.isSymbolicLink(), '无法核对原生角色目录链接');
           continue;
         }
         // Native discovery uses the definition name; an arbitrary filename is not an ID.
+        if (project) {
+          // Project roles belong to Codex. Inspect identifiers only for collisions
+          // and never validate these files as ACM sources or project their bodies.
+          const original = fs.realpathSync(file);
+          const relative = path.relative(project, original);
+          check(relative && !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep) &&
+            present(original)?.isFile(), '无法核对项目原生角色是否与所选角色同名');
+          let definition;
+          try { definition = readUserConfig(original, 'Codex project role'); } catch (error) {
+            if (error instanceof AcmError && /：语法无效$|：键或表重复定义$/.test(error.message)) continue;
+            throw error;
+          }
+          if (text(definition.name) && text(definition.description) && text(definition.developer_instructions) &&
+            selected.has(definition.name.toLowerCase())) {
+            const key = definition.name.toLowerCase();
+            projectNames.set(key, [...(projectNames.get(key) ?? []), definition]);
+            addStamp(file);
+          }
+          continue;
+        }
         let source = file;
-        if (library && entry.isSymbolicLink() && (folder === dirsToScan[0] || folder.startsWith(dirsToScan[0] + path.sep))) {
+        if (library && entry.isSymbolicLink() && (folder === userRoles || folder.startsWith(userRoles + path.sep))) {
           // Only a direct user link to the exact installed, same-name role may be reused.
           trustDirectory(folder);
           source = path.join(library, name);
@@ -231,7 +257,7 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
           check(!previous, `重复角色 ${definition.name}，请保留一个原生入口：${previous}、${file}`);
           discovered.set(definition.name, file);
         }
-        add(definition.name, source, external ? definition : null);
+        add(definition.name, source, definition, external);
       }
     }
     for (const [id, role] of Object.entries(effective.agents ?? {})) {
@@ -242,7 +268,7 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
       check(present(file) && fs.lstatSync(file).isFile(), '子代理 config_file 不存在');
       const definition = nativeToml(file, trust, addStamp);
       check(text(definition.developer_instructions) && text(role.description ?? definition.description), '原生子代理定义不完整');
-      add(id, file);
+      add(id, file, definition, false);
     }
     return assembly.subagents.map(({ id, mode }) => ({
       id, mode, ...inspect(`子代理 ${id}`, () => {
@@ -250,16 +276,22 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
         const rows = candidates.get(id.toLowerCase()) ?? [];
         check(rows.length === 1 && rows[0].id === id, '子代理定义缺失或同名冲突');
         const role = rows[0];
+        const projectDefinitions = projectNames.get(id.toLowerCase());
+        if (projectDefinitions) {
+          check(mode !== 'disabled' && !role.external &&
+            projectDefinitions.every(definition => isDeepStrictEqual(definition, role.definition)),
+          '与 Codex 项目原生角色同名，ACM 不覆盖项目定义');
+        }
         if (mode === 'disabled') {
           check(role.external, '当前 Codex 无可核验的原生按角色禁用方式');
           return { status: 'session-omitted' };
         }
         check(effective.features?.multi_agent !== false && effective.agents?.enabled !== false &&
           effective.agents?.max_depth !== 0, '原生子代理功能被关闭');
-        if (!role.external) return { status: 'native-definition-matched' };
-        check(canProjectAgent(role.external), '首次装配的角色含未验证的运行或权限覆盖');
+        if (!role.external) return { status: projectDefinitions ? 'native-project-role-preserved' : 'native-definition-matched' };
+        check(canProjectAgent(role.definition), '首次装配的角色含未验证的运行或权限覆盖');
         args.push('-c', `agents.${id}.config_file=${tomlLiteral(role.file)}`,
-          '-c', `agents.${id}.description=${tomlLiteral(role.external.description)}`);
+          '-c', `agents.${id}.description=${tomlLiteral(role.definition.description)}`);
         return { status: 'session-agent-configured' };
       }),
     }));

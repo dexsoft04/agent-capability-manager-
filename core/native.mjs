@@ -197,7 +197,11 @@ function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, c
       }
       stop(!matching.some(row => !row.enabled), 'Skill 被原生禁用，不重新启用');
       stop(explicitCodex(skill) === (mode === 'explicit'), 'Skill 原生调用方式与请求不一致');
-      const standard = skill.file === path.join(account, '.agents/skills', id, 'SKILL.md') && skill.canonical === skill.file;
+      const standardRoot = path.join(account, '.agents/skills');
+      const directory = path.dirname(skill.file);
+      const standard = directory === path.join(standardRoot, id) &&
+        (skill.canonical === skill.file || (process.platform === 'linux' && stat(directory, false)?.isSymbolicLink() &&
+          assemblyOptions.approveSkillLink(path.dirname(path.dirname(skill.canonical)), standardRoot, directory)));
       return { status: 'native-skill-matched', ...(standard && { placement: 'standard-user' }), ...(asset && { asset: asset.kind }) };
     };
     const selected = inspectCodexSelection(assembly, { ...assemblyOptions, root, dirs, config, named, addStamp, skills });
