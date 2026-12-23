@@ -57,6 +57,8 @@ function piSources(snapshot, root, workspace) {
   snapshot.inspect(root);
   const settings = [path.join(root, 'settings.json'), ...ancestorPaths(workspace, '.pi/settings.json')];
   for (const source of settings) {
+    check(!fs.lstatSync(source, { throwIfNoEntry: false })?.isSymbolicLink(),
+      'Pi native settings are redirected; their extensions may own this MCP ID.');
     const config = readShape(snapshot, source);
     check(!exists(config.extensions) && !exists(config.packages), 'Pi settings contain extension/package rules; native sources remain in control.');
   }
@@ -68,29 +70,39 @@ function piSources(snapshot, root, workspace) {
   return { dynamic, names: { user, project } };
 }
 
-function claudeSources(snapshot, root, home, workspace, ambient) {
+function claudeSettings(snapshot, root, workspace, ambient) {
   check(!ambient.CLAUDE_CONFIG_DIR, 'Claude config-directory override has no verified discovery contract.');
   snapshot.inspect(root);
   check(!snapshot.inspect('/etc/claude-code'), 'Claude managed settings may change MCP or Hook discovery.');
   check(!ancestorPaths(workspace, '.git').some(file => snapshot.inspect(file)?.isFile()),
     'Claude linked worktree may introduce independent native sources.');
-  const settings = [path.join(root, 'settings.json'), ...ancestorPaths(workspace, '.claude/settings.json'),
+  return [path.join(root, 'settings.json'), ...ancestorPaths(workspace, '.claude/settings.json'),
     ...ancestorPaths(workspace, '.claude/settings.local.json')].map(file => readShape(snapshot, file));
-  const state = readShape(snapshot, path.join(home, '.claude.json'));
+}
+
+function claudeSources(snapshot, root, home, workspace, ambient, settings) {
   const localServers = ancestorPaths(workspace, '.mcp.json').flatMap(file => Object.keys(readShape(snapshot, file).mcpServers ?? {}));
-  const projectServers = ancestorPaths(workspace, '.').flatMap(dir => Object.keys(state.projects?.[dir]?.mcpServers ?? {}));
+  const names = { project: localServers };
+  // Connector or plugin discovery is owned by Claude. Exclude additive ACM in these
+  // sessions without opening the mixed account/MCP state file.
+  if (ambient.ENABLE_CLAUDEAI_MCP_SERVERS !== 'false') {
+    return { opaque: 'The native Claude connector catalog is not verified for this MCP ID.', names };
+  }
   const plugins = path.join(root, 'plugins');
-  const opaque = Boolean(ambient.CLAUDE_CODE_PLUGIN_DIRS || ambient.ENABLE_CLAUDEAI_MCP_SERVERS !== 'false' ||
-    (snapshot.inspect(plugins) && fs.readdirSync(plugins).length > 0) || settings.some(config =>
-      exists(config.enabledPlugins) || config.allowedMcpServers !== undefined || config.deniedMcpServers !== undefined));
-  return { opaque, names: { project: localServers, 'project-local': projectServers, user: Object.keys(state.mcpServers ?? {}) }, settings };
+  if (ambient.CLAUDE_CODE_PLUGIN_DIRS || (snapshot.inspect(plugins) && fs.readdirSync(plugins).length > 0) ||
+      settings.some(config => exists(config.enabledPlugins) || config.allowedMcpServers !== undefined || config.deniedMcpServers !== undefined)) {
+    return { opaque: 'The native Claude plugin or MCP policy catalog is not verified for this MCP ID.', names };
+  }
+  const state = readShape(snapshot, path.join(home, '.claude.json'));
+  const projectServers = ancestorPaths(workspace, '.').flatMap(dir => Object.keys(state.projects?.[dir]?.mcpServers ?? {}));
+  return { names: { ...names, 'project-local': projectServers, user: Object.keys(state.mcpServers ?? {}) } };
 }
 
 export function dailyBindings(assembly, device, { engine, workspace }, { root, home, ambient, version, assets }) {
   const requested = { mcp: assembly.mcp, hooks: assembly.hooks.selection ?? [] };
   const snapshot = nativeSnapshot();
   const problems = [], servers = [];
-  let mapped, source, native;
+  let mapped, source, native, hookSettings;
   const contract = () => {
     if (mapped) return mapped;
     const base = assets.sourceRoot('session-bindings');
@@ -104,8 +116,9 @@ export function dailyBindings(assembly, device, { engine, workspace }, { root, h
       'Binding version does not match the verified native engine.');
     return mapped = data;
   };
+  const hookSources = () => hookSettings ??= claudeSettings(snapshot, root, workspace, ambient);
   const sources = () => native ??= engine === 'pi' ? piSources(snapshot, root, workspace)
-    : claudeSources(snapshot, root, home, workspace, ambient);
+    : claudeSources(snapshot, root, home, workspace, ambient, hookSources());
   const definitions = () => {
     if (source) return source;
     const base = assets.sourceRoot('mcp');
@@ -131,7 +144,8 @@ export function dailyBindings(assembly, device, { engine, workspace }, { root, h
     const actual = sources();
     const nativeScopes = Object.keys(actual.names).filter(scope => actual.names[scope].some(name => nameKey(name) === nameKey(id)));
     if (nativeScopes.length) return { status: 'native-conflict-kept', nativeScopes, reason: 'An independent native MCP declaration has priority.' };
-    check(!actual.dynamic && !actual.opaque, 'Native extension, plugin, policy, or connector discovery is opaque.');
+    check(!actual.dynamic, 'Pi native extensions may own this MCP ID.');
+    check(!actual.opaque, actual.opaque);
     const definitionsById = definitions();
     const server = own(definitionsById, id) && definitionsById[id];
     check(object(server) && Object.keys(server).length === 1 && typeof server.command === 'string' && path.isAbsolute(server.command),
@@ -168,11 +182,11 @@ export function dailyBindings(assembly, device, { engine, workspace }, { root, h
         typeof target.event === 'string' && /^[A-Z][A-Za-z]+$/.test(target.event) &&
         [target.group, target.handler].every(n => Number.isInteger(n) && n >= 0), 'Claude Hook binding requires the native event, group and handler index.');
       const file = path.join(root, 'settings.json');
-      const actual = sources();
-      check(!actual.settings.some(settings => own(settings, 'disableAllHooks') && settings.disableAllHooks !== false), 'Claude settings can disable this native Hook.');
+      const settings = hookSources();
+      check(!settings.some(layer => own(layer, 'disableAllHooks') && layer.disableAllHooks !== false), 'Claude settings can disable this native Hook.');
       check(snapshot.inspect(file)?.isFile() && hash(boundedFile(file, 512 * 1024)) === target.sha256, 'Claude native Hook source is missing or differs.');
       assets.trust(file);
-      const row = actual.settings[0].hooks?.[target.event]?.[target.group]?.hooks?.[target.handler];
+      const row = settings[0].hooks?.[target.event]?.[target.group]?.hooks?.[target.handler];
       check(object(row) && own(row, 'type'), 'Claude native Hook does not occupy the reviewed position.');
     }
     const nativeTarget = engine === 'pi' ? { extension: target.extension } :

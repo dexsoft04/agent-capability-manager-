@@ -98,6 +98,16 @@ test('the native Linux entries preserve cwd and argv and report unmapped selecti
     assert.equal(conflict.status, 2);
     assert.deepEqual(JSON.parse(conflict.stdout).mcp[0].nativeScopes, ['project']);
     fs.unlinkSync(projectMcp);
+    if (engine === 'claude') {
+      const unreadableState = put('home/.claude.json', 'Not a valid state file.');
+      const unset = { ...env };
+      delete unset.ENABLE_CLAUDEAI_MCP_SERVERS;
+      const unverified = spawnSync(process.execPath, [cli, 'preview', '--engine', engine, '--env', 'projected'],
+        { cwd, env: unset, encoding: 'utf8' });
+      assert.equal(unverified.status, 2);
+      assert.match(JSON.parse(unverified.stdout).mcp[0].reason, /native Claude connector catalog/);
+      fs.unlinkSync(unreadableState);
+    }
     assert.equal(invoke('--env', 'missing', '--', engine).status, 2);
   }
 });

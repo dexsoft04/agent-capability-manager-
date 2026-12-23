@@ -26,6 +26,8 @@ required = ["session-audit"]
 
 Pi 和 Claude 的候选实现从 `device.toml` 的 `[roots].session-bindings` 获取 `<platform>-<engine>.toml`，仅对该平台、匹配版本和列明的 ID 生效。`[roots].mcp` 继续指向原生 `mcp_servers` 定义根，各引擎可复用同一个本地 stdio 来源。
 
+旁路验收通用发行时，可以在命令的环境里指定发行的 `bin` 路径和经设备固定的策略根及设备文件，然后使用同样的 `acm preview --env mcbeam --engine <engine>` 或 `acm --env mcbeam -- <engine>`。这样可以逐引擎验收范围明确的选择，不必替换默认安装或注册项目目录。
+
 ```toml
 # device.toml 的局部配置
 [roots]
@@ -69,7 +71,7 @@ sha256 = "<SHA-256 of the approved native user settings file>"
 ```
 
 - **Pi 1.11.0，Linux。** 使用原生 `registerMcpServer()` 会话扩展。以 native namespace 规则比较 ID，项目及用户同名定义保留且 ACM 不再注册。动态包、资源规则、自定义扩展或 caller 提供的额外 MCP 或扩展入口使新增来源无法闭合时，省略可选投递或阻断必需项。Hook 通过已安装的用户扩展原位执行。绑定只核对其内容和可发现位置，项目来源仍受 Pi 原生信任管理。
-- **Claude Code 2.1.356，Linux。** 通过附加的 `--mcp-config` 投递，一个与用户、当前项目本地状态或 `.mcp.json` 同名的定义会被保留在原生层。因为 CLI 参数原本会覆盖同名项目定义，存在插件、受管策略、连接器来源或另外的 CLI 加载入口而无法证明唯一性时，省略可选投递或阻断必需项。该候选只接收调用者已经通过 `ENABLE_CLAUDEAI_MCP_SERVERS=false` 明确选定本地连接器范围的会话。ACM 保留调用者的环境值。Hook 使用 `~/.claude/settings.json` 中经过审阅的原始事件、组号和处理器号，索引从零开始，整个文件摘要保护 matcher、处理器选项与排列顺序。新增或改变 Hook 原生信任需要先走 Claude 的正常审阅流程。
+- **Claude Code 2.1.356，Linux。** 通过附加的 `--mcp-config` 投递，遇到独立同名定义保留原生层。因为 CLI 参数原本会覆盖同名项目定义，存在插件、受管策略、连接器来源或另外的 CLI 加载入口而无法证明唯一性时，省略可选投递或阻断必需项。只有调用者已经通过 `ENABLE_CLAUDEAI_MCP_SERVERS=false` 选择本地连接器范围且其余来源允许核对，才继续读取混合状态文件中的 MCP 名称。ACM 保留调用者的环境值。Hook 单独使用 `~/.claude/settings.json` 中经过审阅的原始事件、组号和处理器号，索引从零开始，整个文件摘要保护 matcher、处理器选项与排列顺序。新增或改变 Hook 原生信任需要先走 Claude 的正常审阅流程。
 - **Codex 0.179.0，Linux。** 继续读取 `mcp/config.toml` 与已绑定的原生 Hook 来源。ACM 复用经核验的同名定义。Hook 信任依然按原生注册文件、事件、组号、处理器号与定义核验。普通 Git checkout 和可证明来源完整的标准 Linux linked worktree 共用这些检查。
 - **Windows 共用契约。** 共享 env、能力 ID、`required` 与目标版本的结构可复用。Windows 的设备绑定需以实际安装版本、已验证路径与文件身份、真实 CreateProcess argv 和原生项目发现为证据。本轮所用 Linux Pi API 不能作为 Windows Pi 0.84.2 的能力凭据。缺适配的平台或引擎在必需项上给出平台、引擎及 ID 诊断。Windows 现用入口继续按自己的验收合同维护。
 
