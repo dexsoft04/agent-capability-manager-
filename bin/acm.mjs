@@ -312,6 +312,7 @@ async function main() {
   const device = trustDevice(validateDevice(deviceInput ?? readUserConfig(devicePath, 'device'), policy, { platform: process.platform }));
   requireTrustedConfiguration(device, policyPath, devicePath, ...profileFiles);
   const configRoot = path.dirname(resolvedPolicy);
+  const configurationSources = [policyPath, devicePath, ...profileFiles];
   if (dailyLaunch && policy.version === 2) {
     requireThat(!opts.workspace && !opts.role && !opts.expect && !opts['allow-limited'],
       'The native Pi and Claude entry uses the current directory and accepts --env.', 'LAUNCH_SYNTAX');
@@ -341,16 +342,16 @@ async function main() {
       return;
     }
     process.exitCode = await run(policy, device, context, { auth: opts.auth, native: opts.native, expect: opts.expect, allowLimited: opts['allow-limited'],
-      prompt, agentArgv, configRoot, checkConfiguration });
+      prompt, agentArgv, configRoot, configurationSources, checkConfiguration });
     return;
   }
   if (action === 'doctor') {
-    const info = doctor(policy, device, context, { configRoot });
+    const info = doctor(policy, device, context, { configRoot, configurationSources });
     output(info);
     if (info.issues.length) process.exitCode = 2;
     return;
   }
-  const plan = prepare(policy, device, context, { configRoot });
+  const plan = prepare(policy, device, context, { configRoot, configurationSources });
   const store = ['apply', 'diff'].includes(action) ? new SessionStore() : null;
   if (action === 'apply') return output(store.apply(plan, { expect: opts.expect }));
   if (action === 'diff') output(compare(opts.against ? store.verify(opts.against) : null, plan.view));

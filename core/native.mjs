@@ -11,6 +11,7 @@ import { inspectCodexContract } from './codex-contract.mjs';
 import { inspectSkillRows } from './codex-skill-rules.mjs';
 import { inspectCodexSelection } from './codex-selection.mjs';
 import { hasAssemblyRequests } from './assembly.mjs';
+import { verifyLinkedWorktree } from './git-worktree.mjs';
 
 const off = '；请保留原生入口';
 const windows = process.platform === 'win32';
@@ -25,7 +26,7 @@ function parentDirs(cwd) {
   while (dirs.at(-1) !== path.dirname(dirs.at(-1))) dirs.push(path.dirname(dirs.at(-1)));
   return dirs;
 }
-export function findSkills() {
+export function findSkills(acceptSource = () => true) {
   const list = new Map();
   let budget = 24000;
   const names = (file) => {
@@ -53,6 +54,7 @@ export function findSkills() {
       return;
     }
     const canonical = fs.realpathSync(root);
+    stop(acceptSource(canonical), '原生 Skill 路径指向 linked worktree 的主检出');
     if (s.isDirectory()) {
       stop(!seen.has(canonical), '原生技能位置有循环链接');
       const next = new Set([...seen, canonical]);
@@ -123,7 +125,7 @@ function implicitCodex(skill) {
   return implicit;
 }
 const explicitCodex = (skill) => implicitCodex(skill) === false;
-function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, contract, contractSourceOf, skillRows = [], assemblyOptions) {
+function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, contract, contractSourceOf, skillRows = [], assemblyOptions, ambient) {
   // Codex on Windows uses the account profile even with a process-local USERPROFILE.
   const account = windows ? os.userInfo().homedir : home;
   stop(absolute(account), 'Invalid account profile');
@@ -143,14 +145,46 @@ function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, c
   const layers = [...admin, ...dirs.map((dir) => path.join(dir, '.codex/config.toml')).filter((file) => file !== config)];
   const assembly = assemblyOptions?.assembly;
   if (hasAssemblyRequests(assembly)) {
-    const extra = [...layers, path.join(root, 'requirements.toml'), ...dirs.map(dir => path.join(dir, '.git'))];
-    stop(extra.every(file => {
+    stop([...layers, path.join(root, 'requirements.toml')].every(file => {
       addStamp(file);
+      return !stat(file, false);
+    }), 'Codex 另有未纳入核对的策略层');
+    const repositories = dirs.flatMap(dir => {
+      const file = path.join(dir, '.git');
       const entry = stat(file, false);
-      // Linked Git worktrees may discover configuration from a second checkout.
-      return !entry || (path.basename(file) === '.git' && entry.isDirectory());
-    }), 'Codex 另有未纳入核对的策略层或链接工作树');
-    const { list, scan, nameOf } = findSkills();
+      if (!entry || entry.isDirectory()) addStamp(file);
+      stop(!entry || entry.isDirectory() || entry.isFile(), 'Codex Git 工作树入口不是普通文件或目录');
+      return entry ? [{ file, linked: entry.isFile() }] : [];
+    });
+    let primary;
+    let outsidePrimary = () => true;
+    if (repositories.some(repo => repo.linked)) {
+      stop(repositories.length === 1, 'Codex 同时发现多个 Git 根');
+      primary = verifyLinkedWorktree(dirs[0], repositories.map(repo => repo.file), ambient, addStamp);
+      outsidePrimary = file => {
+        const relative = path.relative(primary, file);
+        return path.isAbsolute(relative) || relative.split(path.sep)[0] === '..';
+      };
+      stop([root, home, ...(assemblyOptions.configurationSources ?? [])].every(file => outsidePrimary(file) && outsidePrimary(real(file) ?? file)),
+        'Codex linked worktree 的 ACM 配置或资产根位于主检出目录');
+      stop(!base.customProjectDiscovery && !overlay.customProjectDiscovery, 'Codex linked worktree 含自定义项目发现设置');
+      const additional = parentDirs(primary).filter(dir => !dirs.includes(dir));
+      stop(!additional.some(dir => ['.codex', '.agents/skills', '.agents/plugins', 'AGENTS.md', 'AGENTS.override.md', 'CODEX.md'].some(relative => {
+        const file = path.join(dir, relative);
+        const present = stat(file, false);
+        if (present) return true;
+        addStamp(file);
+        return false;
+      })), 'Codex linked worktree 的主检出另有原生项目来源');
+      stop(!dirs.some(dir => {
+        const file = path.join(dir, '.codex/hooks.json');
+        if (file === path.join(root, 'hooks.json')) return false;
+        const present = stat(file, false);
+        if (!present) addStamp(file);
+        return present;
+      }), 'Codex linked worktree 另有未核对的项目 Hook');
+    }
+    const { list, scan, nameOf } = findSkills(outsidePrimary);
     const delta = [];
     if (assembly.skills.length || assembly.workflows.length) {
       scan(path.join(account, '.agents/skills'), 'personal');
@@ -204,14 +238,20 @@ function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, c
           assemblyOptions.approveSkillLink(path.dirname(path.dirname(skill.canonical)), standardRoot, directory)));
       return { status: 'native-skill-matched', ...(standard && { placement: 'standard-user' }), ...(asset && { asset: asset.kind }) };
     };
-    const selected = inspectCodexSelection(assembly, { ...assemblyOptions, root, dirs, config, named, addStamp, skills });
+    const trustPaths = (verify) => (file) => {
+      stop(outsidePrimary(file) && outsidePrimary(real(file) ?? file), 'Codex 会话投递来源位于 linked worktree 的主检出');
+      return verify(file);
+    };
+    const selected = inspectCodexSelection(assembly, { ...assemblyOptions, root, dirs, config, named, addStamp, skills,
+      trust: trustPaths(assemblyOptions.trust), trustExecutable: trustPaths(assemblyOptions.trustExecutable) });
     const args = ['--no-daemon', ...(profile ? ['--profile', profile] : []), ...selected.args];
     if (delta.length) {
       const override = `skills.config=[${delta.map(file => `{path=${tomlString(file)},enabled=false}`).join(',')}]`;
       stop(Buffer.byteLength(override) < 100 * 1024, 'Codex 技能状态超过单个启动参数的安全长度');
       args.push('-c', override);
     }
-    return { args, selection: selected.results, selectionIssues: selected.issues, sourceDigests: selected.fingerprints };
+    return { args, selection: selected.results, selectionIssues: selected.issues, sourceDigests: selected.fingerprints,
+      ...(primary && { linkedWorktree: { primary, status: 'verified-no-extra-project-sources' } }) };
   }
   if (items.length || guidance || contract || skillRows.length) {
     stop(layers.every((file) => { addStamp(file); return !stat(file, false); }),
@@ -387,7 +427,7 @@ export function nativePlan(engine, binding, workspace, items, sourceOf, guidance
     };
     const dirs = parentDirs(workspace);
     if (engine === 'pi' && items.some(({ mode }) => mode !== 'disabled')) view.reuse = piReuseDiagnostic(root, home, dirs, items, sourceOf);
-    const compiled = isCodex ? codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, contract, contractSourceOf, skillRows, assemblyOptions) : pi(root, home, dirs, items, guidance, addStamp);
+    const compiled = isCodex ? codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, contract, contractSourceOf, skillRows, assemblyOptions, ambient) : pi(root, home, dirs, items, guidance, addStamp);
     const envOverrides = isCodex ? {} : { [variable]: root };
     const fingerprint = createHash('sha256').update(JSON.stringify([root, home, workspace, stamps, compiled])).digest('hex');
     const { args, selectionIssues, sourceDigests, ...inventory } = compiled;

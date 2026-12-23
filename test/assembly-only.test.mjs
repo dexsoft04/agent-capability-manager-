@@ -221,6 +221,66 @@ test('an exact native pointer to a portable environment rule is still not sessio
   denied(f.invoke('--profile', 'sample', '--', 'codex'), /SESSION_PROJECTION_UNVERIFIED/);
 });
 
+test('a verified Git linked checkout preserves assembly sources and rejects conflicting or foreign pointers', { skip: process.platform !== 'linux' }, t => {
+  const beforeMask = process.umask(0o077);
+  t.after(() => process.umask(beforeMask));
+  const f = fixture(t);
+  const primary = f.abs('primary with spaces');
+  fs.rmdirSync(f.work + '/.git');
+  const git = (cwd, ...args) => {
+    const result = spawnSync('/usr/bin/git', args, { cwd, encoding: 'utf8',
+      env: { HOME: f.home, PATH: '/usr/bin:/bin', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' } });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  fs.mkdirSync(primary);
+  git(primary, 'init', '-q');
+  git(primary, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-q', '--allow-empty', '-m', 'Fixture');
+  const preview = () => f.invoke('preview', '--env', 'sample', '--engine', 'codex');
+  git(f.work, 'init', '-q');
+  assert.equal(ok(preview()).native.selection.mcp[0].status, 'native-configured');
+  fs.rmSync(path.join(f.work, '.git'), { recursive: true });
+  fs.unlinkSync(path.join(f.work, 'AGENTS.md'));
+  fs.unlinkSync(path.join(f.work, 'AGENTS.override.md'));
+  git(primary, 'worktree', 'add', '-q', '--detach', f.work);
+  f.put('work/AGENTS.md', 'Fixture project rules.\n');
+  const verified = ok(preview());
+  assert.deepEqual(verified.native.linkedWorktree, { primary, status: 'verified-no-extra-project-sources' });
+  assert.equal(verified.native.selection.mcp[0].status, 'native-configured');
+  assert.equal(verified.native.selection.hooks.bindings.length, 1);
+  const native = fs.readFileSync(f.abs('native/config.toml'));
+  const primaryHook = f.put('primary with spaces/.codex/hooks.json', '{"hooks":{}}');
+  assert.match(JSON.parse(preview().stdout).issues.join(), /主检出另有原生项目来源/);
+  fs.unlinkSync(primaryHook);
+  fs.rmdirSync(path.dirname(primaryHook));
+  const shadow = f.put('primary with spaces/.agents/skills/alpha/SKILL.md', 'PRIMARY_CONFLICT');
+  assert.match(JSON.parse(preview().stdout).issues.join(), /主检出另有原生项目来源/);
+  fs.unlinkSync(shadow);
+  fs.rmdirSync(path.dirname(shadow));
+  fs.rmdirSync(path.dirname(path.dirname(shadow)));
+  const linkedHook = f.put('work/.codex/hooks.json', '{"hooks":{}}');
+  assert.match(JSON.parse(preview().stdout).issues.join(), /未核对的项目 Hook/);
+  fs.unlinkSync(linkedHook);
+  const pointer = f.abs('work/.git');
+  const original = fs.readFileSync(pointer);
+  const admin = git(f.work, 'rev-parse', '--absolute-git-dir');
+  fs.writeFileSync(path.join(admin, 'gitdir'), f.abs('unregistered/.git') + '\n');
+  assert.match(JSON.parse(preview().stdout).issues.join(), /reciprocal registration/);
+  fs.writeFileSync(path.join(admin, 'gitdir'), pointer + '\n');
+  const fork = f.abs('separate-checkout');
+  git(primary, 'worktree', 'add', '-q', '--detach', fork);
+  fs.writeFileSync(pointer, fs.readFileSync(path.join(fork, '.git')));
+  assert.match(JSON.parse(preview().stdout).issues.join(), /reciprocal registration/);
+  fs.writeFileSync(pointer, 'gitdir: ' + primary + '/.git\n');
+  assert.match(JSON.parse(preview().stdout).issues.join(), /standard sibling checkout attachment/);
+  fs.writeFileSync(pointer, original);
+  git(primary, 'config', 'include.path', f.abs('untrusted-git-config'));
+  assert.match(JSON.parse(preview().stdout).issues.join(), /included repository configuration/);
+  git(primary, 'config', '--unset', 'include.path');
+  assert.equal(ok(preview()).native.selection.hooks.bindings.length, 1);
+  assert.deepEqual(fs.readFileSync(f.abs('native/config.toml')), native);
+});
+
 test('Linux reuses only matching already-discovered standard Skills on the verified version', { skip: process.platform !== 'linux' }, t => {
   const f = fixture(t);
   const { workflows, ...profile } = f.profile;

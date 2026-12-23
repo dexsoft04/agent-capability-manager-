@@ -70,9 +70,11 @@ sha256 = "<SHA-256 of the approved native user settings file>"
 
 - **Pi 1.11.0，Linux。** 使用原生 `registerMcpServer()` 会话扩展。以 native namespace 规则比较 ID，项目及用户同名定义保留且 ACM 不再注册。动态包、资源规则、自定义扩展或 caller 提供的额外 MCP 或扩展入口使新增来源无法闭合时，省略可选投递或阻断必需项。Hook 通过已安装的用户扩展原位执行。绑定只核对其内容和可发现位置，项目来源仍受 Pi 原生信任管理。
 - **Claude Code 2.1.356，Linux。** 通过附加的 `--mcp-config` 投递，一个与用户、当前项目本地状态或 `.mcp.json` 同名的定义会被保留在原生层。因为 CLI 参数原本会覆盖同名项目定义，存在插件、受管策略、连接器来源或另外的 CLI 加载入口而无法证明唯一性时，省略可选投递或阻断必需项。该候选只接收调用者已经通过 `ENABLE_CLAUDEAI_MCP_SERVERS=false` 明确选定本地连接器范围的会话。ACM 保留调用者的环境值。Hook 使用 `~/.claude/settings.json` 中经过审阅的原始事件、组号和处理器号，索引从零开始，整个文件摘要保护 matcher、处理器选项与排列顺序。新增或改变 Hook 原生信任需要先走 Claude 的正常审阅流程。
-- **Codex 0.179.0，Linux。** 继续读取 `mcp/config.toml` 与已绑定的原生 Hook 来源。复用经核验的相同原生 MCP 定义，或在已有规则允许时新增会话 stdio。Hook 原生信任按注册文件、事件、组号、处理器号和定义校验；仅脚本名相同不足以合并。当前 ACM 的 `core/native.mjs` 会在无法枚举其他策略层时保守拒绝，包括 linked worktree 中的 `.git` 指针文件。它是 ACM 的来源完整性检查，独立于 Codex 项目与 Hook 信任。后续若要扩展，应先无副作用地解析 Git 工作树元数据及所有实际配置来源，按来源重新运行既有检查，再独立验证原生等价。该候选保留现有门禁。
+- **Codex 0.179.0，Linux。** 继续读取 `mcp/config.toml` 与已绑定的原生 Hook 来源。ACM 复用经核验的同名定义。Hook 信任依然按原生注册文件、事件、组号、处理器号与定义核验。普通 Git checkout 和可证明来源完整的标准 Linux linked worktree 共用这些检查。
 - **Windows 共用契约。** 共享 env、能力 ID、`required` 与目标版本的结构可复用。Windows 的设备绑定需以实际安装版本、已验证路径与文件身份、真实 CreateProcess argv 和原生项目发现为证据。本轮所用 Linux Pi API 不能作为 Windows Pi 0.84.2 的能力凭据。缺适配的平台或引擎在必需项上给出平台、引擎及 ID 诊断。Windows 现用入口继续按自己的验收合同维护。
 
 MCP 首次投递限定为设备已审阅的无参数绝对 stdio 程序。外置执行参数、内联凭据、认证 transport、来源不明的程序及未审阅文件留在原生层。核对时仅使用原生发现所需的结构，文字和数值配置内容不进入装配结果。临时文件只在该引擎进程生命周期内存在。回退时移除新候选入口，或只从候选的命名层撤回对应选择。原生配置、账号、Hook 信任和官方来源保持原位。
+
+Linux Codex 的 linked worktree 须由 Git `rev-parse` 确认 checkout、独立 Git 目录和共用仓库目录，且双方注册指针一致。ACM 遇到共享可写的元数据、外置或额外的 Git 配置、自定义项目发现、额外的项目 Hook 或主检出有其他配置及 Skill 来源时保留原生入口。该校验不修改 Git 工作树或 Codex 项目信任。
 
 原生参考：[Pi 扩展 API](https://pi.dev/docs/latest/extensions)、[Claude MCP](https://code.claude.com/docs/en/mcp)、[Claude Hook](https://code.claude.com/docs/en/hooks)、[Codex 配置](https://developers.openai.com/zh-Hans/docs/config-file/config-basic)。

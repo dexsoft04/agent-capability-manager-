@@ -25,7 +25,7 @@ export function processExit(spec, args, options) {
   });
 }
 
-export async function run(policy, device, context, { expect, auth = false, native = false, allowLimited = false, prompt, agentArgv, store = new SessionStore(), ambient = process.env, configRoot, checkConfiguration } = {}) {
+export async function run(policy, device, context, { expect, auth = false, native = false, allowLimited = false, prompt, agentArgv, store = new SessionStore(), ambient = process.env, configRoot, configurationSources, checkConfiguration } = {}) {
   const { engine } = context;
   if (agentArgv !== undefined) {
     requireThat(prompt === undefined, '原生 argv 与管理命令的单提示模式不能并用', 'ENGINE_ARGS');
@@ -34,7 +34,8 @@ export async function run(policy, device, context, { expect, auth = false, nativ
     agentArgv = nativeOptions.argv;
     prompt = nativeOptions.prompt;
   }
-  const plan = prepare(policy, device, context, { ambient, configRoot });
+  const prepareOptions = { ambient, configRoot, configurationSources };
+  const plan = prepare(policy, device, context, prepareOptions);
   requireThat(!plan.view.issues.length, `运行已拒绝：${plan.view.issues.join('；')}`, 'PLAN_BLOCKED');
   let selectedStandardSkills = false;
   if (engine === 'codex' && policy.version === 2) {
@@ -63,7 +64,7 @@ export async function run(policy, device, context, { expect, auth = false, nativ
   requireThat(!selectedStandardSkills || process.platform === 'linux' && spec.version === '0.179.0',
     'Embedded reuse of standard user Skills has only been verified for Codex 0.179.0 on Linux.',
     'SESSION_PROJECTION_UNVERIFIED');
-  const verifiedPlan = prepare(policy, device, context, { ambient, configRoot });
+  const verifiedPlan = prepare(policy, device, context, prepareOptions);
   const session = store.apply(verifiedPlan, { expect: plan.view.digest });
   let unlock;
   try {
@@ -73,7 +74,7 @@ export async function run(policy, device, context, { expect, auth = false, nativ
     const cwd = workspaceForSelection(device, context, policy);
     requireThat(cwd === plan.view.workspace, '启动前工作区改变', 'DISCOVERY_DRIFT');
     if (verifiedPlan.native) {
-      const final = prepare(policy, device, context, { ambient, configRoot });
+      const final = prepare(policy, device, context, prepareOptions);
       requireThat(!final.view.issues.length && final.view.digest === plan.view.digest,
         '启动前原生计划或发现源已改变；未运行引擎', 'DISCOVERY_DRIFT');
       return await processExit(spec, nativeLaunchArgs(session.directory, final, prompt, agentArgv), { cwd, env: { ...ambient, ...final.native.envOverrides } });

@@ -542,7 +542,7 @@ export function assemblyAssets(device) {
   return { trust, readReference, locateSkill, sourceRoot };
 }
 
-export function prepare(policy, device, context, { ambient, home, configRoot } = {}) {
+export function prepare(policy, device, context, { ambient, home, configRoot, configurationSources = [] } = {}) {
   // Validate the device before interpreting local path data.
   resolveSelection(policy, device, { ...context, alias: null, platform: process.platform });
   requireThat(context.engine, '装配需要明确 --engine', 'ENGINE_REQUIRED');
@@ -590,6 +590,7 @@ export function prepare(policy, device, context, { ambient, home, configRoot } =
     return file;
   };
   const assemblyOptions = selection.assembly ? { assembly: selection.assembly, ...assemblyAssets(device),
+    configurationSources: [...configurationSources, ...Object.values(device.roots ?? {}), ...(configRoot ? [configRoot] : [])],
     approveSkillLink: (root, directory, candidate) => approvedSkillLink(device, root, directory, candidate),
     trustDirectory: dir => requireTrustedPath(device, true, dir),
     trustExecutable: file => requireExecutableOutsideWorkspace(device, file, fs.realpathSync(file)) } : undefined;
