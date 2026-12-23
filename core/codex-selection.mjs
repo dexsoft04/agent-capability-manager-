@@ -205,8 +205,8 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
       addStamp(folder);
       if (!present(folder)) continue;
       check(fs.lstatSync(folder).isDirectory(), '原生 agents 入口不是实体目录');
-      const project = projectRoles.get(folder);
-      const external = folder === library && folder !== userRoles && !project;
+      const project = process.platform === 'linux' ? projectRoles.get(folder) : undefined;
+      const external = folder === library && folder !== userRoles && !projectRoles.has(folder);
       for (const name of fs.readdirSync(folder).sort()) {
         check(--budget >= 0, '原生角色目录超出核对预算');
         if (name.startsWith('.')) continue;

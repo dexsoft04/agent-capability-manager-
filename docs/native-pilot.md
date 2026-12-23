@@ -15,7 +15,9 @@ HOME="$F" node bin/acm.mjs preview --policy "$P" --device "$D" \
 
 将角色切换到 `developer` 或改用另一个登记项目/工作区对比。预览不运行引擎；`doctor` 另在临时隔离环境运行版本检查，`apply` 只生成私有投影。运行要另行授权：`run --expect "$DIGEST"` 不附 `--native` 或 `--auth`。只在用户确实要使用独立原生引擎选项时，预览和运行可同时指定 `-p NAME`（或 `--profile NAME`）。它与业务规则分别校验，缺文件或合并冲突不退回默认。未使用 ACM 的 Codex 命令不受影响。
 
-## Pi、Claude Code 与 dsh
+## 旧 Pi、Claude Code 与 dsh 试点
+
+Linux 的公共/命名环境入口见 [Linux 原生入口](linux-native-launch.md)。以下版本和限制适用于早期项目试点。
 
 - **Pi 1.10.0**：`device.native.<项目>.pi.root` + `run --native` 是可选试点，继承调用者环境和原生入口。仅对可证明无冲突的技能做私有追加，保留原 append 与 AGENTS。发现自定义扩展、包、同名（包括可能已禁用）或看不清项目 append 时阻止，不清除扩展/禁用项。`native.reuse` 的字面路径命中不是有效目录认证；不能从 RPC 去重后的目录推断动态来源、禁用或隐式调用。
 - **Claude Code**：隔离入口只能确认受限命令参数；已有原生项目指导、门禁或配置时拒绝。没有验证真实模型可见技能或原生指令追加。

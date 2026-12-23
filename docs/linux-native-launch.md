@@ -1,0 +1,57 @@
+# Linux 上通过 ACM 启动 Pi 和 Claude Code
+
+`acm -- pi` 和 `acm -- claude` 使用 `config.toml` 的公共层。加上 `--env NAME` 时，按相同的选择规则合并 `profiles/NAME.toml`。引擎收到调用时的工作目录和分隔符后的所有原生参数。Pi 1.11.0 与 Claude Code 2.1.356 已在 Linux 验证。设备 TOML 继续提供可信资产路径和已有指令批准，无需登记项目或工作目录。
+
+```sh
+acm -- pi
+acm -- claude
+acm --env devops -- pi --no-session
+acm --env zigo2048 -- claude --model sonnet
+acm preview --engine pi --env devops
+acm doctor --engine claude --env zigo2048
+```
+
+`preview` 检查配置和本地资产。 `doctor` 还用隔离环境核对已安装版本。正常启动继承调用者的原生登录、配置、权限和发现机制。Pi 的受管安装可从版本标记解析发行入口，避免用带设置链接修复逻辑的 shell 包装器启动。设备中明确配置的引擎入口优先。原生管理命令或改变加载链的参数仍交给原生引擎，同时提示本次会话投递不在验证范围内。
+
+| ACM 配置 | Pi 1.11.0 | Claude Code 2.1.356 |
+| --- | --- | --- |
+| 公共/命名规则、独立指令 | 会话扩展把 Markdown 追加到原生系统提示。已作为原生 AGENTS 或 CLAUDE.md 加载的同一原件只使用一次。 | 通过会话的 `--append-system-prompt-file` 追加。用户级 `CLAUDE.md` 已指向选中原件时交给原生发现。 |
+| 已有的 `visible`、`explicit` Skill | 匹配标准路径及元数据时保留原生发现。显式选择使用 `/skill:NAME`。 | 匹配标准路径及元数据时保留原生发现。显式选择使用 `/NAME`。 |
+| 只在可信库中存在的选中 Skill | 通过 `--skill` 追加。现有包、扩展、资源规则或同名来源无法排除冲突时，预览列出未验证。 | 通过会话本地插件追加。用 `/acm-session:NAME` 显式选择，能力仍受 Claude 的插件和运行策略约束。含原生工具授权、Hook 或命令展开等未核验前置的库内 Skill 不自动追加。 |
+| `disabled` | 保留原生发现，报告按 Skill 的会话禁用不受支持。 | 保留原生发现，报告按 Skill 的会话禁用不受支持。 |
+| ACM MCP、Hook、子代理和 Workflow 声明 | ACM 声明列为不支持或未验证。原生 MCP、扩展和项目可信机制由 Pi 管理。 | ACM 声明列为不支持或未验证。原生 MCP、Hook、子代理和权限由 Claude 管理。 |
+
+新增 Skill 使用原件的名称、描述和调用属性。相同名称指向不同原件、原生元数据与 `visible` 或 `explicit` 冲突、指令内容摘要未获批准时，预览列明原因。启动将差异摘要写到 stderr，完整条目可用同样的 `--env` 查看。 `native-candidate` 表示静态核对通过，实际出现在原生目录和模型请求仍取决于引擎发现、信任及禁用设置。`session-addition` 表示适配器会投递该 Skill，最终启用仍由引擎决定。原生账号和环境变量沿用调用进程，ACM env 凭据绑定尚未实现。
+
+新会话的临时文件在引擎退出后清理。Pi 原生的后续 turn 可继续使用会话扩展。Claude 已记录的系统提示可能随原生会话历史继续存在。要撤回装配，用 `pi` 或 `claude` 直接开启新会话。
+
+相关接口见 [Pi Skills](https://pi.dev/docs/latest/skills) 和 [Claude Code CLI](https://code.claude.com/docs/en/cli-reference)。
+
+## 本机更新和回退
+
+先从隔离候选执行 `node /path/to/candidate/bin/acm.mjs doctor --engine pi` 和对应的 Claude 命令，再验证候选版本的会话。以下是验证后更新 Linux **CLI 程序**的做法，适用于 `~/.local/bin/acm` 已指向 `~/.local/share/acm/cli-releases` 的版本化安装。现有资产更新仍走 `acm update --dry-run` 和 `acm update`，详见 [部署文档](deploy.md)。
+
+```sh
+set -eu
+candidate=/absolute/path/to/verified/acm/checkout
+release_base="$HOME/.local/share/acm/cli-releases"
+entry="$HOME/.local/bin/acm"
+previous=$(readlink "$entry")
+case "$previous" in "$release_base"/*/bin/acm.mjs) ;; *) exit 1 ;; esac
+test -x "$previous"
+version=$(git -C "$candidate" rev-parse --short=12 HEAD)
+release=$(mktemp -d "$release_base/linux-native-$version.XXXXXX")
+git -C "$candidate" archive --output="$release/source.tar" HEAD bin core package.json
+tar -xf "$release/source.tar" -C "$release"
+rm "$release/source.tar"
+node "$release/bin/acm.mjs" doctor --engine pi
+node "$release/bin/acm.mjs" doctor --engine claude
+test "$(readlink "$entry")" = "$previous"
+swap=$(mktemp -d "$HOME/.local/bin/.acm-swap.XXXXXX")
+ln -s "$release/bin/acm.mjs" "$swap/acm"
+mv -Tf "$swap/acm" "$entry"
+rmdir "$swap"
+printf 'Previous ACM target: %s\n' "$previous"
+```
+
+回退时，把更新输出的上一版绝对路径设为 `previous`，以同样方式在 `~/.local/bin` 的临时子目录创建指向它的软链接，再用 `mv -Tf` 替换 `~/.local/bin/acm`，核对 `readlink "$HOME/.local/bin/acm"`。保留上一版发行目录供正在运行的进程使用。

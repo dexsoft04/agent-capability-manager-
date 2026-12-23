@@ -5,7 +5,7 @@ import { prepare, requireExecutableOutsideWorkspace, workspaceForSelection } fro
 import { nativeLaunchArgs } from './native.mjs';
 import { SessionStore } from './store.mjs';
 
-function processExit(spec, args, options) {
+export function processExit(spec, args, options) {
   return new Promise((resolve, reject) => {
     if (process.platform === 'win32') {
       // CreateProcessW counts UTF-16 code units including quoting and the terminating NUL.

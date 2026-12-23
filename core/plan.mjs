@@ -190,8 +190,15 @@ function workspaceAlias(device, cwd) {
 // or project configuration are evaluated. Trust the explicitly supplied files, not the launch cwd.
 const workspaceTrustRoot = Symbol('workspaceTrustRoot');
 export function withWorkspaceTrust(device, { engine, workspace }) {
-  if (process.platform !== 'linux' || engine !== 'codex') return device;
-  return { ...device, [workspaceTrustRoot]: canonicalDirectory(workspace, '工作区') };
+  if (process.platform !== 'linux' || !['codex', 'pi', 'claude'].includes(engine)) return device;
+  const cwd = canonicalDirectory(workspace, '工作区');
+  if (engine !== 'codex') {
+    for (let dir = cwd; dir !== path.dirname(dir); dir = path.dirname(dir)) {
+      if (fs.lstatSync(path.join(dir, '.git'), { throwIfNoEntry: false })) return { ...device, [workspaceTrustRoot]: dir };
+    }
+    return device;
+  }
+  return { ...device, [workspaceTrustRoot]: cwd };
 }
 
 function projectBoundaries(device) {
@@ -389,9 +396,9 @@ export function requireExecutableOutsideWorkspace(device, ...files) {
   requireThat(files.every(file => !inProjects(roots, file)), '引擎入口不能来自受管工作区；请使用操作者信任的 PATH 或设备入口', 'CONFIG_TRUST');
 }
 
-export function normalizedInstruction(bytes) {
+export function normalizedInstruction(bytes, limit = 8192) {
   const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/\r\n/g, '\n').trim();
-  requireThat(text && Buffer.byteLength(text) <= 8192 && !text.includes('\0') && !secretText.test(text), '指令为空、过大或含疑似密钥');
+  requireThat(text && Buffer.byteLength(text) <= limit && !text.includes('\0') && !secretText.test(text), '指令为空、过大或含疑似密钥');
   return text;
 }
 
@@ -493,6 +500,48 @@ function skillPaths(config, device, projectOwns, engine, items, acmProfile, conf
   return [...composed.values()];
 }
 
+export function assemblyAssets(device) {
+  const trust = file => requireTrustedConfiguration(device, file);
+  const readReference = (kind, relative) => {
+    requireThat(own(device.roots, kind), `设备未指向既有 ${kind} 来源`, 'ASSEMBLY_REFERENCE');
+    const root = device.roots[kind];
+    requireTrustedPath(device, true, root);
+    const canonical = path.join(root, relative);
+    trust(canonical);
+    const bytes = readAsset(root, relative);
+    if (kind === 'instructions') normalizedInstruction(bytes); // Validate only. Launch keeps the original text.
+    return { canonical, body: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes),
+      approval: own(device.instructionApprovals, relative) ? device.instructionApprovals[relative] : undefined };
+  };
+  const locateSkill = (id, addStamp) => {
+    const matches = [];
+    for (const kind of ['personal', 'third-party']) {
+      const dir = device.roots?.[`skills-${kind}`];
+      if (!dir) continue;
+      requireTrustedPath(device, true, dir);
+      const names = fs.readdirSync(dir).filter(name => name.toLowerCase() === id);
+      requireThat(!names.length || (names.length === 1 && names[0] === id), '可信技能库含同名目录冲突', 'ASSET_CONFLICT');
+      const folder = path.join(dir, id), file = path.join(folder, 'SKILL.md');
+      addStamp(folder);
+      if (!names.length) continue;
+      requireTrustedPath(device, true, folder);
+      requireThat(fs.lstatSync(file, { throwIfNoEntry: false })?.isFile(), '可信技能库条目缺少 SKILL.md', 'ASSEMBLY_REFERENCE');
+      trust(file);
+      addStamp(file);
+      matches.push({ kind, file });
+    }
+    requireThat(matches.length < 2, '自研与第三方技能库中存在同一 ID', 'ASSET_CONFLICT');
+    return matches[0];
+  };
+  const sourceRoot = key => {
+    if (!own(device.roots, key)) return null;
+    const dir = device.roots[key];
+    requireTrustedPath(device, true, dir);
+    return dir;
+  };
+  return { trust, readReference, locateSkill, sourceRoot };
+}
+
 export function prepare(policy, device, context, { ambient, home, configRoot } = {}) {
   // Validate the device before interpreting local path data.
   resolveSelection(policy, device, { ...context, alias: null, platform: process.platform });
@@ -540,45 +589,7 @@ export function prepare(policy, device, context, { ambient, home, configRoot } =
     readAsset(contractRoot, relative);
     return file;
   };
-  const trust = file => requireTrustedConfiguration(device, file);
-  const readReference = (kind, relative) => {
-    requireThat(own(device.roots, kind), `设备未指向既有 ${kind} 来源`, 'ASSEMBLY_REFERENCE');
-    const root = device.roots[kind];
-    requireTrustedPath(device, true, root);
-    const canonical = path.join(root, relative);
-    trust(canonical);
-    const bytes = readAsset(root, relative);
-    if (kind === 'instructions') normalizedInstruction(bytes); // Validate only. Launch keeps the original text.
-    return { canonical, body: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes),
-      approval: own(device.instructionApprovals, relative) ? device.instructionApprovals[relative] : undefined };
-  };
-  const locateSkill = (id, addStamp) => {
-    const matches = [];
-    for (const kind of ['personal', 'third-party']) {
-      const dir = device.roots?.[`skills-${kind}`];
-      if (!dir) continue;
-      requireTrustedPath(device, true, dir);
-      const names = fs.readdirSync(dir).filter(name => name.toLowerCase() === id);
-      requireThat(!names.length || (names.length === 1 && names[0] === id), '可信技能库含同名目录冲突', 'ASSET_CONFLICT');
-      const folder = path.join(dir, id), file = path.join(folder, 'SKILL.md');
-      addStamp(folder);
-      if (!names.length) continue;
-      requireTrustedPath(device, true, folder);
-      requireThat(fs.lstatSync(file, { throwIfNoEntry: false })?.isFile(), '可信技能库条目缺少 SKILL.md', 'ASSEMBLY_REFERENCE');
-      trust(file);
-      addStamp(file);
-      matches.push({ kind, file });
-    }
-    requireThat(matches.length < 2, '自研与第三方技能库中存在同一 ID', 'ASSET_CONFLICT');
-    return matches[0];
-  };
-  const sourceRoot = key => {
-    if (!own(device.roots, key)) return null;
-    const dir = device.roots[key];
-    requireTrustedPath(device, true, dir);
-    return dir;
-  };
-  const assemblyOptions = selection.assembly ? { assembly: selection.assembly, trust, readReference, locateSkill, sourceRoot,
+  const assemblyOptions = selection.assembly ? { assembly: selection.assembly, ...assemblyAssets(device),
     approveSkillLink: (root, directory, candidate) => approvedSkillLink(device, root, directory, candidate),
     trustDirectory: dir => requireTrustedPath(device, true, dir),
     trustExecutable: file => requireExecutableOutsideWorkspace(device, file, fs.realpathSync(file)) } : undefined;

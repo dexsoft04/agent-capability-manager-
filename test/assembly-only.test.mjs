@@ -132,7 +132,12 @@ test('the shared loader ignores sibling profiles and a named layer needs no nati
   assert.deepEqual(ok(f.invoke('preview', '--acm-profile', 'renamed')).assembly, withoutEngine.assembly);
   f.device.acmProfiles.renamed = [f.work];
   f.saveDevice();
-  denied(f.invoke('--profile', 'renamed', '--', 'pi'), /暂无 version = 2 装配适配/);
+  if (process.platform === 'linux') {
+    const preview = ok(f.invoke('preview', '--env', 'renamed', '--engine', 'pi'));
+    assert.equal(preview.env, 'renamed');
+    assert.equal(preview.instructions.status, 'session-append');
+    assert.deepEqual(preview.unsupported.workflows, [{ id: 'example-flow', mode: 'explicit' }]);
+  } else denied(f.invoke('--profile', 'renamed', '--', 'pi'), /暂无 version = 2 装配适配/);
 });
 
 test('v2 diff compares saved TOML selections independently of generated files', unix, t => {
@@ -198,7 +203,11 @@ test('missing, colliding, untrusted and unsupported required selections fail clo
   f.put('native/hooks.json', JSON.stringify({ hooks: f.hooks }));
   denied(launch(), /当前定义的信任/);
   denied(launch('--dangerously-bypass-hook-trust'), /ENGINE_ARGS/);
-  denied(f.invoke('--profile', 'sample', '--', 'pi'), /暂无 version = 2/);
+  if (process.platform === 'linux') {
+    const preview = ok(f.invoke('preview', '--env', 'sample', '--engine', 'pi'));
+    assert.equal(preview.unsupported.hooks.require_native, true);
+    assert.deepEqual(preview.unsupported.mcp, [{ id: 'fixture-server', mode: 'enabled' }]);
+  } else denied(f.invoke('--profile', 'sample', '--', 'pi'), /暂无 version = 2/);
 });
 
 test('an exact native pointer to a portable environment rule is still not session projection', unix, t => {

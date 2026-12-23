@@ -323,6 +323,12 @@ function pi(root, home, dirs, items, guidance, addStamp) {
   return { args: cli, matches: chosen.map(({ id }) => ({ id, action: 'private-addition' })), inventory: list.size };
 }
 
+// The explicit --skill option can bypass native resource filters. The pilot's
+// additive path is safe only when package, extension and filter sources are legible.
+export function checkPiSkillAddition(root, home, workspace, id) {
+  pi(root, home, parentDirs(workspace), [{ id, mode: 'universal' }], false, () => {});
+}
+
 // Metadata only. Directory/file names are hints, not the full pre-dedup skill catalog.
 // Do not follow settings/extension links, run the loader, or read skill bodies here.
 function piReuseDiagnostic(root, home, dirs, items, sourceOf) {

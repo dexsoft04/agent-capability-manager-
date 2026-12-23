@@ -6,8 +6,12 @@ ACM 用 `config.toml` 声明公共能力，用独立的 `profiles/NAME.toml` 声
 
 ```sh
 acm -- codex
-acm --profile NAME -- codex
+acm --env NAME -- codex
+acm --env NAME -- pi
+acm --env NAME -- claude
 ```
+
+Linux 上的 Pi 和 Claude Code 沿用原生配置，并报告 ACM 无法落实的选择。见 [Linux 原生入口](docs/linux-native-launch.md)。
 
 已有授权的 Codex 配置沿用原生 `-p`、项目规则、账号与 Hook 信任。尚未验证的 Skill、Workflow 和环境规则会话投影会阻断启动。见[会话配置](docs/configuration.md)。
 

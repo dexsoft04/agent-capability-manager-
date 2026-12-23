@@ -7,6 +7,7 @@ import { compare, doctor, linkSkill, prepare, requireTrustedConfiguration, skill
 import { distribute } from '../core/distribution.mjs';
 import { portable } from '../core/portable.mjs';
 import { run } from '../core/run.mjs';
+import { dailyPlan, probeDaily, runDaily } from '../core/daily-native.mjs';
 import { SessionStore } from '../core/store.mjs';
 import { assembleCodex } from '../core/codex-assembly.mjs';
 
@@ -52,11 +53,16 @@ Import reports conflicts and incomplete environments. -f can replace
 eligible content after saving the original. Use the returned import ID to
 undo the batch where later changes and shared references permit it.
 
-Start Codex with the common config or a selected env
+Start a native Linux session with the common config or a selected env
+  acm [--env NAME] -- pi [native arguments...]
+  acm [--env NAME] -- claude [native arguments...]
+  acm preview --engine pi|claude [--env NAME]
   acm -- codex
   acm --env devops -- codex
   acm --env devops -- codex -p NATIVE_PROFILE
 
+Pi and Claude receive the current directory and original arguments.
+ACM reports selections that lack a verified session mapping.
 The current directory is passed to native Codex on Linux.
 Arguments after -- select the native engine and its options. On Linux with
 Codex 0.179.0, a session can reuse a matching, already-discovered standard
@@ -255,6 +261,11 @@ async function main() {
   const { action, opts, prompt, agentArgv, deviceAction } = parseEntry(process.argv.slice(2));
   if (action === 'help') return console.log(usage.trimEnd());
   if (deviceAction) return outputDevice(action, opts);
+  const dailyEngine = ['pi', 'claude'].includes(opts.engine);
+  const dailyLaunch = process.platform === 'linux' && dailyEngine && agentArgv !== undefined && !opts.native && !opts.auth && !opts.project;
+  const dailyPreview = process.platform === 'linux' && dailyEngine && ['preview', 'doctor'].includes(action) &&
+    !opts.simulate && !opts.project;
+
   if (['install', 'update'].includes(action)) return output(distribute(action, opts));
   if (action === 'rollback') return output(new SessionStore().rollback(opts.session));
   const policyPath = opts.policy ? path.resolve(opts.policy) : defaultPolicyPath();
@@ -293,10 +304,27 @@ async function main() {
     return;
   }
   requireThat(hasDevice && opts.engine, '装配/运行需要 --engine 和可信设备 TOML', 'DEVICE_REQUIRED');
-  const device = withWorkspaceTrust(
-    validateDevice(deviceInput ?? readUserConfig(devicePath, 'device'), policy, { platform: process.platform }), context);
+  // The managed Linux Codex launcher uses the pinned, linked ACM configuration.
+  // Keep workspace grants on legacy and standalone Codex configurations.
+  const currentDirectoryEntry = policy.version === 2 && (dailyLaunch || dailyPreview ||
+    context.engine === 'codex' && linked && !opts.policy && !opts.device && !opts.workspace);
+  const trustDevice = input => currentDirectoryEntry ? withWorkspaceTrust(input, context) : input;
+  const device = trustDevice(validateDevice(deviceInput ?? readUserConfig(devicePath, 'device'), policy, { platform: process.platform }));
   requireTrustedConfiguration(device, policyPath, devicePath, ...profileFiles);
   const configRoot = path.dirname(resolvedPolicy);
+  if (dailyLaunch && policy.version === 2) {
+    requireThat(!opts.workspace && !opts.role && !opts.expect && !opts['allow-limited'],
+      'The native Pi and Claude entry uses the current directory and accepts --env.', 'LAUNCH_SYNTAX');
+  }
+  if (dailyPreview && policy.version === 2) {
+    const { view } = dailyPlan(policy, device, context);
+    if (action === 'doctor') {
+      const { version, compatible } = probeDaily(device, context.engine);
+      view.installed = { version, compatible };
+      if (!compatible) process.exitCode = 2;
+    }
+    return output(view);
+  }
   if (action === 'run') {
     const checkConfiguration = () => {
       const nextDevice = readUserConfig(devicePath, 'device');
@@ -304,9 +332,13 @@ async function main() {
       requireThat(nextPath === resolvedPolicy && JSON.stringify(nextDevice) === JSON.stringify(device),
         '启动前配置根或设备授权已改变', 'CONFIG_DRIFT');
       const next = loadPolicy(nextPath, loadOptions);
-      requireTrustedConfiguration(withWorkspaceTrust(nextDevice, context), policyPath, devicePath, ...next.profileFiles);
+      requireTrustedConfiguration(trustDevice(nextDevice), policyPath, devicePath, ...next.profileFiles);
       requireThat(JSON.stringify(next.policy) === JSON.stringify(policy), '启动前公共或命名配置已改变', 'CONFIG_DRIFT');
     };
+    if (dailyLaunch && policy.version === 2) {
+      process.exitCode = await runDaily(policy, device, context, agentArgv, checkConfiguration);
+      return;
+    }
     process.exitCode = await run(policy, device, context, { auth: opts.auth, native: opts.native, expect: opts.expect, allowLimited: opts['allow-limited'],
       prompt, agentArgv, configRoot, checkConfiguration });
     return;
