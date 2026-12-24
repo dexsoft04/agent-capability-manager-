@@ -55,6 +55,11 @@ ACM_OUTPUT_FORMAT = "text"
 ```toml
 [launch.env]
 ACM_LOG_LEVEL = "debug"
+```
+
+需要秘密时，在所选文件的 `[launch.env]` 表中添加一项引用：
+
+```toml
 ACM_DEMO_TOKEN = { agent_key = "env/acm-example" }
 ```
 
@@ -71,7 +76,7 @@ Linux 从 `~/.local/bin/agent-key` 解析已安装的取值程序，并核验真
 
 ## 通用启动的实现状态与验收
 
-2026-12-24 本机已装 Linux ACM 指向 `f2265d045ad6` 的用户级发行，`acm -- zsh` 返回 `LAUNCH_SYNTAX`。下列为通用启动验收目标，需从候选入口取证后才能报告可用。
+2026-12-24 本机 Linux 用户级发行已更新到 `3d47106d9ed5`。更新前，`f2265d045ad6` 上的 `acm -- zsh` 返回 `LAUNCH_SYNTAX`。更新后，从默认入口验证了 zsh、sh、bash 和 `acm --env devops -- git --version`。发行包另通过 PTY、子进程继承、父 Shell 恢复、退出与 SIGINT、隔离取钥和三引擎回归。真实变量映射和 Win10 通用启动仍待各自验收。
 
 - Linux 在普通终端和 PTY 中分别启动 zsh、sh、bash，检查 cwd、标准输入输出、引号和空参数、TTY、SIGINT 与退出码。用代表性外部 CLI 验证公共和命名覆盖、子进程继承以及退出后父 Shell 原值。
 - 用隔离假值核对显式取值、覆盖后只取有效引用、缺失授权或取值失败阻止启动及日志无值。并行复核 Codex、Pi、Claude Code 的原生适配和 Codex linked worktree 信任，独立核对 `codex-notebook` 入口。
