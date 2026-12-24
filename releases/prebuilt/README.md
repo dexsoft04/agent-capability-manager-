@@ -22,6 +22,8 @@ python3 scripts/build-prebuilt.py 5c9fe5704b490081c179acdd389a52e223b98e2a /path
 
 **macOS。** 已构建并校验 arm64/x64 脚本包。安装、启动和清理仍待 macOS 实机验收。
 
-**Windows 10 x64。** 基线 `8e91cb2` 已有 Win10 安装生命周期实测；此前 `2d6c57b` 已验零配置 CMD、PowerShell、三引擎裸名、argv/cwd 和退出码。本包的 PE32+ x64 启动入口与基线字节一致。当前包的安装器帮助、清理及显式设备 `win32DailyEnv` 绑定仍待 Win10 实机复验。
+**Windows 10 x64。** 在 Orca 新终端和单一临时目录实测基线 `8e91cb2` 包的更新、回退和清理。清理在模拟的在用程序标记存在时拒绝操作，移除标记后清空该程序根。该包的零配置 CMD、PowerShell、argv/cwd、退出码及三引擎裸名版本均通过。
 
-真实取钥、三引擎受管完整会话、模型请求以及实际 Hook/MCP 的运行依赖独立验收。
+基线包的 Codex 0.180.0 核对了 14 个原生 Hook 注册与 121 个所选 Skill 和工作流入口。Codex、Pi 0.84.2、Claude Code 2.1.357 的 `mcbeam` 新会话均进入交互界面并退出 0。此前的 CreateProcess 拒绝访问未复现，历史数值错误码和触发条件仍未知。复测中的两个候选 EXE 字节相同，均无网络下载标记。Win10 现用 r3 短入口仍保留。
+
+本包的 PE32+ x64 启动入口与基线字节一致。本包的安装器帮助、清理及显式设备 `win32DailyEnv` 绑定仍待 Win10 实机复验。真实取钥、模型请求和原生 Hook/MCP 的端到端执行均需独立验收。
