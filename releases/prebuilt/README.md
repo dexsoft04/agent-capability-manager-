@@ -6,24 +6,22 @@
 | macOS Apple Silicon 或 Intel | [acm-macos-arm64-x64.tar.gz](acm-macos-arm64-x64.tar.gz) |
 | Windows 10 x64 | [acm-win10-x64.zip](acm-win10-x64.zip) |
 
-每个包的 SHA-256 摘要见 [SHA256SUMS](SHA256SUMS)。依赖、解包、安装、验证和回退命令见 [中文安装指南](../../docs/prebuilt-install.md)。
+整包摘要见 [SHA256SUMS](SHA256SUMS)。依赖、解包、安装、更新、回退和清理命令见 [用户级安装指南](../../docs/prebuilt-install.md)。
 
-这三个包使用同一个源提交 `8e91cb2065a408eacb7bf6ba54f521112f4d6203`。该版本保留 Linux 的原生 Hook 发现修复，并加入 Windows 受管入口的原生目录核验和程序清理。
+这三个包使用同一个源码提交 `d6e4f8b449e9aefa9e9fecaf191e2a22623bb3c0`，提供版本化帮助 JSON、只读数据输出和带路径收据的用户级安装生命周期。
 
 ```sh
-python3 scripts/build-prebuilt.py 8e91cb2065a408eacb7bf6ba54f521112f4d6203 /path/to/output
+python3 scripts/build-prebuilt.py d6e4f8b449e9aefa9e9fecaf191e2a22623bb3c0 /path/to/output
 ```
 
-在 Linux x64 上用 Python 3.14.4、zlib 1.3.1 和 Go 1.26.4 构建两次，三个包逐字节相同。核对了整包 SHA-256、包内清单以及程序文件与源提交的一致性。包内只有 ACM 程序、启动入口、安装器、说明与许可文件。
+在 Linux x64 上用 Python 3.14.4、zlib 1.3.1 和 Go 1.26.4 连续构建两次，三个包和摘要清单逐字节一致。每个包的程序清单与源码逐文件比对。包内包含 ACM 程序、启动入口、安装器、说明及许可文件。
 
 ## 验收
 
-**Linux x64。** 在 Ubuntu x86_64、Node.js 22.22.2、Python 3.14.4 上运行了全量测试，108 通过、5 跳过。此前基于 `45028cf` 的入口验证了多组 env 的 Pi/Claude 预览、零配置及启动变量。
+**Linux x64。** 在隔离用户根从 `8e91cb2` 安装，更新至当前包，经用户级入口验证全局帮助、20 个子命令、零配置和错误流。实际执行了 sh、bash、zsh 和 Codex 0.180.0、Pi 1.11.0、Claude Code 2.1.357 的版本探针。对本机多个现有 env 的 15 组只读预览与基线比较，状态与报告语义一致。回退只改版本指针，清理移除全部 84 个程序路径，配置、资产真源、导入 ZIP 和原生配置的样本逐字节一致。CLI 全量测试 110 通过、5 跳过；Orca 测试入口连同 CLI 测试共 122 通过、5 跳过。
 
-**macOS。** 当前脚本包的清单允许 Darwin arm64 和 x64。已核对档案、文件摘要与 POSIX 脚本语法。Apple Silicon 与 Intel 上的安装、启动和回退均待实机验收。
+**macOS。** 已构建并校验 arm64/x64 脚本包。安装、启动和清理仍待 macOS 实机验收。
 
-**Windows 10 x64。** 在 Win10 的 Orca 新终端和临时用户目录实测该包的更新、回退和清理。清理在模拟的在用程序标记存在时拒绝操作，移除标记后清空该程序根。开发候选 `2d6c57b` 已通过零配置 CMD、PowerShell、三引擎裸名、argv/cwd 和退出码测试。该候选和当前包的控制台 EXE 字节相同。
+**Windows 10 x64。** 基线 `8e91cb2` 已有 Win10 安装生命周期实测；此前 `2d6c57b` 已验零配置 CMD、PowerShell、三引擎裸名、argv/cwd 和退出码。本包的 PE32+ x64 启动入口与基线字节一致。当前包的安装器帮助、清理及显式设备 `win32DailyEnv` 绑定仍待 Win10 实机复验。
 
-实机 Codex 0.180.0、Pi 0.84.2、Claude 2.1.357 的版本均已在该开发候选上确认。当前包的 EXE 在准备执行实机新会话时由 Windows 返回拒绝访问，认证和信任状态未改动。该包的受管三引擎新会话和短入口切换仍待 Win10 维护流程复验。仍使用 r3 的设备继续保留原短入口。
-
-真实取钥映射、托管 Agent 的实际会话、模型请求和原生 Hook/MCP 的端到端执行均需另行验收。
+真实取钥、三引擎受管完整会话、模型请求以及实际 Hook/MCP 的运行依赖独立验收。
