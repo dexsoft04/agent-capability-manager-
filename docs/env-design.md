@@ -1,0 +1,82 @@
+# ACM env 功能设计
+
+此页记录 ACM env 的目标和验证边界。ACM env 为当前工作提供启动变量与适用的引擎能力，可以在同一工作目录按任务改选。
+
+## 启动程序
+
+```text
+acm [--env NAME] -- PROGRAM [原生参数...]
+acm -- zsh
+acm -- sh
+acm -- bash
+acm --env network-diagnostics -- zsh
+acm --env network-diagnostics -- git status --short
+acm -- codex
+acm --env game-client -- pi
+acm --env game-client -- claude
+acm --env network-diagnostics -- codex -p dev
+```
+
+示例中的命名 ACM env 和 Codex 原生 `dev` 参数须按设备配置准备。第一个 `--` 前的 `--env NAME` 显式选择一个 ACM env。省略时只装配公共 `config.toml`，显式选择时再读同根 `profiles/NAME.toml`，缺失或非法名称立即报错。工作目录、Git、Bot 和账号均不参与选择，也无需登记。
+
+普通 shell 和外部 CLI 共用原生启动路径。目标程序须实际存在并可执行，ACM 按参数数组启动，继承 cwd、标准输入输出、TTY 和退出行为。普通程序只装配声明的启动变量。直用 `codex`、`pi`、`claude` 继续由各自适配器处理能力、原生参数和信任。普通 shell 无引擎 Skill、Hook 或 MCP 投影。独立的 `codex-notebook` 保留其入口与状态根。
+
+公共层放共用选择，命名层只写差异。引擎能力按类型和 ID 覆盖公共层，省略项继承，空列表不清除公共项。原生未被声明的内容仍循原生发现。Skill、规则和 MCP 定义等继续维护各自原件，TOML 引用文件或 ID。
+
+## 分发与撤回
+
+ZIP 可包含公共配置、一个或多个 ACM env 定义及其引用资产。目标是从包中选装**所需的 env 与其公共层、传递依赖**，重复依赖只落一份。例如 Win10 只需要 `mcbeam` 时，只安装 `mcbeam` 及所需内容，不安装包里其他 env。设备路径、原生信任、权限、账号状态和秘密值不随包分发。选择性安装是设计目标，不是目前已验证的 Win10 操作。
+
+| 操作 | 策略 |
+| --- | --- |
+| `apply` | 安装一个 env 的本地 TOML 和所需、获准的缺失资产；已经匹配的文件复用，冲突或缺依赖明示，不静默替换，也不启动 Agent。 |
+| `check` | 只读核对 TOML、有效引用和依赖，列出缺失或冲突；不安装，不承诺原生新会话已加载。 |
+| `remove` | 只撤下指定 env 的本机定义，不删除公共层、共享原件、其他 env 或原生配置。不用它回退包导入。 |
+| `export` | 输出配置及其引用资产的可移植包；只写指定输出，不改变已安装状态。 |
+| `import` | 验证包与依赖后写入所需受管部分，匹配则复用；默认不覆盖冲突，不发布依赖不全的 env。经确认的覆盖先备份，并记录批次及影响的共享引用。整包导入与从包选装是不同能力。 |
+| 回退 | 单项新增只撤本次 env 定义，有旧版本则从保留的原件恢复；共享资产不随 `remove` 清除。用 `undo-import` 和该次导入 ID 撤回受管批次；不能覆盖后续改动或删掉仍被引用的资产。启动投影随 Agent 退出回收，保留原生入口、账号和状态。 |
+
+## 启动变量
+
+通用启动使用 `[launch.env]` 按变量名叠加。公共和命名层都可声明普通字符串或 `agent_key` 引用，命名层同名项覆盖公共项，省略项继承。未声明的变量继承调用进程，配置值按字面使用。
+
+公共 `config.toml`：
+
+```toml
+version = 2
+
+[launch.env]
+ACM_LOG_LEVEL = "info"
+ACM_OUTPUT_FORMAT = "text"
+```
+
+命名文件 `profiles/network-diagnostics.toml`：
+
+```toml
+[launch.env]
+ACM_LOG_LEVEL = "debug"
+ACM_DEMO_TOKEN = { agent_key = "env/acm-example" }
+```
+
+本机外置 `device.toml` 中逐项核准变量与条目。以下是示例引用，真实映射须由设备所有者确认：
+
+```toml
+[launchAgentKeys]
+ACM_DEMO_TOKEN = "env/acm-example"
+```
+
+启动前用现有受信任的 `agent-key --strict` 按显式条目从 KeePassXC 取值。缺授权、缺值或取值失败即停止启动。ACM 不执行配置提供的脚本、shell 表达式，不扫 shell 或整个密码本。值只进入目标进程及其子进程的环境，不写入父 Shell、`.zshrc`、命令行、日志、配置或导出。原生认证、原生 Hook 与受管引擎启动继续沿用各自机制。本轮无获准的真实变量映射，用隔离的假值验收。
+
+## 通用启动的实现状态与验收
+
+2026-12-24 本机已装 Linux ACM 指向 `f2265d045ad6` 的用户级发行，`acm -- zsh` 返回 `LAUNCH_SYNTAX`。下列为通用启动验收目标，需从候选入口取证后才能报告可用。
+
+- Linux 在普通终端和 PTY 中分别启动 zsh、sh、bash，检查 cwd、标准输入输出、引号和空参数、TTY、SIGINT 与退出码。用代表性外部 CLI 验证公共和命名覆盖、子进程继承以及退出后父 Shell 原值。
+- 用隔离假值核对显式取值、覆盖后只取有效引用、缺失授权或取值失败阻止启动及日志无值。并行复核 Codex、Pi、Claude Code 的原生适配和 Codex linked worktree 信任，独立核对 `codex-notebook` 入口。
+- Win10 在独立发行上待验。通用启动按实际存在的可执行文件解析。内建命令由用户显式选择 `acm -- cmd.exe /d /c ver` 或 `acm -- powershell.exe -NoProfile -Command Get-Location`。需覆盖路径含空格、原生参数、父子进程变量、Ctrl+C、退出码及 239 短入口衔接。Windows 取钥支持单独取证。
+
+## 历史 Linux ACM 只读核实
+
+2026-12-23 核对本机 `acm` 链接实际指向的 `local-env-skill-0ce8590b517a`（不是工作树代码），只读 `--help`、入口、v2 TOML 校验与启动调用链。`acm preview --policy "$PWD/examples/minimal/config.toml" --env foo` 静态预览通过；测试未知 `--pre-start` 参数时返回 `LAUNCH_SYNTAX`，没有启动 Agent。已装版本无任意 pre-start 脚本字段或参数：v2 白名单只接受能力配置，启动路径直接用参数数组起原生进程（`shell: false`）；已有环境继承与适配器内部覆盖不是 env 的通用取值/注入。没有运行 Hook、访问密码本、读取凭据值或试跑真实会话。
+
+该安装的帮助提供公共/单 env Codex 入口、`check`、按 TOML 的 `apply`/`remove` 以及 ZIP `export`/整包 `import`/`undo-import`；这是该 Linux 安装的接口证据，不表示所有配置均可启动。已装 `apply` 只从显式给出的来源安装其支持的缺失资产；已装 `export`/`import` 不是从包选装 env。普通入口源码不要求把 cwd 登记给 env，仍校验来源及原生边界；历史专用审计是另一路。多 env 叠加、同一 env 跨引擎等价、Win10 按包选装和通用 KeePassXC 变量注入都不在已核实范围。
