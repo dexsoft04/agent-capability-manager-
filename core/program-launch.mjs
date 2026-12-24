@@ -9,6 +9,7 @@ import { AcmError, defaultDevicePath, defaultPolicyPath, hasCommonPolicy, isId, 
 import { pythonCommand } from './host.mjs';
 import { requireTrustedConfiguration, verifyPolicyRoot } from './plan.mjs';
 import { envKey } from './project-env.mjs';
+import { entryInvocation } from './engine-entry.mjs';
 
 const windows = process.platform === 'win32';
 const executableExtensions = ['.com', '.exe'];
@@ -167,7 +168,7 @@ async function runWindowsProgram(target, args, env) {
 }
 
 export async function runProgram(program, args, names, { unmanagedEngine = false, policyPath = defaultPolicyPath(), policy,
-  device, devicePath, dotenv = [], beforeLaunch } = {}) {
+  device, devicePath, dotenv = [], beforeLaunch, entry } = {}) {
   requireThat(windows || typeof process.execve === 'function',
     'Direct program launch on Unix requires Node.js 22.15 or a later version with process.execve.', 'PROGRAM_RUNTIME');
   policy ??= readLaunchPolicy(names, policyPath).policy;
@@ -175,12 +176,13 @@ export async function runProgram(program, args, names, { unmanagedEngine = false
   const helper = launchKeyHelper(variables, policyPath, devicePath);
   const env = overlayLaunchVariables(overlayLaunchVariables(process.env, variables), dotenv);
   const launchPath = Object.keys(env).find(key => windows ? key.toUpperCase() === 'PATH' : key === 'PATH');
-  const { file: target, prefix } = unmanagedEngine && (windows || device)
+  const spec = entry ?? (unmanagedEngine && (windows || device)
     ? executable(device ?? {}, program, env)
-    : { file: findProgram(program, launchPath ? env[launchPath] : windows ? '' : '/usr/bin:/bin'), prefix: [] };
+    : { file: findProgram(program, launchPath ? env[launchPath] : windows ? '' : '/usr/bin:/bin'), prefix: [] });
   if (windows) {
     beforeLaunch?.();
-    return runWindowsProgram(target, [...prefix, ...args], env);
+    const invocation = entryInvocation(spec, args, env);
+    return runWindowsProgram(spec.file, invocation.args, invocation.env);
   }
   // Node 22 aborts on execve failures. Replace it with the same trusted Python
   // used by the config parser so target errors are handled before printing anything.
@@ -203,7 +205,7 @@ export async function runProgram(program, args, names, { unmanagedEngine = false
   requireThat(Buffer.byteLength(payload) <= 64 * 1024, 'Launch variable declarations exceed 64 KiB.', 'LAUNCH_ENV');
   try {
     beforeLaunch?.();
-    process.execve(python, [python, '-IBS', execBridge, target, program, ...prefix, ...args],
+    process.execve(python, [python, '-IBS', execBridge, spec.file, program, ...spec.prefix, ...args],
       { ...bridgeEnv, [bridgeKey]: payload });
   } catch {
     // Native launch errors may contain caller-controlled paths.

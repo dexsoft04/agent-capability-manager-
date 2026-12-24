@@ -594,7 +594,8 @@ export function prepare(policy, device, context, { ambient, home, configRoot, co
     trustDirectory: dir => requireTrustedPath(device, true, dir),
     trustExecutable: file => requireExecutableOutsideWorkspace(device, file, fs.realpathSync(file)) } : undefined;
   const native = preserving ? nativePlan(context.engine, binding, workspace, selection.items, sourceOf,
-    instruction.target && instruction.target !== instructionPreview, ambient, home, projectOwns, context.codexProfile, selection.codexContract, contractSourceOf, skillRows, assemblyOptions) : null;
+    instruction.target && instruction.target !== instructionPreview, ambient, home, projectOwns, context.codexProfile ?? context.entryProfile, selection.codexContract, contractSourceOf, skillRows,
+    assemblyOptions, Boolean(context.entryProfile)) : null;
   const pollution = inspectNativeSources ? contamination(context.engine, workspace, ambient, home) : [];
   const { version, explicit, limitations } = adapterInfo(context.engine);
   const files = [...contents].map(([name, bytes]) => ({ name, sha256: hash(bytes), bytes: bytes.length })).sort((a, b) => a.name.localeCompare(b.name, 'en'));

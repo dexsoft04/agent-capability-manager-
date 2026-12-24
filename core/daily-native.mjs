@@ -7,6 +7,7 @@ import { checkPiSkillAddition } from './native.mjs';
 import { assemblyAssets, hash, normalizedInstruction, requireExecutableOutsideWorkspace } from './plan.mjs';
 import { processExit } from './run.mjs';
 import { dailyBindings } from './daily-bindings.mjs';
+import { assemblySize, libraryOrigin, skillIndexBytes } from './assembly-size.mjs';
 
 const invocationField = /^(?:disable-model-invocation|"disable-model-invocation"|'disable-model-invocation')[ \t]*:.*$/m;
 
@@ -83,11 +84,12 @@ function skillEntries(engine, root, home, cwd, id) {
 }
 
 function selectedSkill(engine, root, home, cwd, locateSkill, { id, mode }) {
-  const row = { id, mode };
+  const asset = locateSkill(id, () => {});
+  const row = { id, mode, origin: libraryOrigin(asset?.kind),
+    ...(asset && mode === 'visible' && { indexBytes: skillIndexBytes(asset.file, id) }) };
   const { user, project } = skillEntries(engine, root, home, cwd, id);
   const entries = [...new Set([...user, ...project])];
   const standardPaths = entries.length;
-  const asset = locateSkill(id, () => {});
   // Scope prompt filtering to the exact registered ACM library Skill as loaded by Pi's user
   // discovery. A project or package namesake is left to Pi, even if it has the same ID.
   const piUserEntry = engine === 'pi' && asset && user.filter(file => real(file) === asset.file);
@@ -155,7 +157,7 @@ export function dailyPlan(policy, device, context, ambient = process.env) {
   const { root, home } = nativeRoot(engine, ambient);
   const assets = assemblyAssets(device);
   const { readReference, locateSkill } = assets;
-  const skills = assembly.skills.map(row => outcome(() => selectedSkill(engine, root, home, workspace, locateSkill, row), row));
+  const skills = assembly.skills.map(row => ({ origin: 'unknown', ...outcome(() => selectedSkill(engine, root, home, workspace, locateSkill, row), row) }));
   const guidance = {}, documents = {};
   for (const kind of ['rules', 'instructions']) {
     const file = assembly[kind]?.file;
@@ -163,10 +165,10 @@ export function dailyPlan(policy, device, context, ambient = process.env) {
     guidance[kind] = outcome(() => {
       const ref = checkGuide(readReference, kind, file);
       if (engine === 'claude' && claudeHasNativeGuide(root, workspace, ref.canonical)) {
-        return { status: 'native-candidate' };
+        return { status: 'native-candidate', bytes: Buffer.byteLength(ref.body) };
       }
       documents[kind] = ref;
-      return { status: 'session-append' };
+      return { status: 'session-append', bytes: Buffer.byteLength(ref.body) };
     }, { file });
   }
   const bindings = dailyBindings(assembly, device, context, { root, home, ambient,
@@ -180,9 +182,11 @@ export function dailyPlan(policy, device, context, ambient = process.env) {
     if (assembly[kind].length) unsupported[kind] = assembly[kind];
   }
   if (bindings.hooks.some(row => row.status === 'unverified')) unsupported.hooks = assembly.hooks;
+  const size = assemblySize(skills, bindings.mcp, Object.values(guidance));
   const view = {
     engine, ...(context.acmProfile && { env: context.acmProfile }), workspace, verifiedVersions,
-    ...guidance, skills: skills.map(({ source, manualBody, filter, ...row }) => row),
+    ...guidance, skills: skills.map(({ source, manualBody, filter, indexBytes, ...row }) => row),
+    ...(size && { assemblySize: size }),
     mcp: bindings.mcp, hooks: bindings.hooks, nativeHooksRequired: assembly.hooks.require_native,
     ...(assembly.hooks.require_native && { nativeHookDiscovery: 'preserved' }),
     issues: bindings.problems, unsupported,
@@ -307,16 +311,17 @@ export function probeDaily(device, engine, ambient = process.env) {
 }
 
 export async function runDaily(policy, device, context, argv, checkConfiguration, ambient = process.env,
-  launchEnvironment = env => env, beforeLaunch) {
+  launchEnvironment = env => env, beforeLaunch, entry, nativeAmbient = ambient) {
   const { engine, workspace } = context;
-  const target = engine === 'pi' ? managedPiDevice(device, ambient) : { device };
-  const spec = executable(target.device, engine, ambient);
-  requireExecutableOutsideWorkspace(device, spec.file, ...spec.prefix);
+  const target = !entry && engine === 'pi' ? managedPiDevice(device, ambient) : { device };
+  const spec = entry ?? executable(target.device, engine, ambient);
+  requireExecutableOutsideWorkspace(device, spec.file, ...spec.prefix, ...(spec.sources ?? []));
   checkConfiguration();
   const callerEnv = target.installRoot ? { ...ambient, PI_MANAGED_INSTALL_ROOT: target.installRoot } : ambient;
-  const plan = dailyPlan(policy, device, context, callerEnv);
+  const plan = dailyPlan(policy, device, context, target.installRoot ? callerEnv : nativeAmbient);
   requireThat(!plan.view.issues.length, plan.view.issues.join(' '), 'SESSION_BINDING_REQUIRED');
-  const launch = (args, env) => processExit(spec, args, { cwd: workspace, env: launchEnvironment(env) }, beforeLaunch);
+  const launch = (args, env) => processExit(spec, args, { cwd: workspace, env: launchEnvironment(env) },
+    () => beforeLaunch?.(plan.view.assemblySize));
   const { servers } = plan.bindings;
   const staged = plan.additions.length || plan.filters.length || Object.keys(plan.documents).length || servers.length;
   if (!staged) {

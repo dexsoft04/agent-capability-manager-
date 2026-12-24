@@ -77,7 +77,8 @@ test('explicit ACM_CONFIG_DIR separates device configuration while keeping stand
   assert.equal(d.run('check', 'alpha').status, 'ready');
   const preview = d.run('preview', '--acm-profile', 'alpha');
   assert.equal(preview.executionAllowed, false);
-  assert.deepEqual(preview.assembly.skills, [{ id: 'ignored', mode: 'disabled' }, { id: 'shared', mode: 'explicit' }]);
+  assert.deepEqual(preview.assembly.skills, [{ id: 'ignored', mode: 'disabled', origin: 'unknown' },
+    { id: 'shared', mode: 'explicit', origin: 'unknown' }]);
   assert.ok(fs.existsSync(path.join(d.skills, 'shared/SKILL.md')));
   assert.ok(fs.existsSync(path.join(alternate, 'profiles/alpha.toml')));
   assert.equal(fs.existsSync(path.join(d.control, 'profiles/alpha.toml')), false);

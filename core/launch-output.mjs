@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { skillOrigins } from './assembly-size.mjs';
 
 export function readAcmVersion() {
   const readVersion = file => JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8')).version;
@@ -84,7 +85,6 @@ export function launchBanner(program, argv, selection, quiet, ambient = process.
   if (ambient.ACM_BANNER !== '1' && !(streams.stdin.isTTY && streams.stdout.isTTY && streams.stderr.isTTY &&
       !mode)) return;
   const { names, dotenvPath, source } = selection;
-  if (!dotenvPath && !names.length && !mode && !sources.length) return;
   const prefix = `▶ acm(${readAcmVersion()})`;
   const shownPath = dotenvPath && escapeControls(dotenvPath);
   const origin = source === 'cli' ? (shownPath ? `--env, .env ${shownPath}` : '--env') :
@@ -93,5 +93,21 @@ export function launchBanner(program, argv, selection, quiet, ambient = process.
   const annotations = [mode && `mode=${mode}`, ...sources.map(({ option, value }) =>
     value === undefined ? option : `${option}=${escapeControls(value)}`)].filter(Boolean);
   const native = annotations.length ? ` native=[${annotations.join(', ')}]` : '';
-  return () => streams.stderr.write(`${prefix} ${label}${native}\n`);
+  return size => {
+    if (!dotenvPath && !names.length && !mode && !sources.length && !size) return;
+    const fields = [];
+    if (size?.skills?.visible !== undefined) {
+      const parts = skillOrigins.flatMap(origin => {
+        const count = size.skills.byOrigin[origin]?.visible;
+        return count ? [`${origin} ${count}`] : [];
+      });
+      fields.push(`skills ${size.skills.visible}${parts.length ? ` (${parts.join(' · ')})` : ''}`);
+    }
+    if (size?.mcp) fields.push(`mcp ${size.mcp.servers}${size.mcp.tools === undefined ? '' : `/${size.mcp.tools}`}`);
+    if (size?.contextBytes !== undefined) {
+      const bytes = size.contextBytes;
+      fields.push(`ctx ~${bytes < 1000 ? `${bytes} B` : `${(bytes / 1000).toFixed(1)} KB`}`);
+    }
+    streams.stderr.write(`${prefix} ${label}${native}\n${fields.length ? `▶ ${fields.join(' · ')}\n` : ''}`);
+  };
 }

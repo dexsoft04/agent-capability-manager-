@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { AcmError, isLocalPath, own, readConfig, readUserConfig, requireThat, tomlLiteral } from './config.mjs';
 import { selectNativeHooks, verifyNativeHooks } from './codex-hooks.mjs';
+import { assemblySize, libraryOrigin } from './assembly-size.mjs';
 
 const check = (ok, message) => requireThat(ok, message, 'NATIVE_SELECTION');
 const text = value => typeof value === 'string' && value.trim() && !value.includes('\0');
@@ -46,7 +47,7 @@ function document(file, limit = 1024 * 1024) {
   } finally { fs.closeSync(fd); }
 }
 
-export function inspectCodexSelection(assembly, { root, dirs, config, named, addStamp, trust, readReference, skills, sourceRoot, trustDirectory, trustExecutable }) {
+export function inspectCodexSelection(assembly, { root, dirs, config, named, addStamp, trust, readReference, skills, locateSkill, nativeSkills, sourceRoot, trustDirectory, trustExecutable }) {
   const results = {}, args = [], issues = [], fingerprints = [];
   function inspect(group, fn) {
     try { return fn(); } catch (error) {
@@ -97,7 +98,7 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
       check(Buffer.byteLength(ref.body) <= guide.budget, '原生规则原件超出当前预算');
       check(normalize(ref.body) && guide.files.filter(entry => normalize(entry.body) === normalize(ref.body)).length === 1,
         '同一整份规则在多个原生入口重复出现');
-      return { file: assembly.rules.file, status: 'native-file-matched', nativeEntry: path.basename(guide.user.file), sha256: sha256(ref.body) };
+      return { file: assembly.rules.file, status: 'native-file-matched', nativeEntry: path.basename(guide.user.file), sha256: sha256(ref.body), bytes: Buffer.byteLength(ref.body) };
     });
     if (assembly.instructions) results.instructions = inspect('instructions.file', () => {
       const ref = readReference('instructions', assembly.instructions.file);
@@ -107,20 +108,26 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
       check(text(ref.body) && Buffer.byteLength(ref.body) <= 8192, '独立指令为空或过大');
       if (own(effective, 'developer_instructions')) {
         check(effective.developer_instructions === ref.body, '原生 developer_instructions 与选定独立文件冲突');
-        return { file: assembly.instructions.file, sha256: digest, status: 'native-instructions-matched' };
+        return { file: assembly.instructions.file, sha256: digest, status: 'native-instructions-matched', bytes: Buffer.byteLength(ref.body) };
       }
       check(!own(effective, 'model_instructions_file'), '原生 model_instructions_file 存在，无法核对重复指令');
       check(ref.approval === digest, '独立指令未获本设备逐内容批准或内容已更新');
       // Preserve all original bytes. This is a session override with the native developer role.
       args.push('-c', `developer_instructions=${JSON.stringify(ref.body).replaceAll('\x7f', '\\u007f')}`);
-      return { file: assembly.instructions.file, sha256: digest, status: 'session-instructions' };
+      return { file: assembly.instructions.file, sha256: digest, status: 'session-instructions', bytes: Buffer.byteLength(ref.body) };
     });
   }
   if (assembly.skills.length || assembly.workflows.length) {
     const requested = new Map(assembly.skills.map(row => [row.id, row.mode]));
-    results.skills = assembly.skills.map(({ id, mode }) => ({
-      id, mode, ...inspect(`技能 ${id}`, () => skills(id, mode)),
-    }));
+    results.skills = assembly.skills.map(({ id, mode }) => {
+      let origin = 'unknown';
+      const selected = inspect(`技能 ${id}`, () => {
+        const asset = locateSkill(id, addStamp);
+        origin = libraryOrigin(asset?.kind);
+        return skills(id, mode, asset);
+      });
+      return { id, mode, origin, ...selected };
+    });
     results.workflows = assembly.workflows.map(({ id, mode }) => ({
       id, mode, ...inspect(`工作流 ${id}`, () => {
         const invocation = mode === 'disabled' ? 'disabled' : 'explicit';
@@ -338,5 +345,11 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
     }
     return { bindings, selection: resolutions, status: Object.keys(data).length ? 'session-hook-trust-matched' : 'native-hook-selection-matched' };
   });
+  const selectedSkills = results.skills ?? [];
+  const nativeRows = nativeSkills(effective.plugins ?? {});
+  const skillRows = [...selectedSkills, ...nativeRows.filter(row => !selectedSkills.some(selected => selected.id === row.id))];
+  const size = assemblySize(skillRows, results.mcp, [results.rules, results.instructions]);
+  if (skillRows.length) results.skills = skillRows.map(({ indexBytes, ...row }) => row);
+  if (size) results.assemblySize = size;
   return { results, args, issues, fingerprints };
 }

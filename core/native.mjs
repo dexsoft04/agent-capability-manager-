@@ -12,6 +12,7 @@ import { inspectSkillRows } from './codex-skill-rules.mjs';
 import { inspectCodexSelection } from './codex-selection.mjs';
 import { hasAssemblyRequests } from './assembly.mjs';
 import { linkedWorktreeBoundary } from './git-worktree.mjs';
+import { libraryOrigin, skillIndexBytes } from './assembly-size.mjs';
 
 const off = '；请保留原生入口';
 const windows = process.platform === 'win32';
@@ -126,6 +127,49 @@ function implicitCodex(skill) {
 }
 const explicitCodex = (skill) => implicitCodex(skill) === false;
 
+export function codexOriginSkills(root, rules = [], plugins = {}, list) {
+  if (!root || !path.isAbsolute(root)) return [];
+  if (!list) {
+    const inventory = findSkills();
+    for (const [folder, scope] of [[path.join(root, 'skills/.system'), 'system'], [path.join(root, 'plugins/cache'), 'plugin']]) {
+      try { inventory.scan(folder, scope); } catch { /* An incomplete optional inventory must not block launch. */ }
+    }
+    list = inventory.list;
+  }
+  const cache = path.join(root, 'plugins/cache');
+  const chosenPlugins = new Map();
+  for (const [id, settings] of Object.entries(plugins)) {
+    const match = /^([\w.-]+)@([\w.-]+)$/.exec(id);
+    if (!match || settings?.enabled !== true || match.slice(1).some(value => value === '.' || value === '..')) continue;
+    const [, name, marketplace] = match;
+    try {
+      const entry = path.join(cache, marketplace, name);
+      const versions = fs.readdirSync(entry, { withFileTypes: true }).filter(row => row.isDirectory() && !row.name.startsWith('.'));
+      if (versions.length !== 1) continue;
+      const install = path.join(entry, versions[0].name);
+      const manifest = path.join(install, '.codex-plugin/plugin.json');
+      const meta = stat(manifest, false);
+      if (!meta?.isFile() || meta.size > 32768) continue;
+      const definition = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+      if (definition.name === name && [undefined, './skills', './skills/', 'skills'].includes(definition.skills)) {
+        chosenPlugins.set(path.join(install, 'skills'), { name, id });
+      }
+    } catch { /* A stale cache or unsupported manifest cannot prove a loaded Skill. */ }
+  }
+  const rows = new Map();
+  for (const skill of list.values()) {
+    const plugin = skill.scope === 'plugin' && [...chosenPlugins].find(([dir]) => skill.file.startsWith(dir + path.sep))?.[1];
+    if (skill.scope !== 'system' && !plugin) continue;
+    try {
+      const mode = rules.some(row => row.path === skill.file && row.enabled === false) ? 'disabled' : explicitCodex(skill) ? 'explicit' : 'visible';
+      const id = plugin ? `${plugin.name}:${skill.name}` : skill.name;
+      if (!rows.has(id)) rows.set(id, { id, mode, origin: plugin ? 'plugin' : 'official', status: 'native-skill-matched',
+        ...(mode === 'visible' && { indexBytes: skillIndexBytes(skill.file, skill.name) }) });
+    } catch { /* An opaque invocation policy cannot establish visibility. */ }
+  }
+  return [...rows.values()];
+}
+
 function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, contract, contractSourceOf, skillRows = [], assemblyOptions, ambient) {
   // Codex on Windows uses the account profile even with a process-local USERPROFILE.
   const account = windows ? os.userInfo().homedir : home;
@@ -173,8 +217,7 @@ function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, c
       scan(path.join(root, 'plugins/cache'), 'plugin');
     }
     const rules = [...new Map([...base.skills, ...overlay.skills].map(row => [row.path, row])).values()];
-    const skills = (id, mode) => {
-      const asset = assemblyOptions.locateSkill(id, addStamp);
+    const skills = (id, mode, asset = assemblyOptions.locateSkill(id, addStamp)) => {
       stop(!asset || nameOf(asset.file) === id, '可信技能库目录名与 SKILL.md 的名称不一致');
       let candidates = [...list.values()].filter(entry => entry.name.toLowerCase() === id);
       // A plugin can expose the same short name. Never project a rule onto it.
@@ -217,9 +260,11 @@ function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, c
         (skill.canonical === skill.file || (posixHost && stat(directory, false)?.isSymbolicLink() &&
           assemblyOptions.approveSkillLink(path.dirname(path.dirname(skill.canonical)), standardRoot, directory)));
       return { status: 'native-skill-matched', ...(standard && { placement: 'standard-user' }), ...(asset && { asset: asset.kind }),
-        nativePath: skill.file };
+        origin: libraryOrigin(asset?.kind), nativePath: skill.file,
+        ...(mode === 'visible' && { indexBytes: skillIndexBytes(skill.file, id) }) };
     };
     const selected = inspectCodexSelection(assembly, { ...assemblyOptions, root, dirs, config, named, addStamp, skills,
+      nativeSkills: plugins => codexOriginSkills(root, rules, plugins, assembly.skills.length || assembly.workflows.length ? list : undefined),
       trust, trustDirectory: trustPaths(assemblyOptions.trustDirectory), trustExecutable: trustPaths(assemblyOptions.trustExecutable) });
     const args = ['--no-daemon', ...(profile ? ['--profile', profile] : []), ...selected.args];
     if (delta.length) {
@@ -371,7 +416,7 @@ function piReuseDiagnostic(root, home, dirs, items, sourceOf) {
     truncated: dirs.length > scopedDirs.length || selected.length > requests.length, requests };
 }
 
-export function nativePlan(engine, binding, workspace, items, sourceOf, guidance, ambient = process.env, home = windows ? ambient.USERPROFILE : ambient.HOME, projectOwns = () => false, profile, contract, contractSourceOf, skillRows, assemblyOptions) {
+export function nativePlan(engine, binding, workspace, items, sourceOf, guidance, ambient = process.env, home = windows ? ambient.USERPROFILE : ambient.HOME, projectOwns = () => false, profile, contract, contractSourceOf, skillRows, assemblyOptions, entrySetsProfile) {
   const view = { mode: engine === 'codex' ? 'codex-default' : 'native-overlay', status: 'blocked',
     ...(profile ? { engineOption: { profile } } : {}),
     guarantee: '不迁移状态、不替换原生技能根；实机配置未启动验证' };
@@ -404,6 +449,7 @@ export function nativePlan(engine, binding, workspace, items, sourceOf, guidance
     const envOverrides = isCodex ? {} : { [variable]: root };
     const fingerprint = createHash('sha256').update(JSON.stringify([root, home, workspace, stamps, compiled])).digest('hex');
     const { args, selectionIssues, sourceDigests, ...inventory } = compiled;
+    if (entrySetsProfile && args[1] === '--profile') args.splice(1, 2);
     return { view: { ...view, ...inventory, root, fingerprint, status: 'candidate' }, args, home, envOverrides,
       issues: selectionIssues ?? inventory.contract?.issues ?? [] };
   } catch (error) {

@@ -86,7 +86,7 @@ test('Git worktrees inherit only the selector from an outer dotenv', t => {
   assert.equal(f.json(['preview', '--json']).selection.dotenvPath, rootFile);
 });
 
-test('launch banners are one stderr line and quiet takes precedence over force', t => {
+test('launch banners add a second stderr line for known sizes and quiet takes precedence over force', t => {
   const f = fixture(t);
   const version = f.invoke(['--version']);
   assert.equal(version.status, 0, version.stderr);
@@ -120,6 +120,11 @@ test('launch banners are one stderr line and quiet takes precedence over force',
   }
   launchBanner('codex', ['-p', 'dev'], selection, false, {}, tty)();
   assert.deepEqual(lines, [`${banner} env=example-dev (--env, .env /safe\\u{a}escape/.env) native=[-p=dev]\n`]);
+  launchBanner('codex', [], selection, false, {}, tty)({ skills: { visible: 5, byOrigin: {
+    self: { visible: 2 }, 'third-party': { visible: 0 }, plugin: { visible: 2 }, official: { visible: 1 },
+  } }, mcp: { servers: 2 }, contextBytes: 9400 });
+  assert.equal(lines.at(-1), `${banner} env=example-dev (--env, .env /safe\\u{a}escape/.env)\n` +
+    '▶ skills 5 (self 2 · plugin 2 · official 1) · mcp 2 · ctx ~9.4 KB\n');
 });
 
 test('JSON preview labels ordered selections and conflicting IDs without printing variable values', t => {
@@ -142,12 +147,12 @@ test('JSON preview labels ordered selections and conflicting IDs without printin
     { kind: 'launch.env', name: 'EXAMPLE_MODE', from: null, to: 'example-dev' },
     { kind: 'launch.env', name: 'EXAMPLE_MODE', from: 'example-dev', to: 'example-game' },
   ]);
-  assert.deepEqual(preview.assembly.skills, [{ id: 'fixture', mode: 'disabled' }]);
+  assert.deepEqual(preview.assembly.skills, [{ id: 'fixture', mode: 'disabled', origin: 'unknown' }]);
   assert.deepEqual(preview.assembly.hooks.selection, [{ id: 'TestHook', mode: 'disabled' }]);
   assert.ok(preview.launchVariables.some(row => row.name === 'EXAMPLE_TOKEN' && row.source === 'dotenv'));
   const reversed = f.json(['preview', '--env', 'example-game', '--env', 'example-dev', '--json']);
   assert.deepEqual(reversed.selection.envs, ['example-game', 'example-dev'].map(name => ({ name, source: 'cli' })));
-  assert.deepEqual(reversed.assembly.skills, [{ id: 'fixture', mode: 'visible' }]);
+  assert.deepEqual(reversed.assembly.skills, [{ id: 'fixture', mode: 'visible', origin: 'unknown' }]);
 });
 
 test('unknown selections fail closed while diagnostics only identify valid env names', t => {

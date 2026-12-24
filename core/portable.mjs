@@ -4,8 +4,8 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { validateAssemblyLayer, mergeAssembly, mergeLaunchVariables } from './assembly.mjs';
-import { launchDeclarations, launchKeyHelper, launchVariableView } from './program-launch.mjs';
-import { defaultPolicyPath, isId, isLocalPath, parseUserToml } from './config.mjs';
+import { launchDeclarations, launchKeyHelper, launchVariableView, readLaunchDevice } from './program-launch.mjs';
+import { defaultDevicePath, defaultPolicyPath, isId, isLocalPath, parseUserToml, readUserConfig } from './config.mjs';
 import { pythonCommand } from './host.mjs';
 import { publishImport, replace, undoImport, withDeviceLock } from './portable-batch.mjs';
 import { bytesOf, capture, fail, fingerprint, maxBytes, maxFiles, physicalDirectory,
@@ -13,6 +13,8 @@ import { bytesOf, capture, fail, fingerprint, maxBytes, maxFiles, physicalDirect
   validatePackage, validatePayload } from './portable-files.mjs';
 import { assetKey, boundedReader, contains, inspectBoundAsset, loadLocations, resolveAsset } from './portable-assets.mjs';
 import { skillSummary } from './skill-summary.mjs';
+import { libraryOrigin } from './assembly-size.mjs';
+import { codexOriginSkills } from './native.mjs';
 
 const minimalCommon = { '': { data: Buffer.from('version = 2\n').toString('base64'), executable: false } };
 const limitZip = maxBytes + 1024 * 1024;
@@ -131,15 +133,22 @@ function describe(dir, opts) {
   const common = commonSnapshot(dir, false).layer, merged = mergeAssembly(common, layer);
   const variables = launchDeclarations({ ...common, acmProfiles: { [opts.name]: layer } }, opts.name);
   const selected = entries(merged);
+  const origin = opts.origin && libraryOrigin(opts.origin);
   for (const [kind, rows] of Object.entries(selected)) {
     selected[kind] = rows.flatMap(row => {
       const source = row.file ? (layer[kind] ? 'profile' : 'common') :
         layer[kind]?.[row.required ? 'required' : row.mode]?.includes(row.id) ? 'profile' : 'common';
-      const metadata = !opts.json || opts.origin ? describeAsset(dir, kind, row) : {};
-      if (opts.origin && metadata.origin !== opts.origin) return [];
-      return [{ ...row, source, ...(!opts.json && { metadata }) }];
+      const metadata = !opts.json || opts.origin || kind === 'skills' ? describeAsset(dir, kind, row) : {};
+      if (origin && (kind !== 'skills' || libraryOrigin(metadata.origin) !== origin)) return [];
+      return [{ ...row, source, ...(kind === 'skills' && { origin: libraryOrigin(metadata.origin) }), ...(!opts.json && { metadata }) }];
     });
     if (opts.origin && !selected[kind].length) delete selected[kind];
+  }
+  if (!origin || ['plugin', 'official'].includes(origin)) {
+    const existing = new Set((selected.skills ?? []).map(row => row.id));
+    const native = (dir.nativeSkills ?? []).filter(row => !existing.has(row.id) && (!origin || row.origin === origin));
+    if (native.length) (selected.skills ??= []).push(...native.map(({ id, mode, origin }) => ({ id, mode, origin, source: 'native',
+      ...(!opts.json && { metadata: { origin } }) })));
   }
   return { name: opts.name, ...(description && { description }),
     ...(!opts.origin && variables.length && { launchVariables: launchVariableView(variables) }),
@@ -164,9 +173,11 @@ function describeAsset(dir, kind, row) {
 }
 
 function describeSkill(dir, id) {
-  const sources = dir.assets ? ['personal', 'third-party'].map(category => ({
-    root: path.join(dir.assets, 'skills', category), origin: category === 'personal' ? 'self-developed' : category,
-  })) : [{ root: dir.skills }];
+  const sources = ['personal', 'third-party'].map(category => ({
+    root: dir.assets ? path.join(dir.assets, 'skills', category) : dir.deviceRoots?.[`skills-${category}`],
+    origin: category === 'personal' ? 'self-developed' : category,
+  })).filter(source => source.root);
+  if (dir.skills) sources.push({ root: dir.skills });
   const matches = [];
   for (const { root, origin } of sources) {
     const folder = path.join(root, id);
@@ -177,7 +188,7 @@ function describeSkill(dir, id) {
       if (!summary) return {};
       const lastModified = origin && new Date(info.stamp[2]).toISOString().slice(0, 10);
       matches.push({ ...summary, ...(origin && { origin, lastModified }) });
-    } catch { return {}; }
+    } catch { /* A nonphysical or unreadable candidate does not establish its origin. */ }
   }
   return matches.length === 1 ? matches[0] : {};
 }
@@ -434,10 +445,22 @@ function neededElsewhere(dir, kind, name) {
 
 export function portable(action, opts) {
   const dir = opts.source && ['list', 'describe'].includes(action) ? browseSource(opts.source) : directories();
+  if (!opts.source && (action === 'describe' || action === 'list' && opts.origin)) {
+    const device = defaultDevicePath(defaultPolicyPath());
+    try { if (stat(device)) dir.deviceRoots = readLaunchDevice(device, 'DEVICE_REQUIRED').roots; }
+    catch { /* Listing unclassified portable assets still works without a usable device map. */ }
+    const root = process.env.CODEX_HOME ?? path.join(dir.home, '.codex');
+    try {
+      const conf = path.join(root, 'config.toml');
+      const native = stat(conf)?.isFile() ? readUserConfig(conf, 'Codex config') : {};
+      dir.nativeSkills = codexOriginSkills(root, native.skills?.config, native.plugins);
+    } catch { /* Native inventory is optional for portable operations. */ }
+  }
   if (opts.locations) Object.assign(dir, loadLocations(opts.locations, dir));
   else { dir.roots = {}; dir.sources = {}; }
   dir.writeLocations = ['apply', 'import', 'undo-import'].includes(action);
   if (action === 'list') return { profiles: activeProfiles(dir, commonSnapshot(dir, false).layer).filter(row => !row.invalid)
+    .filter(({ name }) => !opts.origin || describe(dir, { ...opts, name, json: true }).entries.skills?.length)
     .map(({ name, description }) => ({ name, ...(description && { description }) })) };
   if (action === 'describe') return describe(dir, opts);
   if (action === 'check') return checkProfile(dir, opts.name);

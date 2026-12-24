@@ -80,7 +80,8 @@ test('assembly v2 merges IDs and uses one controlled native invocation without c
   const f = fixture(t);
   f.put('home/.agents/acm/profiles/bad.toml', 'broken = true');
   const selected = ok(f.invoke('preview', '--acm-profile', 'sample'));
-  assert.deepEqual(selected.assembly.skills, [{ id: 'alpha', mode: 'visible' }, { id: 'beta', mode: 'disabled' }]);
+  assert.deepEqual(selected.assembly.skills, [{ id: 'alpha', mode: 'visible', origin: 'unknown' },
+    { id: 'beta', mode: 'disabled', origin: 'unknown' }]);
   assert.equal(selected.assembly.hooks.require_native, true);
   assert.equal(selected.executionAllowed, false);
   const v2 = ['--acm-profile', 'sample', '--engine', 'codex', '--', '-p', 'dev'];
@@ -122,6 +123,33 @@ test('assembly v2 merges IDs and uses one controlled native invocation without c
   assert.notEqual(ok(f.invoke('preview', ...v2)).digest, supported.digest);
 });
 
+test('a verified prefixed entry checks the wrapper’s Codex home and preserves native arguments', unix, t => {
+  const f = fixture(t);
+  f.put('home/.agents/acm/config.toml', 'version = 2\n');
+  f.put('home/.agents/acm/profiles/sample.toml', '[instructions]\nfile="sample.md"\n');
+  f.put('home/notebook/config.toml', 'model = "fixture-notebook"\n');
+  f.put('home/notebook/skills/.system/sample-official/SKILL.md', '---\nname: sample-official\ndescription: Built in.\n---\n');
+  const direct = f.put('bin/codex', `#!${process.execPath}\nconsole.log(JSON.stringify({ argv: process.argv.slice(2), root: process.env.CODEX_HOME, selection: process.env.ACM_ENVS }));\n`);
+  const wrapper = f.put('bin/codex-alt', '#!/bin/sh\nexport CODEX_HOME="$HOME/notebook"\nexec codex "$@"\n');
+  const utility = f.put('bin/codex-mode', '#!/bin/sh\nprintf \'"mode"\\n\'\n');
+  for (const file of [direct, wrapper, utility]) fs.chmodSync(file, 0o700);
+  f.env.PATH = f.abs('bin') + path.delimiter + f.env.PATH;
+  f.put('work/.env', 'ACM_ENVS=sample\n');
+
+  const view = ok(f.invoke('preview', '--entry', 'codex-alt', '--porcelain=v1', '--', '--yolo', '--version'));
+  assert.deepEqual(view.entry, { program: 'codex-alt', engine: 'codex' });
+  assert.equal(view.native.root, f.abs('home/notebook'));
+  assert.equal(view.nativeArguments.mode, 'version');
+  assert.equal(view.assemblySize.skills.byOrigin.official.visible, 1);
+  assert.equal(view.assemblySize.instructionBytes, Buffer.byteLength(f.instruction));
+  const raw = ['--yolo', 'value with spaces', '', '--', 'literal'];
+  const native = ok(f.invoke('--', 'codex-alt', ...raw));
+  assert.deepEqual(native.argv.slice(-raw.length), raw);
+  assert.equal(native.root, f.abs('home/notebook'));
+  assert.equal(native.selection, 'sample');
+  assert.equal(ok(f.invoke('--', 'codex-mode')), 'mode');
+});
+
 test('the shared loader ignores sibling profiles and a named layer needs no native engine', unix, t => {
   const f = fixture(t);
   const file = f.abs('home/.agents/acm/config.toml');
@@ -136,7 +164,8 @@ test('the shared loader ignores sibling profiles and a named layer needs no nati
   const withoutEngine = resolveSelection(policy, undefined, { acmProfile: 'renamed' });
   const otherEngine = resolveSelection(policy, undefined, { acmProfile: 'renamed', engine: 'pi' });
   assert.deepEqual(otherEngine.assembly, withoutEngine.assembly);
-  assert.deepEqual(ok(f.invoke('preview', '--acm-profile', 'renamed')).assembly, withoutEngine.assembly);
+  assert.deepEqual(ok(f.invoke('preview', '--acm-profile', 'renamed')).assembly, { ...withoutEngine.assembly,
+    skills: withoutEngine.assembly.skills.map(row => ({ ...row, origin: 'unknown' })) });
   f.device.acmProfiles.renamed = [f.work];
   f.saveDevice();
   if (process.platform === 'linux') {
@@ -415,11 +444,11 @@ test('third-party installation and profile selection do not widen native discove
   assert.equal(ok(f.invoke('asset-path', '--kind', 'third-party', '--id', 'unseen')).exists, true);
   assert.deepEqual(ok(f.invoke('preview')), before);
   f.put('home/.agents/acm/profiles/foo.toml', '[skills]\nvisible=["unseen"]\n');
-  assert.deepEqual(ok(f.invoke('preview', '--acm-profile', 'foo')).assembly.skills, [{ id: 'unseen', mode: 'visible' }]);
+  assert.deepEqual(ok(f.invoke('preview', '--acm-profile', 'foo')).assembly.skills, [{ id: 'unseen', mode: 'visible', origin: 'unknown' }]);
   const live = f.invoke('preview', '--acm-profile', 'foo', '--engine', 'codex');
   assert.equal(live.status, 2);
   assert.deepEqual(JSON.parse(live.stdout).native.selection.skills[0],
-    { id: 'unseen', mode: 'visible', status: 'blocked', asset: 'third-party', nativeDiscovery: 'missing' });
+    { id: 'unseen', mode: 'visible', origin: 'third-party', status: 'blocked', asset: 'third-party', nativeDiscovery: 'missing' });
   denied(f.invoke('--profile', 'foo', '--', 'codex'), /ID 已解析到可信技能库/);
   assert.deepEqual(ok(f.invoke('--', 'codex')).argv, []);
   assert.deepEqual(ok(f.invoke('--profile', 'bar', '--', 'codex')).argv, []);
@@ -447,7 +476,8 @@ test('common capabilities carry through an empty profile, with per-ID and whole-
   const read = name => ok(f.invoke('preview', ...(name ? ['--acm-profile', name] : []))).assembly;
   const base = read();
   assert.deepEqual(read('ordinary'), base);
-  assert.deepEqual(read('only-beta').skills, [{ id: 'alpha', mode: 'visible' }, { id: 'beta', mode: 'visible' }]);
+  assert.deepEqual(read('only-beta').skills, [{ id: 'alpha', mode: 'visible', origin: 'unknown' },
+    { id: 'beta', mode: 'visible', origin: 'unknown' }]);
   const notes = read('notes');
   assert.equal(notes.rules.file, 'notes/AGENTS.md');
   assert.deepEqual(notes.hooks, { require_native: true, selection: [{ id: 'keep_gate', mode: 'enabled' }, { id: 'optional_gate', mode: 'disabled' }] });

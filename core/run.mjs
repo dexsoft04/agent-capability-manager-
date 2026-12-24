@@ -4,6 +4,7 @@ import { engineArgs, engineEnvironment, executable } from './adapters.mjs';
 import { prepare, requireExecutableOutsideWorkspace, workspaceForSelection } from './plan.mjs';
 import { nativeLaunchArgs } from './native.mjs';
 import { SessionStore } from './store.mjs';
+import { entryInvocation } from './engine-entry.mjs';
 
 export function codexProjectionIssue(assembly, selection) {
   if (!assembly) return;
@@ -23,15 +24,17 @@ export function codexProjectionIssue(assembly, selection) {
 
 export function processExit(spec, args, options, beforeLaunch) {
   return new Promise((resolve, reject) => {
+    const invocation = entryInvocation(spec, args, options.env);
     if (process.platform === 'win32') {
       // CreateProcessW counts UTF-16 code units including quoting and the terminating NUL.
       const quotedLength = arg => !arg || /[ \t"]/.test(arg)
         ? 2 + arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1').length : arg.length;
-      requireThat([spec.file, ...spec.prefix, ...args].reduce((n, arg) => n + quotedLength(arg) + 1, 0) <= 32767,
+      requireThat([spec.file, ...invocation.args].reduce((n, arg) => n + quotedLength(arg) + 1, 0) <= 32767 &&
+        (!spec.script || invocation.env.ACM_WRAPPER_ARGV.length < 32767),
         'Windows command line exceeds the native launch limit', 'LAUNCH_SYNTAX');
     }
     beforeLaunch?.();
-    const child = spawn(spec.file, [...spec.prefix, ...args], { ...options, shell: false, stdio: 'inherit' });
+    const child = spawn(spec.file, invocation.args, { ...options, env: invocation.env, shell: false, stdio: 'inherit' });
     const windows = process.platform === 'win32';
     const signals = windows ? ['SIGINT', 'SIGBREAK'] : ['SIGINT', 'SIGTERM'];
     const interrupt = (sig) => { if (!windows && child.exitCode === null && child.signalCode === null) child.kill(sig); };
@@ -43,9 +46,9 @@ export function processExit(spec, args, options, beforeLaunch) {
   });
 }
 
-export async function run(policy, device, context, { expect, auth = false, native = false, allowLimited = false, prompt, agentArgv, store = new SessionStore(), ambient = process.env, configRoot, configurationSources, checkConfiguration, launchEnvironment = env => env, beforeLaunch } = {}) {
+export async function run(policy, device, context, { expect, auth = false, native = false, allowLimited = false, prompt, agentArgv, store = new SessionStore(), ambient = process.env, nativeAmbient = ambient, entry, configRoot, configurationSources, checkConfiguration, launchEnvironment = env => env, beforeLaunch } = {}) {
   const { engine } = context;
-  const prepareOptions = { ambient, configRoot, configurationSources, inspectNativeSources: false };
+  const prepareOptions = { ambient: nativeAmbient, configRoot, configurationSources, inspectNativeSources: false };
   const plan = prepare(policy, device, context, prepareOptions);
   requireThat(!plan.view.issues.length, `运行已拒绝：${plan.view.issues.join('；')}`, 'PLAN_BLOCKED');
   const codexAssembly = engine === 'codex' ? plan.view.assembly : undefined;
@@ -58,8 +61,8 @@ export async function run(policy, device, context, { expect, auth = false, nativ
   requireThat(allowLimited || !plan.view.limitations.length, `请先阅读 doctor 中的限制，再显式使用 --allow-limited：${plan.view.limitations.join('；')}`, 'LIMITED');
   requireThat(engine !== 'dsh' || prompt !== undefined, 'dsh 首期仅支持 headless，请在 -- 后提供单个 prompt', 'PROMPT_REQUIRED');
   engineArgs('', engine, plan.view.items, prompt);
-  const spec = executable(device, engine, ambient, { nativeCodex: process.platform === 'win32' && engine === 'codex' });
-  requireExecutableOutsideWorkspace(device, spec.file, ...spec.prefix);
+  const spec = entry ?? executable(device, engine, ambient, { nativeCodex: process.platform === 'win32' && engine === 'codex' });
+  requireExecutableOutsideWorkspace(device, spec.file, ...spec.prefix, ...(spec.sources ?? []));
   const verifiedPlan = prepare(policy, device, context, prepareOptions);
   const session = store.apply(verifiedPlan, { expect: plan.view.digest });
   let unlock;
@@ -74,7 +77,8 @@ export async function run(policy, device, context, { expect, auth = false, nativ
       requireThat(!final.view.issues.length && final.view.digest === plan.view.digest,
         '启动前原生计划或发现源已改变；未运行引擎', 'DISCOVERY_DRIFT');
       const env = launchEnvironment({ ...ambient, ...final.native.envOverrides });
-      return await processExit(spec, nativeLaunchArgs(session.directory, final, prompt, agentArgv), { cwd, env }, beforeLaunch);
+      return await processExit(spec, nativeLaunchArgs(session.directory, final, prompt, agentArgv), { cwd, env },
+        () => beforeLaunch?.(final.view.native.selection?.assemblySize));
     }
     const args = [...engineArgs(session.directory, engine, plan.view.items, prompt), ...(agentArgv ?? [])];
     return await processExit(spec, args, { cwd, env: launchEnvironment(engineEnvironment(session.directory, engine, { ambient, auth })) }, beforeLaunch);

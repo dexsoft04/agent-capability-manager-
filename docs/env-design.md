@@ -3,6 +3,10 @@
 此页记录 ACM env 的目标和验证边界。ACM env 为当前工作提供启动变量与适用的引擎能力，可以在同一工作目录按任务改选。
 启动选择和变量来源的历史裁决见 [ACM 决策记录](decisions.md)。
 
+## 目的
+
+ACM 用于减少每次 Agent 会话默认进入模型上下文的内容。env 按工作场景选择当前所需的 Skill、Hook、MCP 和规则，目录 `.env` 让项目声明默认选择，按需覆盖即可复用同一原生入口。能力隔离服务于减少上下文占用。增加默认内容的改动须记录理由与占用数据。
+
 ## 启动程序
 
 ```text
@@ -16,6 +20,7 @@ acm -- codex
 acm --env game-client -- pi
 acm --env game-client -- claude
 acm --env network-diagnostics -- codex -p dev
+acm --env network-diagnostics -- codex-notebook --version
 ```
 
 示例中的命名 ACM env 和 Codex 原生 `dev` 参数须按设备配置准备。第一个 `--` 前可用 `--env` 显式选择命名层，也可由调用方在项目 `.env` 或进程环境中声明。未选择命名层时只装配公共 `config.toml`。目录、Bot 和账号无需登记。
@@ -23,6 +28,12 @@ acm --env network-diagnostics -- codex -p dev
 零配置也是正常启动路径。没有 ACM 配置根或公共文件，且未选择 ACM env 时，shell、普通 CLI 和 Codex、Pi、Claude 按原生程序启动，继承调用进程的变量、cwd、信任和参数，并注入找到的 `.env` 变量。此时 ACM 不创建任何配置或样板，也不要求设备文件、原生引擎适配版本或目录授权。命名 ACM env 可独立存在，缺少公共文件时按空公共层合并。已有受管引擎配置继续走其适配器。当前读取的配置损坏、名称不存在或配置源校验失败会报错。
 
 普通 shell 和外部 CLI 共用原生启动路径。目标程序须实际存在并可执行，ACM 按参数数组启动，继承 cwd、标准输入输出、TTY 和退出行为。普通程序只装配声明的启动变量。对 `codex`、`pi`、`claude`，适配器装配 ACM 选中的能力。目标程序收到原样的原生参数，由用户和引擎决定实际加载的配置、工作区、信任、Hooks、审批、沙箱与权限。普通 shell 无引擎 Skill、Hook 或 MCP 投影。其他独立 Codex 入口保留各自的状态根。
+
+### 带前缀的会话入口
+
+ACM 按 `codex-`、`pi-`、`claude-` 匹配命令前缀，并核对目标是否为相应引擎的会话入口。可核对的入口沿用裸引擎的 `--env`、`.env` 和 `ACM_ENVS` 选择及装配，随后启动原入口并保留原生参数。前缀相同的管理工具，例如 `codex-mode`，继续使用普通程序路径。`acm preview --entry codex-notebook -- --version` 标记实际入口和引擎，并针对入口所选的根核对配置。已核对的格式包括同一原生可执行文件的别名、末尾以 `exec ENGINE "$@"` 透传的受支持 POSIX 脚本，以及 Windows Codex 的已知配置入口。ACM 不试运行任意包装脚本来推断其账号目录。
+
+`codex-notebook` 继续由 wrapper 选择独立的 `CODEX_HOME`。ACM 使用实际目录核对规则、指令、Skills、Hooks 和信任，账号及凭据保持由原生入口处理。启动变量在 ACM 中先按 `.env`、`[launch.env]`、调用进程的顺序选取，同名 `.env` 值优先于 ACM 取钥项。入口随后自行 `export` 的变量以入口为准，例如 `CODEX_HOME` 或 `ANTHROPIC_AUTH_TOKEN`。ACM 在装配时不会执行入口的取钥步骤，也不读取或输出账号凭据。
 
 Windows 10 与 Linux 使用相同的 env 选择和 Pi、Claude 装配入口。公共层和命名层均可在没有设备文件时选择。旧设备文件中的 `win32DailyEnv` 可保留，启动选择忽略这个字段。设备文件仍可为实际引用的资产和独立指令提供来源及内容批准。Pi、Claude 和 Codex 均从已解析的原生入口启动，版本探针仅用于诊断，不影响启动。
 
@@ -40,7 +51,7 @@ Orca 1.4.321 的 Codex Chat 启动 stdio `app-server`，用 RPC 选择线程 cwd
 
 Linux 上可在 Orca Settings → Agents 的 **Command** 栏使用 `acm -- codex`、`acm -- pi` 或 `acm -- claude`。原生选项继续放在 **Arguments** 栏。ACM 保留协议流，识别结构化模式只用于静默提示。
 
-交互式 TTY 启动在原生程序输出前向 stderr 打印一行。提示以 `▶ ` 开头。已安装程序从同一发行目录的 `release.json` 读取版本，源码运行时从 `package.json` 读取。版本与 `acm --version` 和安装收据的 `version` 一致。多个 env 用逗号连接。
+交互式 TTY 启动在原生程序输出前向 stderr 打印选择和来源。提示以 `▶ ` 开头。已安装程序从同一发行目录的 `release.json` 读取版本，源码运行时从 `package.json` 读取。版本与 `acm --version` 和安装收据的 `version` 一致。多个 env 用逗号连接。
 
 | 情形 | 启动提示 |
 | --- | --- |
@@ -50,6 +61,14 @@ Linux 上可在 Orca Settings → Agents 的 **Command** 栏使用 `acm -- codex
 | 进程的 `ACM_ENVS` 选择 env | `▶ acm(0.1.0) env=example-dev (ACM_ENVS)` |
 | 找到 `.env`，没有选中 env | `▶ acm(0.1.0) env=none` |
 | 没有 `.env`、选中的 env 或可标注的原生来源 | 静默 |
+
+有可计数的装配时，紧接选择行输出第二行，例如 `▶ skills 107 · mcp 2/38 · ctx ~9.4 KB`。`skills` 计入可核对为默认可见的 Skill。`mcp` 计入已装配的服务，只有能核对这些服务的完整工具列表才显示工具总数。已有选择但无可计数的装配时仅显示选择行。
+
+Skill 来源分为 `self`（主人或 Agent 自建，个人资产库）、`third-party`（外部作者或厂商发布，来自第三方资产库或有来源登记）、`plugin`（经引擎插件机制加载，包括插件市场与包）、`official`（引擎内置）和 `unknown`（来源证据不足）。每个 Skill 只归一类。预览的 Skill 行给出 `origin`，`assemblySize.skills` 先显示 `visible`、`explicit`、`disabled` 总数，再在 `byOrigin` 按类细分。第二行只列可见计数大于零的已知来源，例如 `▶ skills 107 (self 26 · third-party 70 · plugin 7 · official 4) · mcp 2/38 · ctx ~9.4 KB`。未知来源仍计入可见总数，并在预览列出。`acm desc` 和 `acm list` 支持 `--origin self|third-party|plugin|official`，`self-developed` 继续作为 `self` 的别名。插件和内置 Skill 由引擎发现，只做可核对的统计。无法枚举有效插件的引擎省略 `plugin` 分项。
+
+`preview --porcelain=v1` 的 `assemblySize` 提供 Skill 的 `visible`、`explicit`、`disabled`，以及 MCP 的 `servers` 和已知时的 `tools`。上下文分项 `skillIndexBytes`、`instructionBytes`、`mcpSchemaBytes` 分别估算 Skill 名称及描述索引、规则与指令正文、MCP 工具 schema 的 UTF-8 字节数。`contextBytes` 累计可估的分项，未知项省略。KB 以 1000 B 计。这个估算不包含独立发现的原生能力、引擎提示模板、协议序列化、会话历史或模型分词后的开销。预览与启动统计不会为获取工具数或 schema 新开 MCP 连接。
+
+在同一引擎、会话入口和工作目录下比较两个 env 时，可用第二行观察默认可见 Skill 和 MCP 的变化，再用预览对照哪个分项改变了估算字节。比较 `contextBytes` 时应使用覆盖范围相同的分项，缺失的 schema 或索引字节不计作零。预览的 `skills.unverified` 单独记录无法核对的请求，不计入已确认总数。Codex 可核对其 `.system` 及已启用且能唯一定位安装版本的缓存插件。Pi 和 Claude 目前没有可核对的有效插件清单，省略插件分项。未取得工具列表时，工具数和工具 schema 字节均省略。
 
 管道、`app-server`、`-p` / `--print`、`--mode json` / `rpc` 等启动默认静默，其中 Codex 的 `-p` 是原生 profile 选项。`--quiet` 或调用进程的 `ACM_QUIET=1` 关闭提示，`ACM_BANNER=1` 可强制显示已有摘要，关闭开关优先。路径控制字符会转义，摘要不输出启动变量值或密钥。带 `--` 的 `acm preview --engine codex -- -p dev --add-dir /path/to/project` 标注结构化模式和识别到的原生加载来源。启动提示也标注这些来源。该标注不作为启动条件。配置覆盖只显示选项名，避免输出覆盖值。ACM 装配错误通过 stderr 和退出状态返回。
 
