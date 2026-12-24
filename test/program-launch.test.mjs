@@ -287,50 +287,53 @@ test('npm bin and shim resolution validates the declared package and target on a
 
 test('Win32 bare ACM names run both generations of installed npm entrypoints', windows, t => {
   const f = fixture(t);
-  const appData = path.join(f.folder, 'fixture app data');
-  const npm = path.join(appData, 'npm');
-  const env = {
-    ...f.env, APPDATA: appData,
-    PATH: npm + path.delimiter + f.env.PATH,
-  };
-  delete env.ACM_CONFIG_DIR;
-  delete env.ACM_DEVICE_FILE;
+  const baseEnv = { ...f.env };
+  delete baseEnv.ACM_CONFIG_DIR;
+  delete baseEnv.ACM_DEVICE_FILE;
   const probe = `
     console.log(JSON.stringify({ args: process.argv.slice(2), mode: process.env.ACM_MODE }));
     process.exitCode = 43;
   `;
   const script = f.put('verify launch.cjs', probe);
-  const root = 'fixture app data/npm';
-  const codexNative = f.put(`${root}/node_modules/@openai/codex/node_modules/@openai/` +
-    'codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe', '');
-  fs.copyFileSync(process.execPath, codexNative);
-  npmAgent(f, root, 'codex', '@openai/codex', 'bin/codex.js', `
-    const { spawnSync } = require('node:child_process');
-    const result = spawnSync(${JSON.stringify(codexNative)}, [${JSON.stringify(script)}, ...process.argv.slice(2)],
-      { stdio: 'inherit' });
-    process.exitCode = result.status ?? 2;
-  `);
-  for (const withConfig of [false, true]) {
-    if (withConfig) {
-      const policy = f.put('npm-launch-config/config.toml', 'version = 2\n');
-      f.put('npm-launch-config/profiles/named.toml', '[launch.env]\nACM_MODE = "selected"\n');
-      env.ACM_CONFIG_DIR = path.dirname(policy);
-    }
-    for (const [piEntry, claudeEntry] of [['dist/cli.js', 'bin/claude.exe'], ['dist/bundle/cli.js', 'cli.js']]) {
-      npmAgent(f, root, 'pi', '@earendil-works/pi-coding-agent', piEntry, probe);
-      const claude = npmAgent(f, root, 'claude', '@anthropic-ai/claude-code', claudeEntry, probe);
-      if (claudeEntry.endsWith('.exe')) fs.copyFileSync(process.execPath, claude);
+  const policy = f.put('npm-launch-config/config.toml', 'version = 2\n');
+  f.put('npm-launch-config/profiles/named.toml', '[launch.env]\nACM_MODE = "selected"\n');
+
+  for (const [layout, piEntry, claudeEntry] of [
+    ['native claude', 'dist/cli.js', 'bin/claude.exe'],
+    ['node claude', 'dist/bundle/cli.js', 'cli.js'],
+  ]) {
+    // Each layout owns its executables. Reuse them across config modes without
+    // rewriting a binary that Windows may still have mapped after it exits.
+    const root = `${layout}/npm`;
+    const env = {
+      ...baseEnv, APPDATA: path.join(f.folder, layout),
+      PATH: path.join(f.folder, root) + path.delimiter + baseEnv.PATH,
+    };
+    const codexNative = f.put(`${root}/node_modules/@openai/codex/node_modules/@openai/` +
+      'codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe', '');
+    fs.copyFileSync(process.execPath, codexNative);
+    npmAgent(f, root, 'codex', '@openai/codex', 'bin/codex.js', `
+      const { spawnSync } = require('node:child_process');
+      const result = spawnSync(${JSON.stringify(codexNative)}, [${JSON.stringify(script)}, ...process.argv.slice(2)],
+        { stdio: 'inherit' });
+      process.exitCode = result.status ?? 2;
+    `);
+    npmAgent(f, root, 'pi', '@earendil-works/pi-coding-agent', piEntry, probe);
+    const claude = npmAgent(f, root, 'claude', '@anthropic-ai/claude-code', claudeEntry, probe);
+    if (claudeEntry.endsWith('.exe')) fs.copyFileSync(process.execPath, claude);
+    for (const withConfig of [false, true]) {
+      const launchEnv = withConfig ? { ...env, ACM_CONFIG_DIR: path.dirname(policy) } : env;
       for (const engine of ['codex', 'pi', 'claude']) {
         const flags = withConfig ? ['--env', 'named'] : [];
         const args = engine === 'claude' && claudeEntry.endsWith('.exe') ? [script, ...argvFixture] : argvFixture;
-        const result = f.invoke([...flags, '--', engine, ...args], { env });
+        const result = f.invoke([...flags, '--', engine, ...args], { env: launchEnv });
         assert.equal(result.status, 43, `${engine} ${piEntry} ${claudeEntry}: ${result.stderr}`);
         assert.deepEqual(JSON.parse(result.stdout), { args: argvFixture, mode: withConfig ? 'selected' : 'parent' });
       }
     }
+    f.put(`${root}/pi.cmd`, '"%~dp0..\\outside.js" %*\r\n');
+    const missing = f.invoke(['--', 'pi'], { env });
+    assert.equal(JSON.parse(missing.stderr).error.code, 'ENGINE_MISSING');
+    assert.match(missing.stderr, /shim target disagrees/);
   }
-  f.put(`${root}/pi.cmd`, '"%~dp0..\\outside.js" %*\r\n');
-  const missing = f.invoke(['--', 'pi'], { env });
-  assert.equal(JSON.parse(missing.stderr).error.code, 'ENGINE_MISSING');
-  assert.match(missing.stderr, /shim target disagrees/);
 });
