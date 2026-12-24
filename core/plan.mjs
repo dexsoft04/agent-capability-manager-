@@ -364,7 +364,7 @@ export function linkSkill(device, kind, id, ambient = process.env) {
   return { entry, destination, created: true };
 }
 
-export function verifyPolicyRoot(file, devicePath, device) {
+export function verifyPolicyRoot(file, devicePath, device, { allowMissingCommon = false } = {}) {
   const root = path.dirname(file);
   const target = fs.realpathSync(root);
   if (root !== target) {
@@ -385,7 +385,9 @@ export function verifyPolicyRoot(file, devicePath, device) {
   }
   // Reject interior redirects even when the shared root itself was approved.
   const physicalFile = path.join(target, path.basename(file));
-  requireThat(fs.lstatSync(physicalFile, { throwIfNoEntry: false })?.isFile(),
+  const state = fs.lstatSync(physicalFile, { throwIfNoEntry: false });
+  if (allowMissingCommon && !state) return physicalFile;
+  requireThat(state?.isFile(),
     'ACM config.toml 必须是独立的实体文件', 'CONFIG_TRUST');
   if (root !== target) requireTrustedConfiguration(device, file, physicalFile);
   return physicalFile;

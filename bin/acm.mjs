@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
-import { AcmError, defaultDevicePath, defaultPolicyPath, engines, isId, loadPolicy, readUserConfig, requireThat, resolveSelection, validateDevice } from '../core/config.mjs';
+import { AcmError, defaultDevicePath, defaultPolicyPath, engines, hasCommonPolicy, isId, loadPolicy, readUserConfig, requireThat, resolveSelection, validateDevice } from '../core/config.mjs';
 import { codexProfileOption, isCodexProfile } from '../core/adapters.mjs';
 import { compare, doctor, linkSkill, prepare, requireTrustedConfiguration, skillDestination, verifyPolicyRoot, withWorkspaceTrust } from '../core/plan.mjs';
 import { distribute } from '../core/distribution.mjs';
@@ -10,6 +10,7 @@ import { run } from '../core/run.mjs';
 import { dailyPlan, probeDaily, runDaily } from '../core/daily-native.mjs';
 import { SessionStore } from '../core/store.mjs';
 import { assembleCodex } from '../core/codex-assembly.mjs';
+import { hasAssemblyRequests, mergeAssembly } from '../core/assembly.mjs';
 import { runProgram } from '../core/program-launch.mjs';
 
 const usage = `Agent Capability Manager
@@ -69,6 +70,7 @@ Pi and Claude receive the current directory and original arguments.
 ACM reports selections that lack a verified session mapping.
 The current directory is passed to native Codex on Linux.
 Ordinary programs receive the configured launch variables and original arguments.
+An unconfigured launch uses the caller's native process environment.
 Named engines keep their native adapters. On Linux with
 Codex 0.179.0 or 0.180.0, a session can reuse a matching, already-discovered standard
 user Skill. Installation grants no launcher permissions. Unverified Workflow,
@@ -286,6 +288,16 @@ async function main() {
   if (['install', 'update'].includes(action)) return output(distribute(action, opts));
   if (action === 'rollback') return output(new SessionStore().rollback(opts.session));
   const policyPath = opts.policy ? path.resolve(opts.policy) : defaultPolicyPath();
+  const profile = opts['acm-profile'];
+  const unmanagedEntry = agentArgv !== undefined && ['codex', 'pi', 'claude'].includes(opts.engine) &&
+    Object.keys(opts).every(key => ['engine', 'acm-profile'].includes(key));
+  const allowMissingCommon = unmanagedEntry && !hasCommonPolicy(policyPath);
+  if (allowMissingCommon && profile === undefined) {
+    process.exitCode = await runProgram(opts.engine, agentArgv, undefined, { unmanagedEngine: true });
+    return;
+  }
+  if (allowMissingCommon) requireThat(isId(profile) && fs.lstatSync(path.dirname(policyPath), { throwIfNoEntry: false }),
+    'The selected ACM env does not exist or has an invalid name.', 'ACM_PROFILE_SOURCE');
   const devicePath = opts.device ? path.resolve(opts.device) : defaultDevicePath(policyPath, { explicit: Boolean(opts.policy) });
   const hasDevice = Boolean(fs.lstatSync(devicePath, { throwIfNoEntry: false }));
   if (action === 'asset-path' || action === 'link-skill') {
@@ -297,10 +309,15 @@ async function main() {
   }
   const linked = fs.realpathSync(path.dirname(policyPath)) !== path.dirname(policyPath);
   const deviceInput = (linked && hasDevice) || opts.device ? readUserConfig(devicePath, 'device') : undefined;
-  const resolvedPolicy = verifyPolicyRoot(policyPath, devicePath, deviceInput);
-  const loadOptions = { profile: opts['acm-profile'], allProfiles: action === 'registry' };
+  const loadOptions = { profile, allProfiles: action === 'registry', allowMissingCommon };
+  const resolvedPolicy = verifyPolicyRoot(policyPath, devicePath, deviceInput, loadOptions);
   const { policy, profileFiles } = loadPolicy(resolvedPolicy, loadOptions);
   if (linked) requireTrustedConfiguration(deviceInput, ...profileFiles);
+  // Keep explicit device bindings on the managed route, even for an empty layer.
+  if (unmanagedEntry && !hasDevice && policy.version === 2 && !hasAssemblyRequests(mergeAssembly(policy, policy.acmProfiles?.[profile]))) {
+    process.exitCode = await runProgram(opts.engine, agentArgv, profile, { unmanagedEngine: true });
+    return;
+  }
   if (action === 'registry') return output({ registry: policy.registry ?? {}, hooks: policy.hooks ?? {}, tools: policy.tools ?? {}, instructions: policy.instructions ?? {},
     projects: Object.keys(policy.projects ?? {}), roles: policy.roles ?? [],
     ...(policy.version === 2 ? { version: 2, assembly: resolveSelection(policy, undefined, {}).assembly } : {}),
@@ -327,9 +344,9 @@ async function main() {
     context.engine === 'codex' && linked && !opts.policy && !opts.device && !opts.workspace);
   const trustDevice = input => currentDirectoryEntry ? withWorkspaceTrust(input, context) : input;
   const device = trustDevice(validateDevice(deviceInput ?? readUserConfig(devicePath, 'device'), policy, { platform: process.platform }));
-  requireTrustedConfiguration(device, policyPath, devicePath, ...profileFiles);
   const configRoot = path.dirname(resolvedPolicy);
-  const configurationSources = [policyPath, devicePath, ...profileFiles];
+  const configurationSources = [...(allowMissingCommon ? [] : [policyPath]), devicePath, ...profileFiles];
+  requireTrustedConfiguration(device, ...configurationSources);
   if (dailyLaunch && policy.version === 2) {
     requireThat(!opts.workspace && !opts.role && !opts.expect && !opts['allow-limited'],
       'The native Pi and Claude entry uses the current directory and accepts --env.', 'LAUNCH_SYNTAX');
@@ -347,11 +364,12 @@ async function main() {
   if (action === 'run') {
     const checkConfiguration = () => {
       const nextDevice = readUserConfig(devicePath, 'device');
-      const nextPath = verifyPolicyRoot(policyPath, devicePath, nextDevice);
+      const nextPath = verifyPolicyRoot(policyPath, devicePath, nextDevice, loadOptions);
       requireThat(nextPath === resolvedPolicy && JSON.stringify(nextDevice) === JSON.stringify(device),
         '启动前配置根或设备授权已改变', 'CONFIG_DRIFT');
       const next = loadPolicy(nextPath, loadOptions);
-      requireTrustedConfiguration(trustDevice(nextDevice), policyPath, devicePath, ...next.profileFiles);
+      requireTrustedConfiguration(trustDevice(nextDevice), ...(allowMissingCommon && !fs.lstatSync(nextPath, { throwIfNoEntry: false }) ? [] : [policyPath]),
+        devicePath, ...next.profileFiles);
       requireThat(JSON.stringify(next.policy) === JSON.stringify(policy), '启动前公共或命名配置已改变', 'CONFIG_DRIFT');
     };
     if (dailyLaunch && policy.version === 2) {

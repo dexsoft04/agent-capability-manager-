@@ -3,8 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { mergeLaunchVariables, validateLaunchVariables } from './assembly.mjs';
-import { AcmError, defaultDevicePath, defaultPolicyPath, isId, loadPolicy, readUserConfig, requireThat } from './config.mjs';
+import { hasAssemblyRequests, mergeAssembly, mergeLaunchVariables, validateLaunchVariables } from './assembly.mjs';
+import { AcmError, defaultDevicePath, defaultPolicyPath, hasCommonPolicy, isId, loadPolicy, readUserConfig, requireThat } from './config.mjs';
 import { pythonCommand } from './host.mjs';
 import { requireTrustedConfiguration, verifyPolicyRoot } from './plan.mjs';
 
@@ -12,10 +12,13 @@ const windows = process.platform === 'win32';
 const executableExtensions = ['.com', '.exe'];
 const execBridge = fileURLToPath(new URL('./acm-exec.py', import.meta.url));
 
-function launchConfiguration(name) {
+function launchConfiguration(name, unmanagedEngine) {
   requireThat(name === undefined || isId(name), 'Invalid ACM env name.', 'ACM_PROFILE_SOURCE');
   const policyPath = defaultPolicyPath();
   const root = path.dirname(policyPath);
+  const commonPresent = hasCommonPolicy(policyPath);
+  if (name === undefined && !commonPresent) return { variables: [] };
+  requireThat(fs.lstatSync(root, { throwIfNoEntry: false }), 'The selected ACM env does not exist.', 'ACM_PROFILE_SOURCE');
   let device;
   const readLocalDevice = () => {
     const devicePath = defaultDevicePath(policyPath);
@@ -31,13 +34,19 @@ function launchConfiguration(name) {
     return devicePath;
   };
   const linked = fs.realpathSync(root) !== root;
+  const policyOptions = { profile: name, allowMissingCommon: !commonPresent };
   const resolved = linked
-    ? verifyPolicyRoot(policyPath, readLocalDevice(), { policyRoot: device.policyRoot })
-    : verifyPolicyRoot(policyPath);
-  requireTrustedConfiguration({}, resolved);
-  const { policy, profileFiles } = loadPolicy(resolved, { profile: name });
+    ? verifyPolicyRoot(policyPath, readLocalDevice(), { policyRoot: device.policyRoot }, policyOptions)
+    : verifyPolicyRoot(policyPath, undefined, undefined, policyOptions);
+  if (commonPresent) requireTrustedConfiguration({}, resolved);
+  const { policy, profileFiles } = loadPolicy(resolved, policyOptions);
   requireTrustedConfiguration({}, ...profileFiles);
-  const variables = mergeLaunchVariables(policy, policy.acmProfiles?.[name]);
+  const profile = policy.acmProfiles?.[name];
+  if (unmanagedEngine) {
+    requireThat(policy.version === 2 && !hasAssemblyRequests(mergeAssembly(policy, profile)),
+      'Native launch configuration changed before execution.', 'CONFIG_DRIFT');
+  }
+  const variables = mergeLaunchVariables(policy, profile);
   const secretVariables = variables.filter(([, value]) => typeof value !== 'string');
   if (!secretVariables.length) return { variables };
 
@@ -104,10 +113,10 @@ async function runWindowsProgram(target, args, env) {
   }
 }
 
-export async function runProgram(program, args, name) {
+export async function runProgram(program, args, name, { unmanagedEngine = false } = {}) {
   requireThat(windows || typeof process.execve === 'function',
     'Direct program launch on Unix requires Node.js 22.15 or a later version with process.execve.', 'PROGRAM_RUNTIME');
-  const { variables, helper } = launchConfiguration(name);
+  const { variables, helper } = launchConfiguration(name, unmanagedEngine);
   const env = Object.assign(Object.create(null), process.env);
   const keyOf = new Map(windows ? Object.keys(env).map(key => [key.toUpperCase(), key]) : []);
   for (const [name, value] of variables) {

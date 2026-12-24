@@ -89,6 +89,78 @@ test('rejects malformed launches, unknown names and absent targets without falli
   assert.equal(JSON.parse(collision.stderr).error.code, 'LAUNCH_ENV');
 });
 
+test('missing configuration is normal, and a named ACM env can exist by itself', t => {
+  const f = fixture(t);
+  const env = { ...f.env };
+  delete env.ACM_CONFIG_DIR;
+  delete env.ACM_DEVICE_FILE;
+  const report = f.invoke(['--', process.execPath, f.target], { env, input: '' });
+  assert.equal(report.status, 37, report.stderr);
+  assert.equal(JSON.parse(report.stdout).mode, 'parent');
+  assert.equal(JSON.parse(report.stdout).common, undefined);
+  assert.deepEqual(fs.readdirSync(f.home), []);
+  const missing = f.invoke(['--env', 'missing', '--', process.execPath], { env });
+  assert.equal(JSON.parse(missing.stderr).error.code, 'ACM_PROFILE_SOURCE');
+  const emptyRoot = path.join(f.home, '.agents', 'acm');
+  fs.mkdirSync(emptyRoot, { recursive: true, mode: 0o700 });
+  const unconfigured = f.invoke(['--', process.execPath, f.target], { env, input: '' });
+  assert.equal(unconfigured.status, 37, unconfigured.stderr);
+  assert.equal(JSON.parse(unconfigured.stdout).mode, 'parent');
+  assert.deepEqual(fs.readdirSync(emptyRoot), []);
+
+  const named = f.put('only-named/profiles/custom.toml', '[launch.env]\nACM_MODE = "named-alone"\n');
+  env.ACM_CONFIG_DIR = path.dirname(path.dirname(named));
+  const baseline = f.invoke(['--', process.execPath, f.target], { env, input: '' });
+  assert.equal(JSON.parse(baseline.stdout).mode, 'parent');
+  const selected = f.invoke(['--env', 'custom', '--', process.execPath, f.target], { env, input: '' });
+  assert.equal(selected.status, 37, selected.stderr);
+  assert.equal(JSON.parse(selected.stdout).mode, 'named-alone');
+  assert.deepEqual(fs.readdirSync(env.ACM_CONFIG_DIR), ['profiles']);
+  f.put('only-named/config.toml', 'broken=[');
+  for (const flags of [[], ['--env', 'custom']]) {
+    const invalid = f.invoke([...flags, '--', process.execPath], { env });
+    assert.equal(JSON.parse(invalid.stderr).error.code, 'CONFIG_TOML');
+  }
+});
+
+test('bare engines without ACM assembly use the native executable without probes or grants', t => {
+  const f = fixture(t);
+  const env = { ...f.env };
+  delete env.ACM_CONFIG_DIR;
+  delete env.ACM_DEVICE_FILE;
+  const bin = path.join(f.folder, 'native-bin');
+  fs.mkdirSync(bin);
+  env.PATH = bin + path.delimiter + env.PATH;
+  const probe = f.put('engine-probe.cjs', `
+    if (process.argv[2] !== 'fixture' || process.argv[3] !== '') process.exit(88);
+    console.log(process.env.ACM_MODE);
+    process.exitCode = 29;
+  `);
+  for (const engine of ['codex', 'pi', 'claude']) {
+    if (process.platform === 'win32') fs.copyFileSync(process.execPath, path.join(bin, engine + '.exe'));
+    else fs.symlinkSync(process.execPath, path.join(bin, engine));
+    const result = f.invoke(['--', engine, probe, 'fixture', ''], { env });
+    assert.equal(result.status, 29, result.stderr);
+    assert.equal(result.stdout.trim(), 'parent');
+  }
+  assert.deepEqual(fs.readdirSync(f.home), []);
+
+  f.put('no-common/profiles/solo.toml', '[launch.env]\nACM_MODE = "solo"\n');
+  env.ACM_CONFIG_DIR = path.join(f.folder, 'no-common');
+  const selected = f.invoke(['--env', 'solo', '--', 'codex', probe, 'fixture', ''], { env });
+  assert.equal(selected.status, 29, selected.stderr);
+  assert.equal(selected.stdout.trim(), 'solo');
+  f.put('no-common/profiles/managed.toml', '[skills]\nvisible = ["fixture"]\n');
+  const managed = f.invoke(['--env', 'managed', '--', 'codex', probe, 'fixture', ''], { env });
+  assert.equal(JSON.parse(managed.stderr).error.code, 'DEVICE_REQUIRED');
+  f.put('no-common/config.toml', 'version = 2\n');
+  const empty = f.invoke(['--', 'pi', probe, 'fixture', ''], { env });
+  assert.equal(empty.status, 29, empty.stderr);
+  f.put('no-common/config.toml', 'broken=[');
+  const invalid = f.invoke(['--', 'claude', probe, 'fixture', ''], { env });
+  assert.equal(JSON.parse(invalid.stderr).error.code, 'CONFIG_TOML');
+});
+
 test('Linux shells and external CLI use the same env, and executable lookup follows its PATH', linux, t => {
   const f = fixture(t);
   for (const shell of ['zsh', 'sh', 'bash']) {

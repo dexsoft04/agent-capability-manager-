@@ -37,6 +37,14 @@ export function defaultPolicyPath(env = process.env) {
   requireThat(path.isAbsolute(root), 'ACM 配置根必须是本机绝对路径', 'CONFIG_TRUST');
   return path.join(root, 'config.toml');
 }
+export function hasCommonPolicy(file) {
+  if (fs.lstatSync(file, { throwIfNoEntry: false })) return true;
+  const root = path.dirname(file);
+  if (fs.lstatSync(root, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    requireThat(fs.existsSync(root), 'The ACM env config root is a broken link.', 'CONFIG_TRUST');
+  }
+  return false;
+}
 export function defaultDevicePath(policyPath, { explicit = false, env = process.env } = {}) {
   const local = path.join(env.XDG_CONFIG_HOME || path.join(userHome(env), '.config'), 'acm', 'device.toml');
   const root = path.dirname(policyPath);
@@ -488,8 +496,10 @@ function rejectDuplicateKeys(text, label) {
   }
 }
 
-export function loadPolicy(file, { profile, allProfiles = false, listInvalid = false } = {}) {
-  const input = readUserConfig(file, 'policy');
+export function loadPolicy(file, { profile, allProfiles = false, listInvalid = false, allowMissingCommon = false } = {}) {
+  const input = allowMissingCommon && !fs.lstatSync(file, { throwIfNoEntry: false })
+    ? { version: 2 }
+    : readUserConfig(file, 'policy');
   requireThat(!own(input, 'acmProfiles'), '共享 TOML 不再内联 acmProfiles；请使用同目录 profiles/<id>.toml', 'ACM_PROFILE_SOURCE');
   const raw = validatePolicy(input);
   if (profile === undefined && !allProfiles) return { policy: raw, profileFiles: [] };
