@@ -98,4 +98,5 @@ acm remove demodev
 
 - [程序安装、更新、回退和清理](docs/prebuilt-install.md)
 - [ACM env 功能设计及机器输出契约](docs/env-design.md)
+- [ACM 启动与变量来源决策记录](docs/decisions.md)
 - [能力配置及设备部署](docs/deploy.md)

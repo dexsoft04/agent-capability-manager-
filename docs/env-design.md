@@ -1,6 +1,7 @@
 # ACM env 功能设计
 
 此页记录 ACM env 的目标和验证边界。ACM env 为当前工作提供启动变量与适用的引擎能力，可以在同一工作目录按任务改选。
+启动选择和变量来源的历史裁决见 [ACM 决策记录](decisions.md)。
 
 ## 启动程序
 
@@ -28,6 +29,23 @@ acm --env network-diagnostics -- codex -p dev
 Windows 候选对 `codex`、`pi` 和 `claude` 裸名复用各引擎入口解析器。PATH 无同名 EXE 时，用已安装 npm 包的 `package.json#bin` 选取 EXE 或 Node 入口，并核对可识别的 npm CMD shim 指向同一文件。ACM 以原生参数数组启动目标。该候选需要单独通过 Win32 夹具和短入口实测。
 
 公共层放共用选择，命名层只写差异。引擎能力按类型和 ID 覆盖公共层，省略项继承，空列表不清除公共项。原生未被声明的内容仍循原生发现。Skill、规则和 MCP 定义等继续维护各自原件，TOML 引用文件或 ID。
+
+## 项目 .env 和多 env 合并
+
+**目标行为。** Orca 的每个宿主可为各引擎固定配置 `acm -- codex`、`acm -- pi` 或 `acm -- claude`。项目使用者按需在启动目录或其祖先目录声明：
+
+```dotenv
+ACM_ENVS=example-dev,example-game
+EXAMPLE_LOG_LEVEL=info
+```
+
+ACM 从启动 cwd 向上查找，选取最近的一份 `.env`。Git 工作树内包含其顶层在内，其他目录最多查到文件系统根。多份文件不合并。cwd 仍原样传给目标程序，同一 cwd 可通过 `--env` 自由改选。
+
+env 选择按 `--env`、`.env` 的 `ACM_ENVS`、调用进程的 `ACM_ENVS` 依次取首个已提供来源。`--env` 可重复，每项可逗号分隔，按命令行出现顺序展开；`ACM_ENVS` 也按逗号拆分。空的 `ACM_ENVS` 仅选公共配置。完全未提供时也只加载公共层，无配置仍可原生启动。先读公共 `config.toml`，再按列出顺序读取同根的 `profiles/NAME.toml`，后层覆盖前层。任何选中的合法名称不存在时直接退出，错误只列名称。非法列表或非法名称报错时不回显输入。
+
+`.env` 用标准 dotenv 键值语法，变量名由项目使用者决定。除选择器 `ACM_ENVS` 外，变量注入本次启动进程及子进程。变量优先级为 `.env`、最终 `[launch.env]` 项、调用进程继承值；被 `.env` 覆盖的同名 `agent_key` 不检查取值授权、不调用密码本。受管适配器核定的内部变量沿用原有机制。
+
+`acm preview --json` 使用相同的选择规则。`selection.envs` 按层列出名称和来源 `cli`、`dotenv` 或 `process`，`selection.dotenvPath` 给出文件绝对路径或 `null`，`selection.conflicts` 列出合并中被覆盖的项及其前后来源。启动变量预览只显示名称和来源类型，ACM 的诊断、错误和预览不显示变量值。
 
 ## 分发与撤回
 
