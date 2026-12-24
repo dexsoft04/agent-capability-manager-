@@ -358,6 +358,35 @@ test('default ACM HOME can link only to its pinned root and CLI install/remove i
   assert.equal(fs.readFileSync(command.path, 'utf8'), 'unrelated');
 });
 
+test('verified direct Linux Skill aliases retain their standard discovery placement', { skip: process.platform !== 'linux' }, t => {
+  const f = fixture(t);
+  const logical = f.abs('home/.agents/skills/alpha');
+  const canonical = f.put('library/approved/alpha/SKILL.md', fs.readFileSync(path.join(logical, 'SKILL.md')));
+  const unmanaged = f.put('library/external/beta/SKILL.md', fs.readFileSync(f.abs('home/.agents/skills/beta/SKILL.md')));
+  f.device.roots['skills-personal'] = f.abs('library/approved');
+  f.saveDevice();
+  fs.renameSync(logical, f.abs('library/unused-alpha'));
+  fs.renameSync(f.abs('home/.agents/skills/beta'), f.abs('library/unused-beta'));
+  fs.symlinkSync(path.dirname(canonical), logical);
+  fs.symlinkSync(path.dirname(unmanaged), f.abs('home/.agents/skills/beta'));
+  const selection = () => ok(f.invoke('preview', '--engine', 'codex')).native.selection.skills;
+  assert.deepEqual(selection().map(({ placement }) => placement), ['standard-user', 'standard-user']);
+
+  // A link through a second alias may reach the same file but is not a direct standard entry.
+  fs.unlinkSync(logical);
+  const indirect = f.abs('library/alpha-alias');
+  fs.symlinkSync(path.dirname(canonical), indirect);
+  fs.symlinkSync(indirect, logical);
+  assert.equal(selection().find(({ id }) => id === 'alpha').placement, undefined);
+
+  fs.unlinkSync(logical);
+  const other = f.put('library/elsewhere/alpha/SKILL.md', fs.readFileSync(canonical));
+  fs.symlinkSync(path.dirname(other), logical);
+  const mismatch = f.invoke('preview', '--engine', 'codex');
+  assert.equal(mismatch.status, 2);
+  assert.ok(JSON.parse(mismatch.stdout).issues.some(issue => issue.includes('可信技能库原件不一致')));
+});
+
 test('third-party installation and profile selection do not widen native discovery', unix, t => {
   const f = fixture(t);
   const root = f.abs('library/third-party');
@@ -538,6 +567,33 @@ test('installed direct role links retain their identity and reject other destina
   fs.unlinkSync(role);
   fs.symlinkSync(f.put('elsewhere/fixture.toml', fs.readFileSync(source)), role);
   assert.equal(f.invoke(...args).status, 2);
+});
+
+test('project-native roles stay native and cannot be overwritten by ACM', { skip: process.platform !== "linux" }, t => {
+  const f = fixture(t);
+  const args = ['preview', '--engine', 'codex', '--env', 'sample'];
+  const other = f.put('work/.codex/agents/other.toml', 'name="unselected-role"\n');
+  fs.chmodSync(other, 0o664);
+  assert.equal(ok(f.invoke(...args)).native.selection.subagents[0].status, 'native-definition-matched');
+
+  const native = f.abs('native/agents/fixture.toml');
+  const local = f.put('work/roles/local.toml', fs.readFileSync(native));
+  fs.symlinkSync('../../roles/local.toml', f.abs('work/.codex/agents/different-filename.toml'));
+  assert.equal(ok(f.invoke(...args)).native.selection.subagents[0].status, 'native-project-role-preserved');
+
+  fs.writeFileSync(local, fs.readFileSync(native, 'utf8').replace('Fixture.', 'Project instruction.'));
+  const conflict = f.invoke(...args);
+  assert.equal(conflict.status, 2);
+  assert.match(JSON.parse(conflict.stdout).issues.join(' '), /Codex 项目原生角色同名/);
+
+  fs.writeFileSync(local, fs.readFileSync(native));
+  f.put('library/agents/fixture.toml', fs.readFileSync(native));
+  f.device.roots.subagents = f.abs('library/agents');
+  f.saveDevice();
+  fs.unlinkSync(native);
+  const projection = f.invoke(...args);
+  assert.equal(projection.status, 2);
+  assert.match(JSON.parse(projection.stdout).issues.join(' '), /Codex 项目原生角色同名/);
 });
 
 test('native nested roles conflict even when two entries point to the same installed file', unix, t => {
