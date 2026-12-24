@@ -19,7 +19,24 @@ function isWithin(root, target) {
   return relative && !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep);
 }
 
-export function windowsNpmEntry(root, engine) {
+function codex180Binary(modules, directory, info) {
+  const dependency = '@openai/codex-win32-x64';
+  const version = '0.180.0-win32-x64';
+  if (info.optionalDependencies?.[dependency] !== `npm:@openai/codex@${version}`) return;
+  const expected = 'vendor/x86_64-pc-windows-msvc/bin/codex.exe';
+  for (const base of [path.join(directory, 'node_modules'), modules]) {
+    const platformPackage = path.join(base, dependency);
+    const manifest = readSmallFile(path.join(platformPackage, 'package.json'), 256 * 1024);
+    if (!manifest) continue;
+    const meta = JSON.parse(manifest);
+    if (meta.name !== '@openai/codex' || meta.version !== version) continue;
+    const binary = path.join(platformPackage, expected);
+    if (fs.realpathSync(platformPackage) === platformPackage && fs.realpathSync(binary) === binary &&
+        fs.statSync(binary).isFile()) return { file: binary, prefix: [] };
+  }
+}
+
+export function windowsNpmEntry(root, engine, { nativeCodex = false } = {}) {
   if (!Object.hasOwn(packages, engine)) return {};
   const packageName = packages[engine];
   const modules = path.basename(root).toLowerCase() === '.bin' ? path.dirname(root) : path.join(root, 'node_modules');
@@ -56,6 +73,10 @@ export function windowsNpmEntry(root, engine) {
     if (!isWithin(fs.realpathSync(directory), actual) || !fs.statSync(actual).isFile() ||
         path.extname(bin).toLowerCase() !== path.extname(actual).toLowerCase()) {
       return { issue: 'The npm bin entry is not a regular EXE or Node entry inside its package.' };
+    }
+    if (nativeCodex && engine === 'codex' && info.version === '0.180.0' && /\.[cm]?js$/i.test(bin)) {
+      const candidate = codex180Binary(modules, directory, info);
+      return candidate ? { candidate } : { issue: 'The matching Codex 0.180.0 Windows x64 native package is required.' };
     }
     return { candidate: /\.exe$/i.test(bin) ? { file: actual, prefix: [] } : { file: process.execPath, prefix: [actual] } };
   } catch {

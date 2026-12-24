@@ -99,25 +99,40 @@ function checkRelease(dir, release) {
 
 async function main() {
   const [action = 'install', selected, ...extra] = process.argv.slice(2);
-  requireThat(!extra.length && ['install', 'status', 'rollback', 'deactivate'].includes(action) &&
-    (action === 'rollback' ? revisionPattern.test(selected ?? '') : selected === undefined),
-  'Usage: install [install | status | rollback FULL_REVISION | deactivate]');
+  const actions = ['install', 'update', 'status', 'rollback', 'deactivate', ...(windows ? ['clean'] : [])];
+  const usage = `Usage: install [${actions.map(name => name === 'rollback' ? 'rollback FULL_REVISION' : name).join(' | ')}]`;
+  if ((action === '--help' || action === '-h') && selected === undefined) {
+    return console.log(JSON.stringify({ usage, install: 'Creates the dedicated user program root, release, entry and current pointer.',
+      update: 'Adds a version and updates current in the same program root.', rollback: 'Updates current only.',
+      ...(windows && { clean: 'Removes the dedicated program root after active program instances exit.' }),
+      root: windows ? '%LOCALAPPDATA%\\acm-program' : 'See the platform program root in the package guide.',
+      entry: windows ? 'bin\\acm.exe' : 'bin/acm', revisions: 'releases/<revision>', pointer: 'current' }, null, 2));
+  }
+  requireThat(!extra.length && actions.includes(action) &&
+    (action === 'rollback' ? revisionPattern.test(selected ?? '') : selected === undefined), usage);
   const { parents, root } = installLocation();
   const current = path.join(root, 'current');
   const releases = path.join(root, 'releases');
   const bin = path.join(root, 'bin');
   const entry = path.join(bin, launcher);
   const marker = path.join(root, 'format');
+  const installing = action === 'install' || action === 'update';
+  const written = [], removed = [];
   let release;
-  if (action === 'install') {
+  if (installing) {
     const source = path.join(bundle, 'program');
     release = metadata(source);
     validateProgram(source, release.files);
     await checkRuntime(release);
-    for (const dir of parents) ensureDirectory(dir);
+    for (const dir of parents) {
+      if (missing(dir)) written.push(dir);
+      ensureDirectory(dir);
+    }
     if (missing(root)) {
+      requireThat(action !== 'update', 'There is no ACM program installation to update.');
       fs.mkdirSync(root, { mode: 0o700 });
       fs.writeFileSync(marker, 'acm-program-v1\n', { flag: 'wx', mode: 0o600 });
+      written.push(root, marker);
     }
   }
   const report = (active, previous) => {
@@ -126,8 +141,9 @@ async function main() {
       trustedDirectory(releases);
       installed = fs.readdirSync(releases).filter(name => revisionPattern.test(name)).sort();
     }
-    console.log(JSON.stringify({ active, previous, entry, releases: installed }, null, 2));
+    console.log(JSON.stringify({ action, active, previous, entry, releases: installed, written, removed }, null, 2));
   };
+  if (action === 'clean') return cleanProgram(root, report, removed);
   if (missing(root)) {
     requireThat(action !== 'rollback', 'There is no installed ACM release.');
     return report(null);
@@ -151,9 +167,13 @@ async function main() {
   try {
     const previous = activeRevision();
     if (action === 'deactivate') {
-      if (previous) fs.unlinkSync(current);
+      if (previous) {
+        fs.unlinkSync(current);
+        removed.push(current);
+      }
       return report(null, previous);
     }
+    for (const dir of [releases, bin]) if (missing(dir)) written.push(dir);
     ensureDirectory(releases);
     ensureDirectory(bin);
     const target = path.join(releases, release?.revision ?? selected);
@@ -165,13 +185,14 @@ async function main() {
       requireThat(fs.lstatSync(entry).isFile() && digest(entry) === launcherDigest,
         'Existing launcher differs. It has been preserved.');
     }
-    if (action === 'install') {
+    if (installing) {
       if (missing(target)) {
         stage = fs.mkdtempSync(path.join(releases, '.stage-'));
         fs.cpSync(path.join(bundle, 'program'), stage, { recursive: true, force: false, errorOnExist: true });
         checkRelease(stage, release);
         fs.renameSync(stage, target);
         stage = undefined;
+        written.push(target, ...fs.readdirSync(target, { recursive: true }).map(file => path.join(target, file)));
       } else {
         checkRelease(target, release);
       }
@@ -181,6 +202,7 @@ async function main() {
         requireThat(digest(pendingEntry) === launcherDigest, 'Package launcher changed during installation.');
         if (!windows) fs.chmodSync(pendingEntry, 0o755);
         fs.linkSync(pendingEntry, entry);
+        written.push(entry);
       }
     } else {
       requireThat(!missing(target), 'Requested rollback revision is not installed.');
@@ -197,6 +219,7 @@ async function main() {
       fs.writeFileSync(pending, active + '\n', { flag: 'wx', mode: 0o600 });
       fs.renameSync(pending, current);
       pending = undefined;
+      written.push(current);
     }
     report(active, previous);
   } finally {
@@ -207,9 +230,72 @@ async function main() {
   }
 }
 
+function cleanProgram(root, report, removed) {
+  const detached = root + '.cleanup';
+  const marker = location => path.join(location, 'format');
+  const verifyOwnership = location => {
+    trustedDirectory(location);
+    requireThat(readFile(marker(location)) === 'acm-program-v1\n', 'The ACM program directory belongs to another installer.');
+  };
+  requireThat(missing(detached), `An earlier cleanup is pending at ${detached}; inspect that program directory before retrying.`);
+  if (missing(root)) return report(null);
+  verifyOwnership(root);
+  const lock = path.join(root, '.install-lock');
+  const barrier = path.join(root, '.cleanup-lock');
+  fs.mkdirSync(lock);
+  let guarded = false, moved = false;
+  try {
+    fs.mkdirSync(barrier);
+    guarded = true;
+    const files = fs.readdirSync(root);
+    for (const file of files) {
+      if (['format', 'current', 'bin', 'releases', '.install-lock', '.cleanup-lock'].includes(file)) continue;
+      const running = /^\.running-(\d+)-\d+$/.exec(file);
+      requireThat(running && fs.lstatSync(path.join(root, file)).isFile(), `Unexpected entry in the ACM program directory: ${file}`);
+      let active = true;
+      try { process.kill(Number(running[1]), 0); } catch (error) { if (error.code === 'ESRCH') active = false; }
+      requireThat(!active, 'ACM program instances are still running. Retry cleanup after they exit.');
+    }
+    const bin = path.join(root, 'bin');
+    if (!missing(bin)) {
+      trustedDirectory(bin);
+      const entries = fs.readdirSync(bin);
+      requireThat(!entries.length || entries.length === 1 && entries[0] === launcher &&
+        fs.lstatSync(path.join(bin, launcher)).isFile() && digest(path.join(bin, launcher)) === digest(path.join(bundle, launcher)),
+      'The ACM launcher is not owned by this installer.');
+    }
+    const releases = path.join(root, 'releases');
+    if (!missing(releases)) {
+      trustedDirectory(releases);
+      for (const revision of fs.readdirSync(releases)) {
+        requireThat(revisionPattern.test(revision), 'An unknown entry exists in the ACM release directory.');
+        const release = path.join(releases, revision);
+        trustedDirectory(release);
+        const manifest = metadata(release);
+        requireThat(manifest.revision === revision, 'The ACM release directory has an inconsistent identity.');
+        validateProgram(release, manifest.files);
+      }
+    }
+    const pointer = path.join(root, 'current');
+    const previous = missing(pointer) ? null : readFile(pointer).trim();
+    requireThat(previous === null || revisionPattern.test(previous), 'The active ACM revision is invalid.');
+    const paths = fs.readdirSync(root, { recursive: true }).filter(file => !['.install-lock', '.cleanup-lock'].includes(file));
+    fs.renameSync(root, detached);
+    moved = true;
+    fs.rmSync(detached, { recursive: true });
+    removed.push(root, ...paths.map(file => path.join(root, file)));
+    return report(null, previous);
+  } finally {
+    if (!moved) {
+      if (guarded) fs.rmdirSync(barrier);
+      fs.rmdirSync(lock);
+    }
+  }
+}
+
 try {
   await main();
 } catch (error) {
-  console.error('ACM program install: ' + error.message);
+  console.error(JSON.stringify({ error: { message: error.message } }));
   process.exitCode = 2;
 }

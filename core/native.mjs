@@ -125,6 +125,20 @@ function implicitCodex(skill) {
   return implicit;
 }
 const explicitCodex = (skill) => implicitCodex(skill) === false;
+export function inspectNativeProjectPolicy(file) {
+  const entry = stat(file, false);
+  stop(entry?.isFile() && entry.nlink === 1 && entry.size <= 512 * 1024 &&
+    path.relative(file, real(file) ?? '') === '', 'Codex project policy must be a regular file at its native location.');
+  const result = spawnSync(pythonCommand(), ['-IBS', metadataScript, file, 'project-native-policy'], {
+    cwd: path.parse(process.execPath).root, windowsHide: true, encoding: 'utf8', timeout: 3000, maxBuffer: 4096,
+    env: windows ? { SystemRoot: process.env.SystemRoot, PATH: process.env.PATH } : { PATH: '/usr/bin:/bin' },
+  });
+  stop(result.status === 0, 'Codex project policy contains settings beyond native approval, sandbox or notifications.');
+  const { sha256 } = JSON.parse(result.stdout);
+  stop(/^[0-9a-f]{64}$/.test(sha256), 'Codex project policy identity is unavailable.');
+  return { path: file, sha256, status: 'native-policy-retained' };
+}
+
 function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, contract, contractSourceOf, skillRows = [], assemblyOptions, ambient) {
   // Codex on Windows uses the account profile even with a process-local USERPROFILE.
   const account = windows ? os.userInfo().homedir : home;
@@ -145,9 +159,13 @@ function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, c
   const layers = [...admin, ...dirs.map((dir) => path.join(dir, '.codex/config.toml')).filter((file) => file !== config)];
   const assembly = assemblyOptions?.assembly;
   if (hasAssemblyRequests(assembly)) {
+    const projectPolicy = [];
     stop([...layers, path.join(root, 'requirements.toml')].every(file => {
       addStamp(file);
-      return !stat(file, false);
+      if (!stat(file, false)) return true;
+      if (!assemblyOptions.win32Daily || admin.includes(file) || file === path.join(root, 'requirements.toml')) return false;
+      projectPolicy.push(inspectNativeProjectPolicy(file));
+      return true;
     }), 'Codex 另有未纳入核对的策略层');
     const repositories = dirs.flatMap(dir => {
       const file = path.join(dir, '.git');
@@ -159,6 +177,7 @@ function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, c
     let primary;
     let outsidePrimary = () => true;
     if (repositories.some(repo => repo.linked)) {
+      stop(!assemblyOptions.win32Daily, 'Linked worktree discovery is outside the verified Windows Codex contract.');
       stop(repositories.length === 1, 'Codex 同时发现多个 Git 根');
       primary = linkedWorktreeBoundary(dirs[0], repositories.map(repo => repo.file), ambient, addStamp);
       outsidePrimary = file => {
@@ -232,16 +251,22 @@ function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, c
       if (mode === 'disabled') {
         stop(!matching.some(row => row.enabled), 'Skill 有原生启用规则，不能安全覆盖');
         if (!disabled) delta.push(skill.file);
-        return { status: disabled ? 'native-disabled' : 'session-disabled', ...(asset && { asset: asset.kind }) };
+        return { status: disabled ? 'native-disabled' : 'session-disabled', ...(asset && { asset: asset.kind }),
+          ...(windows && { nativePath: skill.file }) };
       }
       stop(!matching.some(row => !row.enabled), 'Skill 被原生禁用，不重新启用');
       stop(explicitCodex(skill) === (mode === 'explicit'), 'Skill 原生调用方式与请求不一致');
       const standardRoot = path.join(account, '.agents/skills');
       const directory = path.dirname(skill.file);
+      const verifiedWin32 = assemblyOptions.win32Daily &&
+        (skill.canonical === skill.file || Boolean(asset && asset.file === skill.canonical &&
+          assemblyOptions.approveSkillLink(path.dirname(path.dirname(skill.canonical)), path.dirname(directory), directory)));
       const standard = directory === path.join(standardRoot, id) &&
         (skill.canonical === skill.file || (process.platform === 'linux' && stat(directory, false)?.isSymbolicLink() &&
-          assemblyOptions.approveSkillLink(path.dirname(path.dirname(skill.canonical)), standardRoot, directory)));
-      return { status: 'native-skill-matched', ...(standard && { placement: 'standard-user' }), ...(asset && { asset: asset.kind }) };
+          assemblyOptions.approveSkillLink(path.dirname(path.dirname(skill.canonical)), standardRoot, directory))) ||
+        verifiedWin32;
+      return { status: 'native-skill-matched', ...(standard && { placement: 'standard-user' }), ...(asset && { asset: asset.kind }),
+        ...(windows && { nativePath: skill.file }) };
     };
     const selected = inspectCodexSelection(assembly, { ...assemblyOptions, root, dirs, config, named, addStamp, skills,
       trust, trustDirectory: trustPaths(assemblyOptions.trustDirectory), trustExecutable: trustPaths(assemblyOptions.trustExecutable) });
@@ -252,6 +277,7 @@ function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, c
       args.push('-c', override);
     }
     return { args, selection: selected.results, selectionIssues: selected.issues, sourceDigests: selected.fingerprints,
+      ...(projectPolicy.length && { projectPolicy }),
       ...(primary && { linkedWorktree: { primary, status: 'verified-no-extra-project-sources' } }) };
   }
   if (items.length || guidance || contract || skillRows.length) {

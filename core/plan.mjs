@@ -189,6 +189,8 @@ function workspaceAlias(device, cwd) {
 // Include the enclosing Git checkout for registered subdirectories/worktrees. No Git commands
 // or project configuration are evaluated. Trust the explicitly supplied files, not the launch cwd.
 const workspaceTrustRoot = Symbol('workspaceTrustRoot');
+const win32DailyScope = Symbol('win32DailyScope');
+export function withWin32DailyScope(device) { return { ...device, [win32DailyScope]: true }; }
 export function withWorkspaceTrust(device, { engine, workspace }) {
   if (!['codex', 'pi', 'claude'].includes(engine)) return device;
   const cwd = canonicalDirectory(workspace, '工作区');
@@ -589,6 +591,7 @@ export function prepare(policy, device, context, { ambient, home, configRoot, co
     return file;
   };
   const assemblyOptions = selection.assembly ? { assembly: selection.assembly, ...assemblyAssets(device),
+    win32Daily: device[win32DailyScope] === true,
     configurationSources: [...configurationSources, ...Object.values(device.roots ?? {}), ...(configRoot ? [configRoot] : [])],
     approveSkillLink: (root, directory, candidate) => approvedSkillLink(device, root, directory, candidate),
     trustDirectory: dir => requireTrustedPath(device, true, dir),
@@ -650,7 +653,10 @@ export function doctor(policy, device, context, options) {
   const { view } = prepare(policy, device, context, options);
   let engine;
   try {
-    const { version, expected, compatible } = probeVersion(device, context.engine, { ...options, check: (...files) => requireExecutableOutsideWorkspace(device, ...files) });
+    const { version, expected, compatible } = probeVersion(device, context.engine, {
+      ...options, nativeCodex: process.platform === 'win32' && context.engine === 'codex',
+      check: (...files) => requireExecutableOutsideWorkspace(device, ...files),
+    });
     engine = { version, expected, compatible };
     if (!compatible) view.issues.push(`当前版本 ${version} 未验证；预期 ${expected}`);
   } catch (error) {

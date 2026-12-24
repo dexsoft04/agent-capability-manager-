@@ -3,11 +3,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { AcmError, defaultDevicePath, defaultPolicyPath, engines, hasCommonPolicy, isId, readUserConfig, requireThat, resolveSelection, validateDevice } from '../core/config.mjs';
 import { codexProfileOption, isCodexProfile } from '../core/adapters.mjs';
-import { compare, doctor, linkSkill, prepare, requireTrustedConfiguration, skillDestination, withWorkspaceTrust } from '../core/plan.mjs';
+import { compare, doctor, linkSkill, prepare, requireTrustedConfiguration, skillDestination, withWin32DailyScope, withWorkspaceTrust } from '../core/plan.mjs';
 import { distribute } from '../core/distribution.mjs';
 import { portable } from '../core/portable.mjs';
 import { codexProjectionIssue, run } from '../core/run.mjs';
 import { dailyPlan, probeDaily, runDaily } from '../core/daily-native.mjs';
+import { probeWindowsDaily, runWindowsDaily, windowsDailyPlan } from '../core/win32-daily.mjs';
 import { SessionStore } from '../core/store.mjs';
 import { assembleCodex } from '../core/codex-assembly.mjs';
 import { hasAssemblyRequests, mergeAssembly } from '../core/assembly.mjs';
@@ -364,7 +365,15 @@ async function main() {
   requireThat(opts.engine && (hasDevice || policy.version === 2), '装配/运行需要 --engine 和可信设备 TOML', 'DEVICE_REQUIRED');
   const trustDevice = input => policy.version === 2 ? withWorkspaceTrust(input, context) : input;
   const localDevice = deviceInput ?? engineDevice ?? (hasDevice ? readLaunchDevice(devicePath, 'DEVICE_REQUIRED') : undefined);
-  const device = trustDevice(validateDevice(localDevice ?? { version: 1, platform: process.platform }, policy, { platform: process.platform }));
+  const win32Daily = process.platform === 'win32' && process.arch === 'x64' &&
+    policy.version === 2 && profile === 'mcbeam' && localDevice?.policyRoot &&
+    path.relative(localDevice.policyRoot, path.dirname(resolvedPolicy)) === '' &&
+    path.relative(policyPath, resolvedPolicy) !== '' &&
+    !process.env.ACM_CONFIG_DIR && !process.env.ACM_DEVICE_FILE && !process.env.XDG_CONFIG_HOME &&
+    (standardEntry || (['preview', 'doctor'].includes(action) &&
+      Object.keys(opts).every(key => ['engine', 'acm-profile'].includes(key))));
+  const scopedDevice = trustDevice(validateDevice(localDevice ?? { version: 1, platform: process.platform }, policy, { platform: process.platform }));
+  const device = win32Daily ? withWin32DailyScope(scopedDevice) : scopedDevice;
   const configRoot = path.dirname(resolvedPolicy);
   const configurationSources = [...(commonPresent ? [policyPath] : []), ...(localDevice ? [devicePath] : []), ...profileFiles];
   requireTrustedConfiguration(device, ...configurationSources);
@@ -386,6 +395,16 @@ async function main() {
     if (view.issues?.length) process.exitCode = 2;
     return output({ ...view, ...variableView });
   }
+  if (win32Daily && dailyEngine && ['preview', 'doctor'].includes(action)) {
+    const { view } = windowsDailyPlan(policy, device, context);
+    if (action === 'doctor') {
+      const { version, compatible } = probeWindowsDaily(device, context.engine, ambient);
+      view.installed = { version, compatible };
+      if (!compatible) process.exitCode = 2;
+    }
+    if (view.issues.length) process.exitCode = 2;
+    return output({ ...view, ...variableView });
+  }
   if (action === 'run') {
     const checkConfiguration = () => {
       const next = readLaunchPolicy(profile, policyPath, loadOptions);
@@ -398,6 +417,10 @@ async function main() {
     };
     if (dailyLaunch && policy.version === 2) {
       process.exitCode = await runDaily(policy, device, context, agentArgv, checkConfiguration, ambient, launchEnvironment);
+      return;
+    }
+    if (win32Daily && dailyEngine && standardEntry) {
+      process.exitCode = await runWindowsDaily(policy, device, context, agentArgv, checkConfiguration, ambient, launchEnvironment);
       return;
     }
     process.exitCode = await run(policy, device, context, { auth: opts.auth, native: opts.native, expect: opts.expect, allowLimited: opts['allow-limited'],

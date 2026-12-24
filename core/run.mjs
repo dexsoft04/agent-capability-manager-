@@ -4,6 +4,7 @@ import { contamination, engineArgs, engineEnvironment, inspectAgentArgs, probeVe
 import { prepare, requireExecutableOutsideWorkspace, workspaceForSelection } from './plan.mjs';
 import { nativeLaunchArgs } from './native.mjs';
 import { SessionStore } from './store.mjs';
+import { verifyWin32CodexCatalog } from './codex-win32-catalog.mjs';
 
 export function codexProjectionIssue(assembly, selection, version) {
   if (!assembly) return;
@@ -15,8 +16,11 @@ export function codexProjectionIssue(assembly, selection, version) {
     row.id === id && row.mode === mode && row.status === 'native-skill-matched' && row.placement === 'standard-user'))) {
     return 'Only an already discovered standard user Skill with matching native invocation policy can be reused.';
   }
-  if (skills.length && (process.platform !== 'linux' || version && !['0.179.0', '0.180.0'].includes(version))) {
-    return 'Embedded reuse of standard user Skills has only been verified for Codex 0.179.0 and 0.180.0 on Linux.';
+  const linux = process.platform === 'linux' && (!version || ['0.179.0', '0.180.0'].includes(version));
+  const windows = process.platform === 'win32' && process.arch === 'x64' && (!version || version === '0.180.0') &&
+    skills.every(({ id }) => selection?.skills?.some(row => row.id === id && row.nativePath));
+  if (skills.length && !linux && !windows) {
+    return 'Native Skill reuse requires a verified engine version and discovery contract for this platform.';
   }
   if (/(?:^|\/)AGENTS\.(?!override\.md$)[^/]+\.md$/.test(assembly.rules?.file ?? '')) {
     return 'Codex session-scoped environment rule projection has not been verified.';
@@ -66,7 +70,8 @@ export async function run(policy, device, context, { expect, auth = false, nativ
   requireThat(allowLimited || !plan.view.limitations.length, `请先阅读 doctor 中的限制，再显式使用 --allow-limited：${plan.view.limitations.join('；')}`, 'LIMITED');
   requireThat(engine !== 'dsh' || prompt !== undefined, 'dsh 首期仅支持 headless，请在 -- 后提供单个 prompt', 'PROMPT_REQUIRED');
   engineArgs('', engine, plan.view.items, prompt); // Validate before executing even --version.
-  const spec = probeVersion(device, engine, { ambient, check: (...files) => requireExecutableOutsideWorkspace(device, ...files) });
+  const spec = probeVersion(device, engine, { ambient, nativeCodex: process.platform === 'win32' && engine === 'codex',
+    check: (...files) => requireExecutableOutsideWorkspace(device, ...files) });
   requireThat(spec.compatible, `引擎版本 ${spec.version} 未验证（预期 ${spec.expected}）`, 'ENGINE_VERSION');
   const verifiedProjection = codexProjectionIssue(codexAssembly, plan.view.native?.selection, spec.version);
   requireThat(!verifiedProjection, verifiedProjection, 'SESSION_PROJECTION_UNVERIFIED');
@@ -83,6 +88,12 @@ export async function run(policy, device, context, { expect, auth = false, nativ
       const final = prepare(policy, device, context, prepareOptions);
       requireThat(!final.view.issues.length && final.view.digest === plan.view.digest,
         '启动前原生计划或发现源已改变；未运行引擎', 'DISCOVERY_DRIFT');
+      if (engine === 'codex' && process.platform === 'win32' && spec.version === '0.180.0') {
+        await verifyWin32CodexCatalog(spec, final, nativeLaunchArgs(session.directory, final), ambient);
+        checkConfiguration?.();
+        requireThat(prepare(policy, device, context, prepareOptions).view.digest === final.view.digest,
+          'The native Codex plan changed during catalog verification.', 'DISCOVERY_DRIFT');
+      }
       return await processExit(spec, nativeLaunchArgs(session.directory, final, prompt, agentArgv), {
         cwd, env: launchEnvironment({ ...ambient, ...final.native.envOverrides }),
       });

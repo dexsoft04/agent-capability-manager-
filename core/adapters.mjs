@@ -7,7 +7,7 @@ import { windowsNpmEntry } from './windows-npm.mjs';
 
 // Pin native versions by host. Test macOS candidates in the native CI matrix.
 function codexVersions(platform) {
-  if (platform === 'win32') return ['0.179.0', '0.177.4'];
+  if (platform === 'win32') return ['0.180.0', '0.179.0', '0.177.4'];
   if (platform === 'darwin') return ['0.178.0', '0.179.0'];
   return platform === 'linux' ? ['0.178.0', '0.179.0', '0.180.0'] : ['0.178.0'];
 }
@@ -130,7 +130,7 @@ export function inspectAgentArgs(context, args) {
   return { context: { ...context, codexProfile: profile }, argv: args };
 }
 
-export function executable(device, engine, ambient = process.env) {
+export function executable(device, engine, ambient = process.env, { nativeCodex = false } = {}) {
   const options = device.engines?.[engine] ?? {};
   const windows = process.platform === 'win32';
   const pathKey = windows ? Object.keys(ambient).find(key => key.toUpperCase() === 'PATH') : 'PATH';
@@ -150,7 +150,7 @@ export function executable(device, engine, ambient = process.env) {
     const roots = directories.filter(dir => isLocalPath(dir, 'win32'));
     if (isLocalPath(appData, 'win32')) roots.push(path.join(appData, 'npm'));
     for (const root of new Set(roots)) {
-      const { candidate, issue } = windowsNpmEntry(root, engine);
+      const { candidate, issue } = windowsNpmEntry(root, engine, { nativeCodex: nativeCodex && process.arch === 'x64' });
       if (candidate) yield candidate;
       npmIssue ??= issue;
     }
@@ -193,8 +193,8 @@ export function verifiedVersions(engine, platform = process.platform) {
   return [adapters[engine].version];
 }
 
-export function probeVersion(device, engine, { ambient = process.env, temp = os.tmpdir(), check } = {}) {
-  const spec = executable(device, engine, ambient);
+export function probeVersion(device, engine, { ambient = process.env, temp = os.tmpdir(), check, nativeCodex } = {}) {
+  const spec = executable(device, engine, ambient, { nativeCodex });
   check?.(spec.file, ...spec.prefix);
   const session = fs.mkdtempSync(path.join(fs.realpathSync(temp), 'acm-version-'));
   try {

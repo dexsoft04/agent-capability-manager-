@@ -20,6 +20,25 @@ func run(args []string) (int, error) {
 		return 2, err
 	}
 	root := filepath.Dir(filepath.Dir(self))
+	short := filepath.Join(os.Getenv("USERPROFILE"), ".local", "bin", "acm.exe")
+	if filepath.IsAbs(short) && strings.EqualFold(self, short) {
+		local := os.Getenv("LOCALAPPDATA")
+		if !filepath.IsAbs(local) {
+			return 2, errors.New("A local Windows application data directory is required")
+		}
+		root = filepath.Join(local, "acm-program")
+	}
+	inUse, err := os.CreateTemp(root, fmt.Sprintf(".running-%d-", os.Getpid()))
+	if err != nil {
+		return 2, errors.New("Cannot open the ACM program directory")
+	}
+	defer os.Remove(inUse.Name())
+	if err := inUse.Close(); err != nil {
+		return 2, err
+	}
+	if _, err := os.Lstat(filepath.Join(root, ".cleanup-lock")); !errors.Is(err, os.ErrNotExist) {
+		return 2, errors.New("ACM program cleanup is in progress")
+	}
 	revision, err := os.ReadFile(filepath.Join(root, "current"))
 	if errors.Is(err, os.ErrNotExist) {
 		return 2, errors.New("ACM is inactive. Run the package installer to activate a release")
