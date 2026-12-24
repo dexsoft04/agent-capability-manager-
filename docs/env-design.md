@@ -36,7 +36,18 @@ Orca 1.4.321 的 Codex Chat 在工作区 cwd 中启动 stdio `app-server`，用 
 
 Pi Chat 传递 `--mode rpc`，按会话附加模型、思考等级、指令、Skill、工具范围、扩展或恢复参数。ACM 核对 Orca 1.4.321 的两种后台扩展，使用已核对内容的会话副本，保留 Pi 的原生发现与标准输入输出。别的扩展或会话恢复如改变必需绑定，会在 preview 和启动时给出原因。Claude Code 的 Linux 会话适配接受 2.1.358、2.1.357 和 2.1.356。DeepSeek Harness 0.3.0-rc.4 自带 `dsh`，直接启动经普通程序路由，`dsh --profile acp` 由 Orca 的 Chat 固定调用。Linux 上通过 ACM 启动时，在 Orca Settings → Agents 的 **Command** 栏给 Codex 填 `acm -- codex`，给 Pi 填 `acm -- pi`。可编辑的 Claude 栏可填 `acm -- claude`。原生选项继续放在 **Arguments** 栏。接口依据为 [Orca 原生 Chat](https://github.com/stablyai/orca/blob/v1.4.321/docs/site/content/docs/agents/native-chat.mdx)、[Pi RPC](https://github.com/lhdrc/pi/blob/main/packages/coding-agent/docs/rpc.md)、[Claude Code CLI](https://code.claude.com/docs/en/cli-reference) 和 [Orca 固定 ACP 命令](https://github.com/stablyai/orca/blob/v1.4.321/src/shared/agent-launch/catalog/acp-chat-command-display.ts)。
 
-交互式 TTY 启动只在原生启动前向 stderr 打印一行，例如 `ACM · .env /path/to/.env · env example-dev (来自 .env)`。没有文件时显示「无 .env」。env 来源可为命令行、.env、进程环境或未配置。管道、`app-server`、`-p` / `--print`、`--mode json` / `rpc` 等启动默认静默。可用 `--quiet` 或调用进程的 `ACM_QUIET=1` 关闭提示，用 `ACM_BANNER=1` 强制向 stderr 打印，关闭开关优先。可选能力诊断通过 preview 查看。启动硬错误仍通过 stderr 和退出状态返回。启动摘要只列路径、env 名称与来源。
+**目标行为。** 交互式 TTY 启动在原生程序输出前向 stderr 打印一行。提示以 `▶ ` 开头。已安装程序从同一发行目录的 `release.json` 读取版本，源码运行时从 `package.json` 读取。版本与 `acm --version` 和安装收据的 `version` 一致。多个 env 用逗号连接。
+
+| 情形 | 启动提示 |
+| --- | --- |
+| `.env` 选择 env | `▶ acm(0.1.0) env=example-dev,example-game (/home/you/project/.env)` |
+| `--env` 选择 env，目录中找到 `.env` | `▶ acm(0.1.0) env=example-dev (--env, .env /home/you/project/.env)` |
+| `--env` 选择 env，未找到 `.env` | `▶ acm(0.1.0) env=example-dev (--env)` |
+| 进程的 `ACM_ENVS` 选择 env | `▶ acm(0.1.0) env=example-dev (ACM_ENVS)` |
+| 找到 `.env`，没有选中 env | `▶ acm(0.1.0) env=none` |
+| 没有 `.env`，也没有选中 env | 静默 |
+
+管道、`app-server`、`-p` / `--print`、`--mode json` / `rpc` 等启动默认静默，其中 Codex 的 `-p` 是原生 profile 选项。`--quiet` 或调用进程的 `ACM_QUIET=1` 关闭提示，`ACM_BANNER=1` 可强制显示已有摘要，关闭开关优先。路径控制字符会转义，摘要不输出启动变量值或密钥。可选能力诊断通过 preview 查看。启动硬错误仍通过 stderr 和退出状态返回。
 
 ## 项目 .env 和多 env 合并
 
