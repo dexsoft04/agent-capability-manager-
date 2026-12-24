@@ -1,6 +1,6 @@
 # 历史 Hook 声明与原生门禁
 
-本页记录早期通用 Hook 声明。现行 `SessionStart` 由原生 Agent 在进程启动后按事件和信任执行。ACM 的 [启动变量](env-design.md#启动变量) 在创建进程前装配，并通过授权取值接口处理声明的密钥引用。
+本页记录早期通用 Hook 声明。现行 `SessionStart` 由原生 Agent 在进程启动后按事件和信任执行。ACM 原样传递原生 Hook 参数，包括 Orca 提供的 Codex `-c hooks.state=…`。preview 只标注有原生配置覆盖，Hook 的定义、信任、审批及执行由引擎和用户决定。ACM 的 [启动变量](env-design.md#启动变量) 在创建进程前装配，并通过授权取值接口处理声明的密钥引用。
 
 Hooks 是一类独立能力，不和技能注册目录、任务角色 Instructions 或 Orca 的固定 `agent.launch.before` 适配代码混用。示例来源是 `Hooks/personal/<id>/` 与 `Hooks/third-party/<id>/`，也可登记外部源；注册表用稳定 ID、逻辑根和版本联结来源。第三方原件保持只读；预览中的 `present-unreviewed` 仅表示发现目录，不证明版本内容、签名或审批。首期不读取、拷贝、注册或运行这些目录的脚本。
 

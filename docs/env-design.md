@@ -22,7 +22,7 @@ acm --env network-diagnostics -- codex -p dev
 
 零配置也是正常启动路径。没有 ACM 配置根或公共文件，且未选择 ACM env 时，shell、普通 CLI 和 Codex、Pi、Claude 按原生程序启动，继承调用进程的变量、cwd、信任和参数，并注入找到的 `.env` 变量。此时 ACM 不创建任何配置或样板，也不要求设备文件、原生引擎适配版本或目录授权。命名 ACM env 可独立存在，缺少公共文件时按空公共层合并。已有受管引擎配置继续走其适配器。当前读取的配置损坏、名称不存在或配置源校验失败会报错。
 
-普通 shell 和外部 CLI 共用原生启动路径。目标程序须实际存在并可执行，ACM 按参数数组启动，继承 cwd、标准输入输出、TTY 和退出行为。普通程序只装配声明的启动变量。直用 `codex`、`pi`、`claude` 继续由各自适配器处理能力、原生参数和信任。普通 shell 无引擎 Skill、Hook 或 MCP 投影。其他独立 Codex 入口保留各自的状态根。
+普通 shell 和外部 CLI 共用原生启动路径。目标程序须实际存在并可执行，ACM 按参数数组启动，继承 cwd、标准输入输出、TTY 和退出行为。普通程序只装配声明的启动变量。对 `codex`、`pi`、`claude`，适配器装配 ACM 选中的能力。目标程序收到原样的原生参数，由用户和引擎决定实际加载的配置、工作区、信任、Hooks、审批、沙箱与权限。普通 shell 无引擎 Skill、Hook 或 MCP 投影。其他独立 Codex 入口保留各自的状态根。
 
 通用启动契约覆盖 Linux、macOS 和 Windows 10。Linux 与 macOS 走 POSIX 原生进程替换，Windows 走原生可执行文件与控制台，内建命令由显式指定的 shell 解释。该契约独立于各平台已验的引擎适配。当前 Linux 有实机 PTY 证据，macOS 未有实机结果，Win10 239 的现装短入口对通用 shell 返回 `LAUNCH_SYNTAX`。
 
@@ -32,9 +32,9 @@ Windows 候选对 `codex`、`pi` 和 `claude` 裸名复用各引擎入口解析�
 
 ## Orca 结构化启动
 
-Orca 1.4.321 的 Codex Chat 在工作区 cwd 中启动 stdio `app-server`，用 RPC 选择线程 cwd 和审批。受管的 ACM 入口验证 Linux Codex 0.180.0 的 stdio 路由和 Hook 覆盖，并保留自己的会话参数与原生审批。若 Orca 传入 `-c 'hooks.state={…}'`，ACM 将每个关闭项核对到当前原生 Hook 文件中的 Orca 状态脚本及其原生事件和索引。任意配置覆盖、更改目录、替换 Hook 信任或使用其他传输会被阻断。使用 `acm preview --engine codex -- [原生参数...]` 查看参数门槛。接口依据为 [Codex App Server](https://learn.chatgpt.com/docs/app-server) 和 [Orca 1.4.321 的 Codex 启动实现](https://github.com/stablyai/orca/blob/v1.4.321/src/main/codex/structured/launch/codex-structured-launch-resolution.ts)。
+Orca 1.4.321 的 Codex Chat 启动 stdio `app-server`，用 RPC 选择线程 cwd 和审批。Pi Chat 传递 `--mode rpc`，可附带模型、指令、工具、Skill、扩展与恢复选项。ACM 原样传递 Orca 提供的参数，包含 Codex 的 `-c 'hooks.state={…}'`、传输选项和 Pi 扩展路径。DeepSeek Harness 的 `dsh --profile acp` 通过普通程序路由透传，Orca 的 DeepSeek Chat 使用该固定命令。接口见 [Codex App Server](https://learn.chatgpt.com/docs/app-server)、[Pi RPC](https://github.com/lhdrc/pi/blob/main/packages/coding-agent/docs/rpc.md) 和 [Orca 原生 Chat](https://github.com/stablyai/orca/blob/v1.4.321/docs/site/content/docs/agents/native-chat.mdx)。
 
-Pi Chat 传递 `--mode rpc`，按会话附加模型、思考等级、指令、Skill、工具范围、扩展或恢复参数。ACM 核对 Orca 1.4.321 的两种后台扩展，使用已核对内容的会话副本，保留 Pi 的原生发现与标准输入输出。别的扩展或会话恢复如改变必需绑定，会在 preview 和启动时给出原因。Claude Code 的 Linux 会话适配接受 2.1.358、2.1.357 和 2.1.356。DeepSeek Harness 0.3.0-rc.4 自带 `dsh`，直接启动经普通程序路由，`dsh --profile acp` 由 Orca 的 Chat 固定调用。Linux 上通过 ACM 启动时，在 Orca Settings → Agents 的 **Command** 栏给 Codex 填 `acm -- codex`，给 Pi 填 `acm -- pi`。可编辑的 Claude 栏可填 `acm -- claude`。原生选项继续放在 **Arguments** 栏。接口依据为 [Orca 原生 Chat](https://github.com/stablyai/orca/blob/v1.4.321/docs/site/content/docs/agents/native-chat.mdx)、[Pi RPC](https://github.com/lhdrc/pi/blob/main/packages/coding-agent/docs/rpc.md)、[Claude Code CLI](https://code.claude.com/docs/en/cli-reference) 和 [Orca 固定 ACP 命令](https://github.com/stablyai/orca/blob/v1.4.321/src/shared/agent-launch/catalog/acp-chat-command-display.ts)。
+Linux 上可在 Orca Settings → Agents 的 **Command** 栏使用 `acm -- codex`、`acm -- pi` 或 `acm -- claude`。原生选项继续放在 **Arguments** 栏。ACM 保留协议流，识别结构化模式只用于静默提示。
 
 交互式 TTY 启动在原生程序输出前向 stderr 打印一行。提示以 `▶ ` 开头。已安装程序从同一发行目录的 `release.json` 读取版本，源码运行时从 `package.json` 读取。版本与 `acm --version` 和安装收据的 `version` 一致。多个 env 用逗号连接。
 
@@ -47,7 +47,7 @@ Pi Chat 传递 `--mode rpc`，按会话附加模型、思考等级、指令、Sk
 | 找到 `.env`，没有选中 env | `▶ acm(0.1.0) env=none` |
 | 没有 `.env`，也没有选中 env | 静默 |
 
-管道、`app-server`、`-p` / `--print`、`--mode json` / `rpc` 等启动默认静默，其中 Codex 的 `-p` 是原生 profile 选项。`--quiet` 或调用进程的 `ACM_QUIET=1` 关闭提示，`ACM_BANNER=1` 可强制显示已有摘要，关闭开关优先。路径控制字符会转义，摘要不输出启动变量值或密钥。可选能力诊断通过 preview 查看。启动硬错误仍通过 stderr 和退出状态返回。
+管道、`app-server`、`-p` / `--print`、`--mode json` / `rpc` 等启动默认静默，其中 Codex 的 `-p` 是原生 profile 选项。`--quiet` 或调用进程的 `ACM_QUIET=1` 关闭提示，`ACM_BANNER=1` 可强制显示已有摘要，关闭开关优先。路径控制字符会转义，摘要不输出启动变量值或密钥。带 `--` 的 `acm preview --engine codex -- -p dev --add-dir /path/to/project` 标注结构化模式和识别到的原生加载来源。启动提示也标注这些来源。该标注不作为启动条件。配置覆盖只显示选项名，避免输出覆盖值。ACM 装配错误通过 stderr 和退出状态返回。
 
 ## 项目 .env 和多 env 合并
 
@@ -127,7 +127,7 @@ Linux 从 `~/.local/bin/agent-key` 解析已安装的取值程序，并核验真
 
 Pi 的原生认证或模型配置也可按需调用 `!agent-key`。同一入口的同名变量选用一种取值方式。用户可在原生引擎中分别维护 `SessionStart` 事件、匹配器及 Hook 信任，事件发生在目标进程启动后。
 
-`list` 与 `desc` 查看配置及合并后的选择。`desc`、`check` 和 `preview` 只显示启动变量名与声明类型。`check` 核对可移植资料和本机取钥审批，`preview --engine` 核对适配决策及阻断项，实际加载仍由原生引擎决定。两者均不会向取钥程序索值。缺失公共文件时，`preview` 可展示空公共层。具备受信来源的 v2 能力装配不要求登记当前目录，旧的项目审计接口仍使用其独立的目录授权。
+`list` 与 `desc` 查看配置及合并后的选择。`desc`、`check` 和 `preview` 只显示启动变量名与声明类型。`check` 核对可移植资料和本机取钥审批，`preview --engine` 报告 ACM 装配结果及错误，并可标注 `--` 后的原生参数来源。实际加载由原生引擎决定。两者均不会向取钥程序索值。缺失公共文件时，`preview` 可展示空公共层。具备受信来源的 v2 能力装配不要求登记当前目录，旧的项目审计接口仍使用其独立的目录授权。
 
 ## 帮助、输出与退出码
 
@@ -151,7 +151,7 @@ Pi 的原生认证或模型配置也可按需调用 `!agent-key`。同一入口�
 | `127` | 通用启动找不到目标程序，`PROGRAM_NOT_FOUND`。 |
 | 原生退出码 | 启动成功后透传程序的退出状态；同一数字可能与 ACM 状态重叠。 |
 
-`preview` 可成功生成报告，并用 `launchBlocked` 标明后续启动的独立门槛。脚本作启动判断时应同时检查该字段和退出码。
+`preview` 可成功生成报告，并用 `launchBlocked` 标明 ACM 装配自身的错误。脚本作启动判断时应同时检查该字段和退出码。
 
 同一帮助 schema 版本内保留已公布字段的类型和含义，允许增加字段、命令和错误码。已公布的机器输出字段、错误码及退出码保留含义，兼容别名在此版本继续可用。脚本应容忍新增字段，忽略对象键顺序和格式化空白。
 
@@ -171,4 +171,4 @@ Linux 用户级入口 `f641642aeec3` 验证了空 HOME、空配置目录和缺�
 
 2026-12-23 核对本机 `acm` 链接实际指向的 `local-env-skill-0ce8590b517a`（不是工作树代码），只读 `--help`、入口、v2 TOML 校验与启动调用链。`acm preview --policy "$PWD/examples/minimal/config.toml" --env foo` 静态预览通过；测试未知 `--pre-start` 参数时返回 `LAUNCH_SYNTAX`，没有启动 Agent。已装版本无任意 pre-start 脚本字段或参数：v2 白名单只接受能力配置，启动路径直接用参数数组起原生进程（`shell: false`）；已有环境继承与适配器内部覆盖不是 env 的通用取值/注入。没有运行 Hook、访问密码本、读取凭据值或试跑真实会话。
 
-该安装的帮助提供公共/单 env Codex 入口、`check`、按 TOML 的 `apply`/`remove` 以及 ZIP `export`/整包 `import`/`undo-import`；这是该 Linux 安装的接口证据，不表示所有配置均可启动。已装 `apply` 只从显式给出的来源安装其支持的缺失资产；已装 `export`/`import` 不是从包选装 env。普通入口源码不要求把 cwd 登记给 env，仍校验来源及原生边界；历史专用审计是另一路。多 env 叠加、同一 env 跨引擎等价、Win10 按包选装和通用 KeePassXC 变量注入都不在已核实范围。
+该安装的帮助提供公共/单 env Codex 入口、`check`、按 TOML 的 `apply`/`remove` 以及 ZIP `export`/整包 `import`/`undo-import`；这是该 Linux 安装的接口证据，不表示所有配置均可启动。已装 `apply` 只从显式给出的来源安装其支持的缺失资产；已装 `export`/`import` 不是从包选装 env。普通入口源码不要求把 cwd 登记给 env，仍校验 ACM 装配来源。历史专用审计是另一路。多 env 叠加、同一 env 跨引擎等价、Win10 按包选装和通用 KeePassXC 变量注入都不在已核实范围。

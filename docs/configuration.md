@@ -65,13 +65,13 @@ hooks = "/existing/native-hook-source"
 | 更新同一资产 | 维护其既有原件。ID 和引用路径稳定时无需改 Profile。独立指令新增投影或内容变更需要按原始字节更新设备批准。原生 Hook 定义变化由原生信任机制处理。|
 | 查询技能安装目标 | `acm asset-path --kind third-party --id example-skill` 或 `--kind personal`。响应含 `kind`、`id`、`root`、`destination`、`exists`，查询自身不写文件。|
 
-首个 `--` 后的 `-p dev` 或 `--profile dev` 是原生参数。ACM 名称用 `--env` 选择。配置、审批、加载器、信任绕过、恢复及未知原生选项会被拒绝。受控计划失败时，ACM 退出且不会裸启动。
+首个 `--` 后的程序接收原样的原生参数，包含 `-p dev`、配置覆盖、工作区、审批和恢复选项。ACM 名称由 `--env` 选择。用 `acm preview --engine codex -- -p dev` 查看原生 profile 的来源标注。引擎和用户决定原生配置、信任、Hooks、沙箱和权限。
 
 ### Codex 账号、原生配置与 ACM 能力
 
 调用方用既有原生入口选择账号和状态根。Codex 的 `-p NAME` 选择该状态根内的命名配置。ACM 的 `--env NAME` 选择本次工作的能力，这三种选择各自生效。同名入口、env 或命名配置仍须分别核对。
 
-独立状态根保留各自的登录、会话、记忆与 Hook 信任。换用组合入口前须核对实际账号、状态根、有效配置与原生审批，并在有授权的工作区验证组合启动。
+独立状态根保留各自的登录、会话、记忆与 Hook 信任。原生入口与参数决定实际使用的账号、状态根、有效配置与审批。
 
 现有 Pi、Claude 和 dsh 适配器在标准入口接受一个经过核对的纯位置提示。dsh 仍需要明确接受 headless 限制，例如 `acm --allow-limited -- dsh 'Synthetic prompt'`。
 
@@ -110,7 +110,7 @@ disabled = ["example_gate"]
 
 新增可选 Hook 的会话投影由 Codex 的 SessionFlags 源发现，信任绑定其精确事件、组位置和定义。第一次出现、变化或重排时，受管启动会在原生信任缺失的情况下拒绝。`native.selection.hooks.nativeReview` 标记需审阅的事件和位置。含多个处理器的可选分组和同名定义会拒绝，避免改变信任位置。正常审阅、退出、重新预览和一次性迁出见 [Codex 迁出演练](codex-native-migration.md)。
 
-v2 请求遇到无法核对的系统或项目配置层会阻断。Linux Codex 支持标准 linked worktree，ACM 用注册指针核对装配冲突，由 Codex 保持原生目录信任决策。参见 [会话绑定](native-session-bindings.md)。插件、项目及其他独立发现的能力继续由引擎管理。原生入口参考 [Codex AGENTS.md](https://learn.chatgpt.com/docs/agent-configuration/agents-md)、[Codex 原生 Hook](https://learn.chatgpt.com/docs/hooks)、[Codex 配置参考](https://learn.chatgpt.com/docs/config-file/config-reference)。
+ACM 装配计划按调用目录定位引用和同名资产，Linux Codex 适配支持标准 linked worktree。原生参数仍按原样传给 Codex，由 Codex 解析工作目录、配置层与目录信任。参见 [会话绑定](native-session-bindings.md)。插件、项目及其他独立发现的能力继续由引擎管理。原生入口参考 [Codex AGENTS.md](https://learn.chatgpt.com/docs/agent-configuration/agents-md)、[Codex 原生 Hook](https://learn.chatgpt.com/docs/hooks)、[Codex 配置参考](https://learn.chatgpt.com/docs/config-file/config-reference)。
 
 ## 第三方技能与隔离验证
 

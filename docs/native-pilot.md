@@ -13,7 +13,7 @@ HOME="$F" node bin/acm.mjs preview --policy "$P" --device "$D" \
   --project demogame --engine codex --role reviewer --workspace "$W"
 ```
 
-将角色切换到 `developer` 或改用另一个登记项目/工作区对比。预览不运行引擎；`doctor` 另在临时隔离环境运行版本检查，`apply` 只生成私有投影。运行要另行授权：`run --expect "$DIGEST"` 不附 `--native` 或 `--auth`。只在用户确实要使用独立原生引擎选项时，预览和运行可同时指定 `-p NAME`（或 `--profile NAME`）。它与业务规则分别校验，缺文件或合并冲突不退回默认。未使用 ACM 的 Codex 命令不受影响。
+将角色切换到 `developer` 或改用另一个登记项目/工作区对比。预览不运行引擎；`doctor` 另在临时隔离环境运行版本检查，`apply` 只生成私有投影。运行要另行授权：`run --expect "$DIGEST"` 不附 `--native` 或 `--auth`。旧管理命令可用自身的 `-p NAME`（或 `--profile NAME`）指定装配计划的原生 profile。标准启动 `acm -- codex -p NAME` 由 Codex 解释 profile，preview 在 `--` 后只标注该来源。未使用 ACM 的 Codex 命令不受影响。
 
 ## 旧 Pi、Claude Code 与 dsh 试点
 

@@ -71,7 +71,7 @@ Orca 可为每个引擎固定使用裸名启动命令。项目 `.env` 中的 `AC
 
 Linux 上的 Pi 和 Claude Code 沿用原生配置，并报告 ACM 无法落实的选择。见 [Linux 原生入口](docs/linux-native-launch.md)。
 
-已有授权的 Codex 配置沿用原生 `-p`、项目规则、账号与 Hook 信任。尚未验证的 Skill、Workflow 和环境规则会话投影会阻断启动。见[会话配置](docs/configuration.md)。
+首个 `--` 后的程序接收原样的原生参数。ACM 选择 env、装配所选能力并注入本次进程环境。原生工作区、配置、审批、沙箱、信任及权限由用户和引擎决定。用 `acm preview --engine codex -- -p dev` 查看加载来源标注。见[会话配置](docs/configuration.md)。
 
 共享资产以本机 `07_AI-Assets` 的固定目录为真源。可以把仓库中的最小示例复制到私有临时目录，再比较公共层与命名差异。
 
