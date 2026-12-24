@@ -8,17 +8,19 @@
 
 整包摘要见 [SHA256SUMS](SHA256SUMS)。依赖、解包、安装、更新、回退和清理命令见 [用户级安装指南](../../docs/prebuilt-install.md)。
 
-这三个包由 `main` 的同一个源码提交 `e7630d5b5354e77eab83dbdc64514912f476ef61` 构建。包含 Linux Codex stdio App Server、Pi RPC、Claude Code 2.1.358 及 dsh 原生透传的启动更新。交互启动向 stderr 显示 ACM env 选择，协议启动默认静默。
+这三个包由 `main` 的同一个源码提交 `3ef0a7001c937b884ff6b6e504378d332187734c` 构建。原生参数原样透传。preview 和交互启动提示标注识别到的加载来源，协议启动默认静默。
 
 ```sh
-python3 scripts/build-prebuilt.py e7630d5b5354e77eab83dbdc64514912f476ef61 /path/to/output
+python3 scripts/build-prebuilt.py 3ef0a7001c937b884ff6b6e504378d332187734c /path/to/output
 ```
 
-在 Linux x64 上用 Python 3.14.4、zlib 1.3.1 和 Go 1.26.4 构建两次，三个包和摘要清单逐字节一致。三个包内的程序清单均与上述源码逐文件比对。包内容通过个人账号路径、邮箱和凭据特征检查。
+在 Linux x64 上用 Python 3.14.4、zlib 1.3.1 和 Go 1.26.4 构建两次，三个包和摘要清单逐字节一致。各包内的 38 个程序文件逐一与上述源码提交及包内摘要比对。
 
 ## 验收
 
-**Linux x64。** 本次源码的 `npm test` 共 127 项，122 项通过，5 项跳过。已通过用户级安装器更新现用入口并验证项目及子项目的 dotenv 选择、命令行覆盖、Codex stdio 握手和临时线程、Pi RPC 握手。两种结构化进程的 stderr 都为空，stdout 为各自原生协议记录。
+**Linux x64。** `npm test` 共 127 项，122 项通过，5 项按平台或环境条件跳过。用用户级安装器更新现用入口后，Codex 的 `--yolo` 及 `--no-daemon -C` 均进入交互界面并退出 0。Pi RPC 的 `get_state` 返回成功，Claude Code 的原生帮助与未知选项错误均通过 ACM 返回。preview 标注了 `-p`、`--add-dir` 及配置覆盖。
+
+Orca 的 Codex 和 Pi worker 均通过已更新的 ACM 入口进入结构化模式。Codex worker 完成回报。Pi worker 的模型请求收到提供方用量上限错误，独立的 Pi RPC 实测通过。
 
 历史验收在隔离用户根从 `8e91cb2` 更新到 `5c9fe57`，经用户级入口验证全局帮助、20 个子命令、零配置和错误流。执行了 sh、bash、zsh 和 Codex 0.180.0、Pi 1.11.0、Claude Code 2.1.357 的版本探针。15 组现有 env 的只读预览与基线一致。回退只改版本指针，清理移除全部 84 个程序路径，配置、资产真源、导入 ZIP 和原生配置的样本逐字节一致。
 
@@ -28,4 +30,4 @@ python3 scripts/build-prebuilt.py e7630d5b5354e77eab83dbdc64514912f476ef61 /path
 
 基线包的 Codex 0.180.0 核对了 14 个原生 Hook 注册与 121 个所选 Skill 和工作流入口。Codex、Pi 0.84.2、Claude Code 2.1.357 的 `mcbeam` 新会话均进入交互界面并退出 0。此前的 CreateProcess 拒绝访问未复现，历史数值错误码和触发条件仍未知。复测中的两个候选 EXE 字节相同，均无网络下载标记。Win10 现用 r3 短入口仍保留。
 
-本次包的 PE32+ x64 启动入口与基线字节一致。新包在 Win10 上的安装、清理、显式设备 `win32DailyEnv` 绑定和项目 `.env` 启动仍待实机复验。真实取钥、模型请求和原生 Hook/MCP 的端到端执行均需独立验收。
+本次包含 PE32+ x64 控制台启动入口。新包在 Win10 上的安装、清理、显式设备 `win32DailyEnv` 绑定和项目 `.env` 启动仍待实机复验。真实取钥与原生 Hook/MCP 的端到端执行均需独立验收。
