@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+root=${0%/*}/..
+if ! { IFS= read -r revision < "$root/current"; } 2>/dev/null; then
+    echo 'ACM is inactive. Run the package installer to activate a release.' >&2
+    exit 2
+fi
+case "$revision" in
+    *[!0-9a-f]*) exit 2 ;;
+esac
+if [ "${#revision}" -ne 40 ]; then exit 2; fi
+exec node "$root/releases/$revision/bin/acm.mjs" "$@"

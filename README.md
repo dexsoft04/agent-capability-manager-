@@ -33,6 +33,8 @@ acm desc notebook
 
 ## 安装、检查与搬运
 
+Linux x64、macOS 和 Windows 10 x64 的程序安装包、校验和及回退命令见 [预构建安装包](docs/prebuilt-install.md)。
+
 ```sh
 acm apply --source ./devops.toml --assets ./skills
 acm check devops
