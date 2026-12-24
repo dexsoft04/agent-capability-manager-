@@ -41,16 +41,29 @@ export function validateLaunchVariables(data, label, approvals = false) {
 }
 
 export function mergeLaunchVariables(shared, profile) {
+  return mergeLaunchVariableLayers([[null, shared], [null, profile]]);
+}
+
+export function selectedEnvLayers(policy, names) {
+  return [[null, policy], ...names.map(name => [name, policy.acmProfiles[name]])];
+}
+
+export function mergeLaunchVariableLayers(layers, conflicts) {
   const variables = new Map();
-  for (const layer of [shared, profile]) {
+  for (const [source, layer] of layers) {
     for (const [name, value] of Object.entries(layer?.launch?.env ?? {})) {
       const normalized = name.toUpperCase();
-      requireThat(!variables.has(normalized) || variables.get(normalized)[0] === name,
+      const previous = variables.get(normalized);
+      requireThat(!previous || previous.name === name,
         'Public and named launch variables use conflicting casing.', 'LAUNCH_ENV');
-      variables.set(normalized, [name, value]);
+      if (conflicts && previous && (typeof value === 'string' || typeof previous.value === 'string'
+        ? value !== previous.value : value.agent_key !== previous.value.agent_key)) {
+        conflicts.push({ kind: 'launch.env', name, from: previous.source, to: source });
+      }
+      variables.set(normalized, { name, value, source });
     }
   }
-  return [...variables.values()];
+  return [...variables.values()].map(({ name, value }) => [name, value]);
 }
 
 export function validateAssemblyLayer(data, label, shared = false) {
@@ -89,25 +102,37 @@ export function validateAssemblyLayer(data, label, shared = false) {
 }
 
 export function mergeAssembly(shared, profile = {}) {
+  return mergeAssemblyLayers([[null, shared], [null, profile]]);
+}
+
+export function mergeAssemblyLayers(layers, conflicts) {
   const result = {};
   for (const kind of ['rules', 'instructions']) {
-    const file = profile[kind]?.file ?? shared[kind]?.file;
-    if (file) result[kind] = { file };
+    let previous;
+    for (const [source, layer] of layers) {
+      const file = layer[kind]?.file;
+      if (!file) continue;
+      if (conflicts && previous && previous.file !== file) conflicts.push({ kind, name: 'file', from: previous.source, to: source });
+      previous = { file, source };
+    }
+    if (previous) result[kind] = { file: previous.file };
   }
   for (const kind of Object.keys(states)) {
     const selected = new Map();
-    for (const layer of [shared, profile]) {
+    for (const [source, layer] of layers) {
       for (const [mode, ids] of Object.entries(layer[kind] ?? {})) {
         if (mode === 'require_native') continue;
         for (const id of ids) {
           const previous = selected.get(id.toLowerCase());
           requireThat(!previous || previous.id === id, `${kind} 跨层 ID 大小写冲突：${id}`, 'ASSEMBLY_CONFLICT');
-          selected.set(id.toLowerCase(), mode === 'required' ? { id, mode: 'enabled', required: true } : { id, mode });
+          if (conflicts && previous && previous.mode !== mode) conflicts.push({ kind, name: id, from: previous.source, to: source });
+          selected.set(id.toLowerCase(), { id, mode, source });
         }
       }
     }
-    const rows = [...selected.values()].sort((a, b) => a.id.localeCompare(b.id, 'en'));
-    result[kind] = kind === 'hooks' ? { require_native: shared.hooks?.require_native === true || profile.hooks?.require_native === true,
+    const rows = [...selected.values()].sort((a, b) => a.id.localeCompare(b.id, 'en')).map(({ id, mode }) =>
+      mode === 'required' ? { id, mode: 'enabled', required: true } : { id, mode });
+    result[kind] = kind === 'hooks' ? { require_native: layers.some(([, layer]) => layer.hooks?.require_native === true),
       ...(rows.length && { selection: rows }) } : rows;
   }
   return result;

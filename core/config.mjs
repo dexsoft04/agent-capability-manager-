@@ -3,7 +3,7 @@ import { pythonCommand } from './host.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { mergeAssembly, mergeLaunchVariables, validateAssemblyLayer, validateLaunchVariables } from './assembly.mjs';
+import { mergeAssembly, mergeAssemblyLayers, mergeLaunchVariables, selectedEnvLayers, validateAssemblyLayer, validateLaunchVariables } from './assembly.mjs';
 
 export const engines = ['codex', 'pi', 'claude', 'dsh'];
 export const platforms = ['linux', 'darwin', 'win32'];
@@ -386,11 +386,12 @@ export function resolveSelection(policy, device, selection) {
   if (device) validateDevice(device, policy, { platform });
   if (policy.version === 2) {
     requireThat(project === undefined && (role === undefined || role === 'default'), '装配配置只接受 ACM env 和引擎选择', 'ASSEMBLY_SCOPE');
-    requireThat(acmProfile === undefined || own(policy.acmProfiles, acmProfile), '指定的 ACM env 不存在', 'ACM_PROFILE');
+    const names = selection.acmEnvs ?? (acmProfile === undefined ? [] : [acmProfile]);
+    requireThat(names.every(name => own(policy.acmProfiles, name)), '指定的 ACM env 不存在', 'ACM_PROFILE');
     requireThat(engine === undefined || engines.includes(engine), '未知引擎');
-    const assembly = mergeAssembly(policy, acmProfile === undefined ? undefined : policy.acmProfiles[acmProfile]);
+    const assembly = mergeAssemblyLayers(selectedEnvLayers(policy, names));
     const context = { ...(engine && { engine }), ...(platform && { platform }), workspace: alias, device: device?.id ?? null,
-      ...(acmProfile && { acmProfile }) };
+      ...(acmProfile && { acmProfile }), ...(names.length > 1 && { acmEnvs: names }) };
     return { context, assembly, items: [], hooks: [], instructions: [], tools: [], skillConfig: { shared: [], profile: [] }, issues: [] };
   }
   const sharedSkillConfig = policy.skills?.config ?? [];
@@ -498,25 +499,29 @@ function rejectDuplicateKeys(text, label) {
   }
 }
 
-export function loadPolicy(file, { profile, allProfiles = false, listInvalid = false, allowMissingCommon = false } = {}) {
+export function loadPolicy(file, { profile, profiles: requested, allProfiles = false, listInvalid = false, allowMissingCommon = false } = {}) {
   const input = allowMissingCommon && !fs.lstatSync(file, { throwIfNoEntry: false })
     ? { version: 2 }
     : readUserConfig(file, 'policy');
   requireThat(!own(input, 'acmProfiles'), '共享 TOML 不再内联 acmProfiles；请使用同目录 profiles/<id>.toml', 'ACM_PROFILE_SOURCE');
   const raw = validatePolicy(input);
-  if (profile === undefined && !allProfiles) return { policy: raw, profileFiles: [] };
-  requireThat(profile === undefined || isId(profile), '指定的 ACM env 名称无效', 'ACM_PROFILE_SOURCE');
+  const selected = requested?.length ? [...new Set(requested)] : profile === undefined ? [] : [profile];
+  if (!selected.length && !allProfiles) return { policy: raw, profileFiles: [] };
+  requireThat(selected.every(isId), '指定的 ACM env 名称无效', 'ACM_PROFILE_SOURCE');
+  const missing = name => `ACM env does not exist: ${name}.`;
   const folder = path.join(path.dirname(file), 'profiles');
   let directory;
   try { directory = fs.lstatSync(folder); } catch (error) { if (error.code !== 'ENOENT') throw error; }
   if (!directory) {
-    requireThat(profile === undefined, '指定的 ACM env 文件不存在，不退回共享层', 'ACM_PROFILE_SOURCE');
+    requireThat(!selected.length, missing(selected[0]), 'ACM_PROFILE_SOURCE');
     return { policy: raw, profileFiles: [] };
   }
   requireThat(directory.isDirectory(), 'profiles/ 必须是实体目录', 'ACM_PROFILE_SOURCE');
-  if (profile !== undefined) requireThat(!fs.lstatSync(path.join(folder, `${profile}.json`), { throwIfNoEntry: false }),
-    '指定的 ACM env 存在同名旧 JSON，请先完成迁移并归档旧文件', 'CONFIG_MIGRATION');
-  const names = profile === undefined ? fs.readdirSync(folder).sort() : [`${profile}.toml`];
+  for (const name of selected) {
+    requireThat(!fs.lstatSync(path.join(folder, `${name}.json`), { throwIfNoEntry: false }),
+      '指定的 ACM env 存在同名旧 JSON，请先完成迁移并归档旧文件', 'CONFIG_MIGRATION');
+  }
+  const names = selected.length ? selected.map(name => `${name}.toml`) : fs.readdirSync(folder).sort();
   const legacy = names.filter(name => name.endsWith('.json'));
   requireThat(listInvalid || !legacy.length, 'profiles/ 存在旧 JSON，请先一次性迁移，不能混用旧、新环境文件', 'CONFIG_MIGRATION');
   const tomlNames = names.filter((name) => name.endsWith('.toml'));
@@ -525,7 +530,7 @@ export function loadPolicy(file, { profile, allProfiles = false, listInvalid = f
   const profileDescriptions = Object.create(null);
   function readProfile(file) {
     const id = path.basename(file, '.toml'), st = fs.lstatSync(file, { throwIfNoEntry: false });
-    requireThat(st, '指定的 ACM env 文件不存在，不退回共享层', 'ACM_PROFILE_SOURCE');
+    requireThat(st, missing(id), 'ACM_PROFILE_SOURCE');
     requireThat(isId(id) && st.isFile() && st.nlink === 1, 'ACM env 文件名无效或文件是链接/特殊类型', 'ACM_PROFILE_SOURCE');
     const row = readUserConfig(file, `ACM env ${id}`);
     rejectLegacyBot(row, `ACM env ${id}`);
@@ -558,11 +563,13 @@ export function loadPolicy(file, { profile, allProfiles = false, listInvalid = f
       profileFiles.push(file);
       return [entry];
     } catch (error) {
-      if (!listInvalid || profile !== undefined) throw error;
+      if (!listInvalid || selected.length) throw error;
       profileErrors.push({ file: name, code: error instanceof AcmError ? error.code : 'IO' });
       return [];
     }
   }));
+  requireThat(raw.version === 2 || (requested?.length ?? selected.length) <= 1,
+    'Legacy audit policies accept one ACM env per invocation.', 'ACM_PROFILE_SOURCE');
   return { policy: validatePolicy({ ...raw, acmProfiles: profiles }), profileFiles, profileErrors, profileDescriptions };
 }
 

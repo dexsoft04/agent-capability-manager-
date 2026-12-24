@@ -11,11 +11,12 @@ import { dailyPlan, probeDaily, runDaily } from '../core/daily-native.mjs';
 import { probeWindowsDaily, runWindowsDaily, windowsDailyPlan } from '../core/win32-daily.mjs';
 import { SessionStore } from '../core/store.mjs';
 import { assembleCodex } from '../core/codex-assembly.mjs';
-import { hasAssemblyRequests, mergeAssembly } from '../core/assembly.mjs';
+import { hasAssemblyRequests, mergeAssemblyLayers, selectedEnvLayers } from '../core/assembly.mjs';
 import { applyLaunchKeys, launchDeclarations, launchKeyHelper, launchVariableView, managedLaunchVariables,
   overlayLaunchVariables, readLaunchDevice, readLaunchPolicy, runProgram } from '../core/program-launch.mjs';
 import { helpRequest, normalizeOutputArgs, printHelp } from '../core/cli-help.mjs';
 import { commands, exitCodes, root } from '../core/cli-commands.mjs';
+import { launchPathRedactor, projectLaunchSelection } from '../core/project-env.mjs';
 
 const contextFlags = ['policy', 'device', 'project', 'env', 'engine', 'workspace', 'role', 'json'];
 const flags = Object.freeze({ registry: ['policy', 'json'], resolve: [...contextFlags, 'simulate', 'alias'],
@@ -27,7 +28,7 @@ const flags = Object.freeze({ registry: ['policy', 'json'], resolve: [...context
 const booleans = new Set(['dry-run', 'simulate', 'auth', 'native', 'allow-limited', 'json']);
 const requiredFlags = { apply: ['engine'], doctor: ['engine'], diff: ['engine'], run: ['engine'], rollback: ['session'],
   'asset-path': ['kind', 'id'], 'link-skill': ['kind', 'id'], install: ['source'] };
-function parse([action, ...args]) {
+function parse([action, ...args], launch = false) {
   requireThat(Object.hasOwn(flags, action), 'Unknown command. Run acm --help.', 'USAGE');
   const opts = {};
   let prompt;
@@ -46,12 +47,14 @@ function parse([action, ...args]) {
       continue;
     }
     const key = token === '--acm-profile' ? 'env' : token.slice(2);
+    const multiple = key === 'env' && (launch || action === 'preview');
     requireThat(!/^--bot(?:=|$)/.test(token), '不再接受 --bot；请审阅旧 Bot 覆盖/限制后改选 --env 或 --project。见 docs/configuration.md', 'BOT_MIGRATION');
-    requireThat(token.startsWith('--') && flags[action].includes(key) && !Object.hasOwn(opts, key), '不支持或重复的命令参数', 'USAGE');
+    requireThat(token.startsWith('--') && flags[action].includes(key) && (multiple || !Object.hasOwn(opts, key)), '不支持或重复的命令参数', 'USAGE');
     if (booleans.has(key)) opts[key] = true;
     else {
       requireThat(args.length && !args[0].startsWith('--') && args[0].length > 0, `--${key} 缺少参数`, 'USAGE');
-      opts[key] = args.shift();
+      if (multiple) (opts.env ??= []).push(args.shift());
+      else opts[key] = args.shift();
     }
   }
   for (const key of requiredFlags[action] ?? []) requireThat(opts[key], `${action} requires --${key}`, 'USAGE');
@@ -102,9 +105,14 @@ function parseEntry(args) {
     'Expected acm [--env NAME] -- PROGRAM [native arguments...].', 'LAUNCH_SYNTAX');
   if (!engines.includes(program)) {
     const prefix = args.slice(0, boundary);
-    requireThat(!prefix.length || prefix.length === 2 && prefix[0] === '--env' && !prefix[1].startsWith('-'),
-      'Ordinary programs accept only --env NAME before --.', 'LAUNCH_SYNTAX');
-    return { action: 'program', program, envName: prefix[1], programArgs: args.slice(boundary + 2) };
+    const env = [];
+    while (prefix.length) {
+      const [flag, names] = prefix.splice(0, 2);
+      requireThat(flag === '--env' && names && !names.startsWith('-'),
+        'Ordinary programs accept only --env NAME before --.', 'LAUNCH_SYNTAX');
+      env.push(names);
+    }
+    return { action: 'program', opts: { env: env.length ? env : undefined }, program, programArgs: args.slice(boundary + 2) };
   }
   const engine = program;
   const prefix = args.slice(0, boundary), normalized = [];
@@ -118,13 +126,15 @@ function parseEntry(args) {
       normalized.push(prefix.shift());
     }
   }
-  return { ...parse(['run', ...normalized, '--engine', engine]), agentArgv: args.slice(boundary + 2) };
+  return { ...parse(['run', ...normalized, '--engine', engine], true), agentArgv: args.slice(boundary + 2) };
 }
+let redactLaunchPath = value => value;
+
 function output(data) {
   const context = data.context;
   // Keep the plan digest and persisted contexts independent of CLI field aliases.
   const result = context?.acmProfile ? { ...data, context: { ...context, env: context.acmProfile } } : data;
-  console.log(JSON.stringify(result, null, 2));
+  console.log(JSON.stringify(result, (key, value) => key === 'dotenvPath' ? value : redactLaunchPath(value), 2));
 }
 function engineView(view, engine, variableView) {
   const issue = engine === 'codex' && codexProjectionIssue(view.assembly, view.native?.selection, view.engine?.version);
@@ -237,9 +247,10 @@ async function main() {
   const args = normalizeOutputArgs(process.argv.slice(2), requireThat);
   const help = helpRequest(args, root, commands, requireThat, { defaultHelp: true, helpCommand: true });
   if (help) return printHelp(help, { root, commands, exitCodes });
-  const { action, opts, prompt, agentArgv, deviceAction, program, envName, programArgs } = parseEntry(args);
+  const { action, opts, prompt, agentArgv, deviceAction, program, programArgs } = parseEntry(args);
   if (action === 'program') {
-    process.exitCode = await runProgram(program, programArgs, envName);
+    const { names, variables } = projectLaunchSelection(opts.env);
+    process.exitCode = await runProgram(program, programArgs, names, { dotenv: variables });
     return;
   }
   if (deviceAction) return outputDevice(action, opts);
@@ -254,12 +265,16 @@ async function main() {
   }
   if (action === 'rollback') return output(new SessionStore().rollback(opts.session));
   const policyPath = opts.policy ? path.resolve(opts.policy) : defaultPolicyPath();
-  const profile = opts.env;
+  const useProjectEnv = agentArgv !== undefined || (action === 'preview' && !opts.project);
+  const projectEnv = useProjectEnv ? projectLaunchSelection(opts.env) : undefined;
+  const names = projectEnv?.names ?? (Array.isArray(opts.env) ? opts.env : opts.env === undefined ? [] : [opts.env]);
+  const profile = names.at(-1);
+  const dotenv = projectEnv?.variables ?? [];
   const engineSelectionOnly = ['codex', 'pi', 'claude'].includes(opts.engine) &&
     Object.keys(opts).every(key => ['engine', 'env', 'json'].includes(key));
   const standardEntry = agentArgv !== undefined && engineSelectionOnly;
   if (standardEntry && profile === undefined && !hasCommonPolicy(policyPath)) {
-    process.exitCode = await runProgram(opts.engine, agentArgv, undefined, { unmanagedEngine: true });
+    process.exitCode = await runProgram(opts.engine, agentArgv, names, { unmanagedEngine: true, dotenv });
     return;
   }
   const devicePath = opts.device ? path.resolve(opts.device) : defaultDevicePath(policyPath, { explicit: Boolean(opts.policy) });
@@ -272,10 +287,20 @@ async function main() {
     return output((action === 'asset-path' ? skillDestination : linkSkill)(device, opts.kind, opts.id));
   }
   const loadOptions = { devicePath, explicitPolicy: Boolean(opts.policy), allProfiles: action === 'registry' };
-  const { policy, profileFiles, resolvedPolicy, commonPresent } = readLaunchPolicy(profile, policyPath, loadOptions);
+  const { policy, profileFiles, resolvedPolicy, commonPresent } = readLaunchPolicy(names, policyPath, loadOptions);
+  const conflicts = action === 'preview' ? [] : undefined;
+  const assembly = policy.version === 2 ? mergeAssemblyLayers(selectedEnvLayers(policy, names), conflicts) : undefined;
+  const variables = launchDeclarations(policy, names, dotenv, conflicts);
+  redactLaunchPath = launchPathRedactor([...variables, ...dotenv]);
+  const launchVariables = launchVariableView(variables, dotenv);
+  const variableView = {
+    ...(launchVariables.length && { launchVariables }),
+    ...(conflicts && { selection: { envs: names.map(name => ({ name, source: projectEnv?.source ?? 'cli' })),
+      dotenvPath: projectEnv?.dotenvPath ?? null, conflicts } }),
+  };
   const deviceInput = opts.device ? readLaunchDevice(devicePath, 'DEVICE_REQUIRED') : undefined;
   let engineDevice;
-  const nativeOnly = policy.version === 2 && !hasAssemblyRequests(mergeAssembly(policy, policy.acmProfiles?.[profile]));
+  const nativeOnly = policy.version === 2 && !hasAssemblyRequests(assembly);
   const nativeInspect = action === 'preview' && engineSelectionOnly;
   if (nativeOnly && (standardEntry || nativeInspect)) {
     engineDevice = hasDevice && (commonPresent || profile !== undefined) ? readLaunchDevice(devicePath, 'DEVICE_REQUIRED') : undefined;
@@ -283,13 +308,12 @@ async function main() {
     if (!configured || dailyEngine && process.platform !== 'linux') {
       if (standardEntry) {
         if (configured) validateDevice(engineDevice, policy, { platform: process.platform });
-        process.exitCode = await runProgram(opts.engine, agentArgv, profile,
-          { unmanagedEngine: true, policyPath, policy, device: configured ? engineDevice : undefined });
+        process.exitCode = await runProgram(opts.engine, agentArgv, names,
+          { unmanagedEngine: true, policyPath, policy, device: configured ? engineDevice : undefined, devicePath, dotenv });
       } else {
-        const variables = launchDeclarations(policy, profile);
         launchKeyHelper(variables, policyPath, devicePath);
         output({ engine: opts.engine, ...(profile && { env: profile }), mode: 'native-launch',
-          launchVariables: launchVariableView(variables), executionAllowed: false });
+          launchVariables, ...variableView, executionAllowed: false });
       }
       return;
     }
@@ -302,15 +326,13 @@ async function main() {
       ...(policy.codexContracts ? { codexContracts: Object.keys(policy.codexContracts) } : {}), envs, acmProfiles: envs });
     return;
   }
-  requireThat(!opts.project || !opts.env, '--project 和 --env 不能并用', 'ACM_PROFILE');
+  requireThat(!opts.project || !names.length, '--project 和 --env 不能并用', 'ACM_PROFILE');
   if (opts.expect) requireThat(/^[a-f0-9]{64}$/.test(opts.expect), '--expect 需要预览中的 64 位 SHA-256');
   const staticOnly = opts.simulate || (['resolve', 'preview'].includes(action) && (!opts.engine || !hasDevice && policy.version !== 2));
   requireThat(staticOnly || !opts.alias, '--alias 仅用于静态模拟；本机真实工作区按规范路径匹配');
   requireThat(!opts.codexProfile || (opts.engine === 'codex' && !staticOnly), '引擎 profile 仅用于本机 Codex，不参与静态预览');
-  const context = { project: opts.project, acmProfile: opts.env, engine: opts.engine, role: opts.role,
+  const context = { project: opts.project, acmProfile: profile, ...(names.length > 1 && { acmEnvs: names }), engine: opts.engine, role: opts.role,
     workspace: path.resolve(opts.workspace ?? process.cwd()), codexProfile: opts.codexProfile };
-  const variables = launchDeclarations(policy, profile);
-  const variableView = variables.length ? { launchVariables: launchVariableView(variables) } : {};
   if (staticOnly) {
     const device = opts.device ? deviceInput : undefined;
     const selection = resolveSelection(policy, device, { ...context, alias: opts.alias ?? null });
@@ -323,7 +345,7 @@ async function main() {
   const trustDevice = input => policy.version === 2 ? withWorkspaceTrust(input, context) : input;
   const localDevice = deviceInput ?? engineDevice ?? (hasDevice ? readLaunchDevice(devicePath, 'DEVICE_REQUIRED') : undefined);
   const win32Daily = process.platform === 'win32' && process.arch === 'x64' &&
-    policy.version === 2 && profile !== undefined && profile === localDevice?.win32DailyEnv && localDevice.policyRoot &&
+    policy.version === 2 && names.length === 1 && profile === localDevice?.win32DailyEnv && localDevice.policyRoot &&
     path.relative(localDevice.policyRoot, path.dirname(resolvedPolicy)) === '' &&
     path.relative(policyPath, resolvedPolicy) !== '' &&
     !process.env.ACM_CONFIG_DIR && !process.env.ACM_DEVICE_FILE && !process.env.XDG_CONFIG_HOME &&
@@ -335,8 +357,10 @@ async function main() {
   requireTrustedConfiguration(device, ...configurationSources);
   managedLaunchVariables(variables);
   launchKeyHelper(variables, policyPath, devicePath);
-  const ambient = overlayLaunchVariables(process.env, variables);
-  const launchEnvironment = env => applyLaunchKeys(env, variables, launchKeyHelper(variables, policyPath, devicePath));
+  const ambient = overlayLaunchVariables(overlayLaunchVariables(process.env, variables), dotenv);
+  const launchEnvironment = env => applyLaunchKeys(dotenv.length
+    ? overlayLaunchVariables(Object.fromEntries(dotenv), Object.entries(env)) : env,
+  variables, launchKeyHelper(variables, policyPath, devicePath));
   if (dailyLaunch && policy.version === 2) {
     requireThat(!opts.workspace && !opts.role && !opts.expect && !opts['allow-limited'],
       'The native Pi and Claude entry uses the current directory and accepts --env.', 'LAUNCH_SYNTAX');
@@ -363,13 +387,15 @@ async function main() {
   }
   if (action === 'run') {
     const checkConfiguration = () => {
-      const next = readLaunchPolicy(profile, policyPath, loadOptions);
+      const next = readLaunchPolicy(names, policyPath, loadOptions);
       const nextDevice = fs.lstatSync(devicePath, { throwIfNoEntry: false }) ? readLaunchDevice(devicePath, 'DEVICE_REQUIRED') : undefined;
       requireThat(next.resolvedPolicy === resolvedPolicy && next.commonPresent === commonPresent &&
         JSON.stringify(nextDevice) === JSON.stringify(localDevice),
         '启动前配置根或设备授权已改变', 'CONFIG_DRIFT');
       requireTrustedConfiguration(device, ...configurationSources);
       requireThat(JSON.stringify(next.policy) === JSON.stringify(policy), '启动前公共或命名配置已改变', 'CONFIG_DRIFT');
+      if (projectEnv) requireThat(JSON.stringify(projectLaunchSelection(opts.env)) === JSON.stringify(projectEnv),
+        'The project launch environment changed before launch.', 'CONFIG_DRIFT');
     };
     if (dailyLaunch && policy.version === 2) {
       process.exitCode = await runDaily(policy, device, context, agentArgv, checkConfiguration, ambient, launchEnvironment);
@@ -400,6 +426,6 @@ async function main() {
 try { await main(); } catch (error) {
   // Never echo engine stderr, child environment or raw exceptions containing arbitrary paths/content.
   const safe = error instanceof AcmError ? error : new AcmError('IO', '本机操作失败；检查路径、权限和文件状态');
-  console.error(JSON.stringify({ error: { code: safe.code, message: safe.message } }));
+  console.error(JSON.stringify({ error: { code: safe.code, message: redactLaunchPath(safe.message) } }));
   process.exitCode = { PROGRAM_NOT_FOUND: 127, PROGRAM_EXEC: 126 }[safe.code] ?? 2;
 }

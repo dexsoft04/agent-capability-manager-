@@ -1,6 +1,7 @@
 """Replace the Unix ACM process with its target, preserving foreground job control."""
 
 import json
+from base64 import b64decode
 import os
 import signal
 import subprocess
@@ -38,6 +39,8 @@ if sys.argv[1:] == ["--resolve-keys"]:
 
 bridge_key = "ACM_PROGRAM_LAUNCH_INTERNAL"
 plan = json.loads(os.environ.pop(bridge_key))
+chunks = plan.get("dotenvChunks", [])
+dotenv = json.loads(b64decode("".join(os.environ.pop(name) for name in chunks))) if chunks else []
 if "original" in plan:
     os.environ[bridge_key] = plan["original"]
 if "lcCtype" in plan:
@@ -52,6 +55,7 @@ for name, value in plan["variables"]:
         value if isinstance(value, str) else
         resolve_key(plan["helper"], name, value["agent_key"], ambient)
     )
+environment.update(dotenv)
 
 for signame in ("SIGPIPE", "SIGXFZ", "SIGXFSZ"):
     sig = getattr(signal, signame, None)

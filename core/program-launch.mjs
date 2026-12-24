@@ -4,26 +4,29 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { executable } from './adapters.mjs';
-import { mergeLaunchVariables, validateLaunchVariables } from './assembly.mjs';
+import { mergeLaunchVariableLayers, selectedEnvLayers, validateLaunchVariables } from './assembly.mjs';
 import { AcmError, defaultDevicePath, defaultPolicyPath, hasCommonPolicy, isId, loadPolicy, readUserConfig, requireThat } from './config.mjs';
 import { pythonCommand } from './host.mjs';
 import { requireTrustedConfiguration, verifyPolicyRoot } from './plan.mjs';
+import { envKey } from './project-env.mjs';
 
 const windows = process.platform === 'win32';
 const executableExtensions = ['.com', '.exe'];
 const execBridge = fileURLToPath(new URL('./acm-exec.py', import.meta.url));
 const bridgeKey = 'ACM_PROGRAM_LAUNCH_INTERNAL';
 
-export function readLaunchPolicy(name, policyPath = defaultPolicyPath(), { devicePath, explicitPolicy, allProfiles, listInvalid } = {}) {
-  requireThat(name === undefined || isId(name), 'Invalid ACM env name.', 'ACM_PROFILE_SOURCE');
+export function readLaunchPolicy(selection, policyPath = defaultPolicyPath(), { devicePath, explicitPolicy, allProfiles, listInvalid } = {}) {
+  const names = Array.isArray(selection) ? selection : selection === undefined ? [] : [selection];
+  requireThat(names.every(isId), 'Invalid ACM env name.', 'ACM_PROFILE_SOURCE');
   const root = path.dirname(policyPath);
   const commonPresent = hasCommonPolicy(policyPath);
-  if (!explicitPolicy && !commonPresent && name === undefined && (!allProfiles || !fs.existsSync(root))) {
+  if (!explicitPolicy && !commonPresent && !names.length && (!allProfiles || !fs.existsSync(root))) {
     return { policy: { version: 2 }, profileFiles: [], resolvedPolicy: policyPath, commonPresent };
   }
-  requireThat(fs.lstatSync(root, { throwIfNoEntry: false }), 'The selected ACM env does not exist.', 'ACM_PROFILE_SOURCE');
+  requireThat(fs.lstatSync(root, { throwIfNoEntry: false }),
+    names.length ? `ACM env does not exist: ${names[0]}.` : 'The ACM configuration root does not exist.', 'ACM_PROFILE_SOURCE');
   const linked = fs.realpathSync(root) !== root;
-  const policyOptions = { profile: name, allProfiles, listInvalid, allowMissingCommon: !explicitPolicy && !commonPresent };
+  const policyOptions = { profiles: names, allProfiles, listInvalid, allowMissingCommon: !explicitPolicy && !commonPresent };
   if (linked) devicePath ??= defaultDevicePath(policyPath, { explicit: explicitPolicy });
   const resolvedPolicy = linked
     ? verifyPolicyRoot(policyPath, devicePath, readLaunchDevice(devicePath, 'CONFIG_TRUST'), policyOptions)
@@ -45,15 +48,20 @@ export function readLaunchDevice(devicePath, errorCode) {
   return device;
 }
 
-export function launchDeclarations(policy, name) {
-  const variables = mergeLaunchVariables(policy, policy.acmProfiles?.[name]);
+export function launchDeclarations(policy, selection, dotenv = [], conflicts) {
+  const names = Array.isArray(selection) ? selection : selection === undefined ? [] : [selection];
+  const declared = mergeLaunchVariableLayers(selectedEnvLayers(policy, names), conflicts);
+  const projectKeys = new Set(dotenv.map(([name]) => envKey(name)));
+  const variables = declared.filter(([name]) => !projectKeys.has(envKey(name)));
   requireThat(Buffer.byteLength(JSON.stringify(variables)) <= 64 * 1024,
     'Launch variable declarations exceed 64 KiB.', 'LAUNCH_ENV');
   return variables;
 }
 
-export const launchVariableView = variables => variables.map(([name, value]) =>
-  ({ name, source: typeof value === 'string' ? 'literal' : 'agent-key' }));
+export const launchVariableView = (variables, dotenv = []) => [
+  ...variables.map(([name, value]) => ({ name, source: typeof value === 'string' ? 'literal' : 'agent-key' })),
+  ...dotenv.map(([name]) => ({ name, source: 'dotenv' })),
+];
 
 export function launchKeyHelper(variables, policyPath, devicePath) {
   if (variables.every(([, value]) => typeof value === 'string')) return;
@@ -84,11 +92,13 @@ export function launchKeyHelper(variables, policyPath, devicePath) {
 
 export function overlayLaunchVariables(ambient, variables) {
   const env = Object.assign(Object.create(null), ambient);
-  const keyOf = new Map(windows ? Object.keys(env).map(key => [key.toUpperCase(), key]) : []);
+  const keyOf = new Map(windows ? Object.keys(env).map(key => [envKey(key), key]) : []);
   for (const [name, value] of variables) {
-    const inherited = windows ? keyOf.get(name.toUpperCase()) : name;
+    const key = envKey(name);
+    const inherited = windows ? keyOf.get(key) : name;
     if (inherited) delete env[inherited];
     if (typeof value === 'string') env[name] = value;
+    if (windows) keyOf.set(key, name);
   }
   return env;
 }
@@ -156,13 +166,14 @@ async function runWindowsProgram(target, args, env) {
   }
 }
 
-export async function runProgram(program, args, name, { unmanagedEngine = false, policyPath = defaultPolicyPath(), policy, device } = {}) {
+export async function runProgram(program, args, names, { unmanagedEngine = false, policyPath = defaultPolicyPath(), policy,
+  device, devicePath, dotenv = [] } = {}) {
   requireThat(windows || typeof process.execve === 'function',
     'Direct program launch on Unix requires Node.js 22.15 or a later version with process.execve.', 'PROGRAM_RUNTIME');
-  policy ??= readLaunchPolicy(name, policyPath).policy;
-  const variables = launchDeclarations(policy, name);
-  const helper = launchKeyHelper(variables, policyPath);
-  const env = overlayLaunchVariables(process.env, variables);
+  policy ??= readLaunchPolicy(names, policyPath).policy;
+  const variables = launchDeclarations(policy, names, dotenv);
+  const helper = launchKeyHelper(variables, policyPath, devicePath);
+  const env = overlayLaunchVariables(overlayLaunchVariables(process.env, variables), dotenv);
   const launchPath = Object.keys(env).find(key => windows ? key.toUpperCase() === 'PATH' : key === 'PATH');
   const { file: target, prefix } = unmanagedEngine && (windows || device)
     ? executable(device ?? {}, program, env)
@@ -171,11 +182,25 @@ export async function runProgram(program, args, name, { unmanagedEngine = false,
   // Node 22 aborts on execve failures. Replace it with the same trusted Python
   // used by the config parser so target errors are handled before printing anything.
   const python = pythonCommand();
-  const payload = JSON.stringify({ variables, helper, original: process.env[bridgeKey], lcCtype: process.env.LC_CTYPE });
+  const bridgeEnv = { ...process.env };
+  const dotenvChunks = [];
+  if (dotenv.length) {
+    // Keep project variables out of Python's own startup environment. Split
+    // the transfer so the OS limit for one environment entry is not shared by the entire file.
+    const encoded = Buffer.from(JSON.stringify(dotenv)).toString('base64');
+    let suffix = 0;
+    for (let offset = 0; offset < encoded.length; offset += 65536) {
+      let key;
+      do { key = `${bridgeKey}_${suffix++}`; } while (Object.hasOwn(bridgeEnv, key));
+      bridgeEnv[key] = encoded.slice(offset, offset + 65536);
+      dotenvChunks.push(key);
+    }
+  }
+  const payload = JSON.stringify({ variables, helper, original: process.env[bridgeKey], lcCtype: process.env.LC_CTYPE, dotenvChunks });
   requireThat(Buffer.byteLength(payload) <= 64 * 1024, 'Launch variable declarations exceed 64 KiB.', 'LAUNCH_ENV');
   try {
     process.execve(python, [python, '-IBS', execBridge, target, program, ...prefix, ...args],
-      { ...process.env, [bridgeKey]: payload });
+      { ...bridgeEnv, [bridgeKey]: payload });
   } catch {
     // Native launch errors may contain caller-controlled paths.
   }

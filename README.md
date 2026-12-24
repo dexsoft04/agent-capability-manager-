@@ -67,6 +67,8 @@ acm --env NAME -- claude
 
 普通程序继承当前终端和工作目录。用 `config.toml` 的 `[launch.env]` 声明公共启动变量，命名 ACM env 可覆盖同名变量。变量与密钥引用的示例见 [ACM env 功能设计](docs/env-design.md)。
 
+Orca 可为每个引擎固定使用裸名启动命令。项目 `.env` 中的 `ACM_ENVS=example-dev,example-game` 按顺序装配命名层。用 `--env` 临时改选，用 `acm preview --json` 查看选择来源与覆盖冲突。
+
 Linux 上的 Pi 和 Claude Code 沿用原生配置，并报告 ACM 无法落实的选择。见 [Linux 原生入口](docs/linux-native-launch.md)。
 
 已有授权的 Codex 配置沿用原生 `-p`、项目规则、账号与 Hook 信任。尚未验证的 Skill、Workflow 和环境规则会话投影会阻断启动。见[会话配置](docs/configuration.md)。

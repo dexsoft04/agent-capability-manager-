@@ -7,7 +7,9 @@ const positional = (name, description, required = true) => parameter(name, 'posi
 
 const env = option('env', 'Select a named ACM env. Omit it to use only the common layer.',
   { aliases: [alias('--acm-profile', true)] });
-const launchEnv = { ...env, aliases: [...env.aliases, alias('--profile', true)] };
+const projectEnv = { ...env, repeatable: true,
+  description: 'Select ordered ACM envs, comma-separated or repeated. Overrides ACM_ENVS from the nearest .env or caller environment.' };
+const launchEnv = { ...projectEnv, aliases: [...env.aliases, alias('--profile', true)] };
 const policy = option('policy', 'Select a local common TOML file.', { defaultValue: 'ACM_CONFIG_DIR/config.toml or ~/.agents/acm/config.toml' });
 const device = option('device', 'Select a local device TOML file.', { defaultValue: 'ACM_DEVICE_FILE or the resolved local device.toml' });
 const project = option('project', 'Select a legacy audit project. Mutually exclusive with --env.');
@@ -37,7 +39,7 @@ const envListField = legacyField('envs', 'profiles');
 const envCountField = legacyField('envCount', 'profiles');
 const dotenvSelection = {
   name: 'dotenv-env-selection',
-  status: 'planned',
+  status: 'supported',
   task: '251',
   summary: 'Select and merge multiple envs for launch and preview using CLI flags and ACM_ENVS.',
   commands: ['acm', 'preview'],
@@ -50,20 +52,21 @@ const dotenvSelection = {
     'Other .env variables override inherited and same-named agent-key values in this launch. Values stay out of reports and logs.',
   ],
   outputFields: [
-    { name: 'selection.envs', type: 'array', description: 'Ordered env names with cli, dotenv, or process sources.' },
-    { name: 'selection.dotenvPath', type: 'string|null', description: 'Absolute path to the selected .env file, if any.' },
-    { name: 'selection.conflicts', type: 'array', description: 'Overridden names and their earlier and later sources without embedded values.' },
+    { name: 'selection.envs', type: 'array', description: 'Ordered env names with cli, dotenv, or process sources.', aliases: [] },
+    { name: 'selection.dotenvPath', type: 'string|null', description: 'Absolute path to the selected .env file, if any.', aliases: [] },
+    { name: 'selection.conflicts', type: 'array', description: 'Overridden names and their earlier and later sources without embedded values.', aliases: [] },
+    { name: 'launchVariables', type: 'array', description: 'Effective launch variable names and source types.', aliases: [] },
   ],
   exitCodes: [{ code: 2, kind: 'configuration', description: 'At least one explicitly selected ACM env is missing.' }],
 };
 
 function command(name, summary, usage, parameters, examples, {
-  readOnly = true, requiresConfig = 'never', requiresKeyAuthorization = 'never', aliases = [], outputFields = [], planned, json = true,
+  readOnly = true, requiresConfig = 'never', requiresKeyAuthorization = 'never', aliases = [], outputFields = [], planned, features, json = true,
 } = {}) {
   return {
     name, summary, usage: usage.map(line => `acm ${name}${line ? ' ' + line : ''}`),
     parameters: [...parameters, helpOption, ...(json ? [jsonOption] : [])], readOnly,
-    requiresConfig, requiresKeyAuthorization, aliases, outputFields, examples, ...(planned && { planned }),
+    requiresConfig, requiresKeyAuthorization, aliases, outputFields, examples, ...(planned && { planned }), ...(features && { features }),
   };
 }
 
@@ -79,9 +82,11 @@ export const commands = Object.freeze({
     { requiresConfig: 'required', aliases: [alias('describe')] }),
   check: command('check', 'Check portable dependencies and launch key approvals.', ['NAME [--locations FILE.toml] [--json]'],
     [name, locations], ['acm check demodev --json'], { requiresConfig: 'required', requiresKeyAuthorization: 'conditional' }),
-  preview: command('preview', 'Show how ACM resolves an env and report launch blockers.', ['[--env NAME] [--engine ENGINE] [--json]'],
-    context, ['acm preview --json', 'acm preview --engine pi --env demodev --json', 'acm preview --engine claude --json'],
-    { requiresConfig: 'conditional', requiresKeyAuthorization: 'conditional', outputFields: envField, planned: [dotenvSelection] }),
+  preview: command('preview', 'Show how ACM resolves envs and report launch blockers.', ['[--env NAME[,NAME...]]... [--engine ENGINE] [--json]'],
+    context.map(item => item === env ? projectEnv : item),
+    ['acm preview --json', 'acm preview --engine pi --env example-dev,example-game --json', 'acm preview --engine claude --json'],
+    { requiresConfig: 'conditional', requiresKeyAuthorization: 'conditional',
+      outputFields: [...envField, ...dotenvSelection.outputFields], planned: [], features: [dotenvSelection] }),
   registry: command('registry', 'List configured capability registries and env names.', ['[--policy FILE.toml] [--json]'],
     [policy], ['acm registry --json'], { requiresConfig: 'conditional', outputFields: legacyField('envs', 'acmProfiles') }),
   resolve: command('resolve', 'Resolve selected capabilities, optionally as a static simulation.', ['[--env NAME] [--engine ENGINE] [--simulate] [--json]'],
@@ -141,7 +146,7 @@ export const commands = Object.freeze({
 export const root = {
   name: 'acm',
   summary: 'Agent Capability Manager. Browse envs, check launch plans, or start a native program.',
-  usage: ['acm --help [--json]', 'acm COMMAND [OPTIONS]', 'acm [--env NAME] -- PROGRAM [ARGUMENTS...]'],
+  usage: ['acm --help [--json]', 'acm COMMAND [OPTIONS]', 'acm [--env NAME[,NAME...]]... -- PROGRAM [ARGUMENTS...]'],
   parameters: [helpOption, jsonOption, launchEnv, positional('PROGRAM', 'Executable or shell after --.'),
     parameter('ARGUMENTS', 'variadic', 'Original program arguments, including the program’s own --help and --json.'),
     ...[policy, device, workspace, project, role, expect, auth, native, limited].map(item => ({
@@ -150,7 +155,8 @@ export const root = {
   readOnly: false,
   requiresConfig: 'conditional',
   requiresKeyAuthorization: 'conditional',
-  planned: [dotenvSelection],
+  planned: [],
+  features: [dotenvSelection],
   examples: ['acm --help --porcelain=v1', 'acm preview --help', 'acm -- sh', 'acm -- codex', 'acm -- pi', 'acm -- claude',
     'acm --env demodev -- git status --short', 'acm --env demodev -- codex -p native-dev'],
 };

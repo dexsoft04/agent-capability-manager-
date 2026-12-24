@@ -6,7 +6,7 @@
 ## 启动程序
 
 ```text
-acm [--env NAME] -- PROGRAM [原生参数...]
+acm [--env NAME[,NAME...]]... -- PROGRAM [原生参数...]
 acm -- zsh
 acm -- sh
 acm -- bash
@@ -18,9 +18,9 @@ acm --env game-client -- claude
 acm --env network-diagnostics -- codex -p dev
 ```
 
-示例中的命名 ACM env 和 Codex 原生 `dev` 参数须按设备配置准备。第一个 `--` 前的 `--env NAME` 显式选择一个 ACM env。省略时只装配公共 `config.toml`，显式选择时再读同根 `profiles/NAME.toml`，缺失或非法名称立即报错。工作目录、Git、Bot 和账号均不参与选择，也无需登记。
+示例中的命名 ACM env 和 Codex 原生 `dev` 参数须按设备配置准备。第一个 `--` 前可用 `--env` 显式选择命名层，也可由调用方在项目 `.env` 或进程环境中声明。未选择命名层时只装配公共 `config.toml`。目录、Bot 和账号无需登记。
 
-零配置也是正常启动路径。没有 ACM 配置根或公共文件，且未显式选择 ACM env 时，shell、普通 CLI 和 Codex、Pi、Claude 按原生程序启动，沿用调用进程的变量、cwd、信任和参数。此时 ACM 不创建任何配置或样板，也不要求设备文件、原生引擎适配版本或目录授权。显式选中的命名 ACM env 可独立存在，缺少公共文件时按空公共层合并。已有受管引擎配置继续走其适配器。当前读取的配置损坏、名称不存在或配置源校验失败会报错。
+零配置也是正常启动路径。没有 ACM 配置根或公共文件，且未选择 ACM env 时，shell、普通 CLI 和 Codex、Pi、Claude 按原生程序启动，继承调用进程的变量、cwd、信任和参数，并注入找到的 `.env` 变量。此时 ACM 不创建任何配置或样板，也不要求设备文件、原生引擎适配版本或目录授权。命名 ACM env 可独立存在，缺少公共文件时按空公共层合并。已有受管引擎配置继续走其适配器。当前读取的配置损坏、名称不存在或配置源校验失败会报错。
 
 普通 shell 和外部 CLI 共用原生启动路径。目标程序须实际存在并可执行，ACM 按参数数组启动，继承 cwd、标准输入输出、TTY 和退出行为。普通程序只装配声明的启动变量。直用 `codex`、`pi`、`claude` 继续由各自适配器处理能力、原生参数和信任。普通 shell 无引擎 Skill、Hook 或 MCP 投影。其他独立 Codex 入口保留各自的状态根。
 
@@ -32,7 +32,7 @@ Windows 候选对 `codex`、`pi` 和 `claude` 裸名复用各引擎入口解析�
 
 ## 项目 .env 和多 env 合并
 
-**251 目标行为，当前发行尚未启用。** `acm --help --json` 和 `acm preview --help --json` 的 `planned` 项以 `status: "planned"` 公布拟议参数、输出字段和退出场景。目前 `--env` 仅接受一个名称。251 交付并验收后再更新状态和正式字段。
+**已支持，Linux 已验收。** `acm --help --json` 和 `acm preview --help --json` 的 `features` 以 `status: "supported"` 标注此功能。
 
 Orca 的每个宿主可为各引擎固定配置 `acm -- codex`、`acm -- pi` 或 `acm -- claude`。项目使用者按需在启动目录或其祖先目录声明：
 
@@ -45,9 +45,11 @@ ACM 从启动 cwd 向上查找，选取最近的一份 `.env`。Git 工作树内
 
 env 选择按 `--env`、`.env` 的 `ACM_ENVS`、调用进程的 `ACM_ENVS` 依次取首个已提供来源。`--env` 可重复，每项可逗号分隔，按命令行出现顺序展开；`ACM_ENVS` 也按逗号拆分。空的 `ACM_ENVS` 仅选公共配置。完全未提供时也只加载公共层，无配置仍可原生启动。先读公共 `config.toml`，再按列出顺序读取同根的 `profiles/NAME.toml`，后层覆盖前层。任何选中的合法名称不存在时直接以配置错误退出 `2`，错误只列名称。非法列表或非法名称报错时不回显输入。
 
+多层合并适用于 `version = 2` 的能力装配。旧版审计策略仍使用单个 env，保留按工作区校验授权。能力按类型和 ID 覆盖，规则和独立指令分别按文件覆盖。跨层大小写冲突仍报错。任何一层要求保留原生 Hook 都会保留该要求。
+
 `.env` 用标准 dotenv 键值语法，变量名由项目使用者决定。除选择器 `ACM_ENVS` 外，变量注入本次启动进程及子进程。变量优先级为 `.env`、最终 `[launch.env]` 项、调用进程继承值；被 `.env` 覆盖的同名 `agent_key` 不检查取值授权、不调用密码本。受管适配器核定的内部变量沿用原有机制。
 
-`acm preview --json` 使用相同的选择规则。`selection.envs` 按层列出名称和来源 `cli`、`dotenv` 或 `process`，`selection.dotenvPath` 给出文件绝对路径或 `null`，`selection.conflicts` 列出合并中被覆盖的项及其前后来源。启动变量预览只显示名称和来源类型，ACM 的诊断、错误和预览不显示变量值。
+`acm preview --json` 使用相同的选择规则。`selection.envs` 按层列出名称和来源 `cli`、`dotenv` 或 `process`，`selection.dotenvPath` 给出文件绝对路径或 `null`，`selection.conflicts` 列出被覆盖项的 `kind`、`name`、`from` 和 `to`，其中 `null` 代表公共层。单值兼容字段 `env` 或 `context.env` 显示最后选中的名称。`launchVariables` 只显示名称和 `literal`、`agent-key`、`dotenv` 来源类型。ACM 的诊断、错误和预览不显示变量值。
 
 ## 分发与撤回
 
@@ -102,7 +104,7 @@ ACM_DEMO_TOKEN = "env/acm-example"
 
 启动前用现有受信任的 `agent-key --strict` 按显式条目从 KeePassXC 取值。缺授权、缺值或取值失败即停止启动。ACM 不执行配置提供的脚本、shell 表达式，不扫 shell 或整个密码本。值通过进程环境交给目标及其子进程。父 Shell、版本探针、命令行、日志、配置和导出均无取值结果。原生认证、原生 Hook 与受管引擎启动继续沿用各自机制。本轮使用隔离的假值验收。
 
-Linux 从 `~/.local/bin/agent-key` 解析已安装的取值程序，并核验真实文件及父目录的属主与写权限。两层声明合计须满足 64 KiB 的启动数据限制。Unix 通用启动使用 Node.js 22.15+ 和 ACM 已依赖的 Python 3.11+。
+Linux 从 `~/.local/bin/agent-key` 解析已安装的取值程序，并核验真实文件及父目录的属主与写权限。装配后生效的 `[launch.env]` 声明须满足 64 KiB 的启动数据限制。Unix 通用启动使用 Node.js 22.15+ 和 ACM 已依赖的 Python 3.11+。
 
 Pi 的原生认证或模型配置也可按需调用 `!agent-key`。同一入口的同名变量选用一种取值方式。用户可在原生引擎中分别维护 `SessionStart` 事件、匹配器及 Hook 信任，事件发生在目标进程启动后。
 

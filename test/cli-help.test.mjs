@@ -58,17 +58,20 @@ test('public help and read-only JSON modes work through the CLI with a zero-conf
   }
   assert.equal(readJson(['describe', '--help', '--json']).name, 'desc');
   const previewHelp = readJson(['preview', '--help', '--json']);
-  assert.deepEqual(previewHelp.outputFields, [
-    { name: 'context.env', aliases: [{ name: 'context.acmProfile', deprecated: true }] },
-  ]);
+  assert.deepEqual(root.planned, []);
   assert.deepEqual(previewHelp.planned, root.planned);
-  const [dotenv] = root.planned;
-  assert.equal(dotenv.status, 'planned');
+  assert.deepEqual(previewHelp.features, root.features);
+  const [dotenv] = root.features;
+  assert.equal(dotenv.status, 'supported');
   assert.equal(dotenv.task, '251');
   assert.deepEqual(dotenv.selectionPrecedence, ['cli', 'dotenv', 'process']);
-  assert.deepEqual(dotenv.outputFields.map(({ name }) => name), ['selection.envs', 'selection.dotenvPath', 'selection.conflicts']);
+  assert.deepEqual(dotenv.outputFields.map(({ name }) => name), ['selection.envs', 'selection.dotenvPath', 'selection.conflicts', 'launchVariables']);
+  assert.deepEqual(previewHelp.outputFields, [
+    { name: 'context.env', aliases: [{ name: 'context.acmProfile', deprecated: true }] }, ...dotenv.outputFields,
+  ]);
   assert.ok(dotenv.parameters[0].repeatable);
   assert.equal(dotenv.exitCodes[0].code, 2);
+  assert.equal(root.parameters.find(({ name }) => name === '--env').repeatable, true);
   assert.deepEqual(root.parameters.find(({ name }) => name === '--env').aliases, [
     { name: '--acm-profile', deprecated: true }, { name: '--profile', deprecated: true },
   ]);
@@ -87,7 +90,7 @@ test('public help and read-only JSON modes work through the CLI with a zero-conf
   error(['help', 'missing', '--json'], 'USAGE');
   error(['preview', '--env', 'missing', '--json'], 'ACM_PROFILE_SOURCE');
   error(['preview', '--env', 'missing,second', '--json'], 'ACM_PROFILE_SOURCE');
-  error(['preview', '--env', 'missing', '--env', 'second', '--json'], 'USAGE');
+  error(['preview', '--env', 'missing', '--env', 'second', '--json'], 'ACM_PROFILE_SOURCE');
   error(['desc', 'missing', '--json'], 'PORTABLE_CONFIG');
   error(['check', 'missing', '--json'], 'PORTABLE_CONFIG');
   error(['asset-path', '--kind', 'personal', '--id', 'example', '--json', '--device', path.join(home, 'missing.toml')], 'CONFIG_TOML');

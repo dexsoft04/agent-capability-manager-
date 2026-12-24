@@ -255,9 +255,10 @@ printf 'fixture-credential-value'
         if (process.env.ACM_TEST_SECRET) process.exit(80);
         console.log(${JSON.stringify(version)});
       } else {
-        const nested = spawnSync(process.execPath, ['-e', 'process.exitCode = +(process.env.ACM_TEST_SECRET !== "fixture-credential-value")']);
+        const expected = process.env.ACM_MODE === 'project' ? 'fixture-dotenv-value' : 'fixture-credential-value';
+        const nested = spawnSync(process.execPath, ['-e', 'process.exitCode = +(process.env.ACM_TEST_SECRET !== process.argv[1])', expected]);
         console.log(JSON.stringify({ cwd: process.cwd(), mode: process.env.ACM_MODE, common: process.env.ACM_COMMON,
-          keyMatches: process.env.ACM_TEST_SECRET === 'fixture-credential-value', nested: nested.status, args }));
+          keyMatches: process.env.ACM_TEST_SECRET === expected, nested: nested.status, args }));
       }
     `);
     engines[engine] = { executable: process.execPath, nodeEntry: stub };
@@ -293,6 +294,18 @@ printf 'fixture-credential-value'
   assert.equal(JSON.parse(refused.stderr).error.code, 'LAUNCH_SECRET');
   assert.equal(refused.stdout, '');
   assert.doesNotMatch(refused.stderr, /fixture-credential-value/);
+  f.put('work with spaces/.env', 'ACM_ENVS=named\nACM_MODE=project\nACM_TEST_SECRET=fixture-dotenv-value\n');
+  for (const engine of Object.keys(versions)) {
+    const preview = f.invoke(['preview', '--engine', engine, '--json']);
+    assert.equal(preview.status, 0, preview.stderr);
+    assert.doesNotMatch(preview.stdout, /fixture-dotenv-value/);
+    assert.ok(JSON.parse(preview.stdout).launchVariables.some(row => row.name === 'ACM_TEST_SECRET' && row.source === 'dotenv'));
+    const result = f.invoke(['--', engine, '--', 'fixture prompt']);
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    const { args, ...observed } = JSON.parse(result.stdout);
+    assert.deepEqual(observed, { cwd: f.cwd, mode: 'project', common: 'retained', keyMatches: true, nested: 0 });
+    assert.deepEqual(args.slice(-2), ['--', 'fixture prompt']);
+  }
 });
 
 test('Win32 runs the installed native executable and both explicitly selected shells', windows, t => {
