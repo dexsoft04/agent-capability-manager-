@@ -28,7 +28,7 @@
 | D-22 | 启动输出 | ACM 在交互启动前向 stderr 打印一行选择摘要。成功的非交互和协议启动默认静默。可关闭摘要或显式强制显示。 | 已实现，格式见 D-25 |
 | D-23 | DeepSeek Harness | `acm -- dsh` 作为普通程序保留原生 profile 和参数。显式管理命令保留旧 headless 适配。Orca 的 DeepSeek Harness Chat 使用固定 ACP 命令。 | 已实现 |
 | D-24 | 共享目录的 env | Git 工作树优先使用自己的 dotenv。若工作树内没有 dotenv，可从最近的外层 dotenv 继承 ACM 选择器。子进程的 `ACM_ENVS` 反映实际选择。 | 已实现 |
-| D-25 | 启动提示格式 | 格式为 `▶ acm(0.1.0) env=example-dev (/home/you/project/.env)`。选中 env 时标明来源和逗号分隔的名称。找到 `.env` 但未选 env 时只显示 `▶ acm(0.1.0) env=none`。两者均无时静默。版本与 `acm --version` 和安装收据一致。 | 已实现 |
+| D-25 | 启动提示格式 | 格式为 `▶ acm(0.1.0) env=example-dev (/home/you/project/.env)`。选中 env 时标明来源和逗号分隔的名称。找到 `.env` 但未选 env 时显示 `▶ acm(0.1.0) env=none`。两者均无且无原生标注时静默。版本与 `acm --version` 和安装收据一致。 | 已实现 |
 | D-26 | ACM 不审查原生参数 | ACM 只选择 env、装配能力并为本次进程注入环境。启动分隔符后的原生 argv 原样交给目标程序，由引擎和用户决定工作区、审批、沙箱、信任、权限和加载顺序。preview 与启动提示只标注识别到的模式和加载来源。此裁决取代 D-21 的原生参数限制及以往任何相反裁决。 | 当前裁决 |
 
 ## 维护约定

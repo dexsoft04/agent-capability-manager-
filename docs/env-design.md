@@ -45,7 +45,7 @@ Linux 上可在 Orca Settings → Agents 的 **Command** 栏使用 `acm -- codex
 | `--env` 选择 env，未找到 `.env` | `▶ acm(0.1.0) env=example-dev (--env)` |
 | 进程的 `ACM_ENVS` 选择 env | `▶ acm(0.1.0) env=example-dev (ACM_ENVS)` |
 | 找到 `.env`，没有选中 env | `▶ acm(0.1.0) env=none` |
-| 没有 `.env`，也没有选中 env | 静默 |
+| 没有 `.env`、选中的 env 或可标注的原生来源 | 静默 |
 
 管道、`app-server`、`-p` / `--print`、`--mode json` / `rpc` 等启动默认静默，其中 Codex 的 `-p` 是原生 profile 选项。`--quiet` 或调用进程的 `ACM_QUIET=1` 关闭提示，`ACM_BANNER=1` 可强制显示已有摘要，关闭开关优先。路径控制字符会转义，摘要不输出启动变量值或密钥。带 `--` 的 `acm preview --engine codex -- -p dev --add-dir /path/to/project` 标注结构化模式和识别到的原生加载来源。启动提示也标注这些来源。该标注不作为启动条件。配置覆盖只显示选项名，避免输出覆盖值。ACM 装配错误通过 stderr 和退出状态返回。
 
