@@ -19,6 +19,8 @@ acm --env network-diagnostics -- codex -p dev
 
 示例中的命名 ACM env 和 Codex 原生 `dev` 参数须按设备配置准备。第一个 `--` 前的 `--env NAME` 显式选择一个 ACM env。省略时只装配公共 `config.toml`，显式选择时再读同根 `profiles/NAME.toml`，缺失或非法名称立即报错。工作目录、Git、Bot 和账号均不参与选择，也无需登记。
 
+零配置也是正常启动路径。没有 ACM 配置根或公共文件，且未显式选择 ACM env 时，shell、普通 CLI 和 Codex、Pi、Claude 按原生程序启动，沿用调用进程的变量、cwd、信任和参数。此时 ACM 不创建任何配置或样板，也不要求设备文件、原生引擎适配版本或目录授权。显式选中的命名 ACM env 可独立存在，缺少公共文件时按空公共层合并。已存在的配置损坏、名称不存在或配置源校验失败会报错。
+
 普通 shell 和外部 CLI 共用原生启动路径。目标程序须实际存在并可执行，ACM 按参数数组启动，继承 cwd、标准输入输出、TTY 和退出行为。普通程序只装配声明的启动变量。直用 `codex`、`pi`、`claude` 继续由各自适配器处理能力、原生参数和信任。普通 shell 无引擎 Skill、Hook 或 MCP 投影。独立的 `codex-notebook` 保留其入口与状态根。
 
 公共层放共用选择，命名层只写差异。引擎能力按类型和 ID 覆盖公共层，省略项继承，空列表不清除公共项。原生未被声明的内容仍循原生发现。Skill、规则和 MCP 定义等继续维护各自原件，TOML 引用文件或 ID。
@@ -77,6 +79,8 @@ Linux 从 `~/.local/bin/agent-key` 解析已安装的取值程序，并核验真
 ## 通用启动的实现状态与验收
 
 2026-12-24 本机 Linux 用户级发行已更新到 `3d47106d9ed5`。更新前，`f2265d045ad6` 上的 `acm -- zsh` 返回 `LAUNCH_SYNTAX`。更新后，从默认入口验证了 zsh、sh、bash 和 `acm --env devops -- git --version`。发行包另通过 PTY、子进程继承、父 Shell 恢复、退出与 SIGINT、隔离取钥和三引擎回归。真实变量映射和 Win10 通用启动仍待各自验收。
+
+零配置启动与命名层独立存在属于后续候选行为，单独使用空 HOME、空配置目录及命名层夹具验证。
 
 - Linux 在普通终端和 PTY 中分别启动 zsh、sh、bash，检查 cwd、标准输入输出、引号和空参数、TTY、SIGINT 与退出码。用代表性外部 CLI 验证公共和命名覆盖、子进程继承以及退出后父 Shell 原值。
 - 用隔离假值核对显式取值、覆盖后只取有效引用、缺失授权或取值失败阻止启动及日志无值。并行复核 Codex、Pi、Claude Code 的原生适配和 Codex linked worktree 信任，独立核对 `codex-notebook` 入口。
