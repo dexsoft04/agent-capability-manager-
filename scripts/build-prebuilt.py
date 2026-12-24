@@ -93,6 +93,7 @@ def build(revision, output):
     revision = command("git", "rev-parse", "--verify", "--end-of-options", revision + "^{commit}").decode().strip()
     source = release_files(revision)
     program = {name: data for name, data in source.items() if PROGRAM_FILE.fullmatch(name)}
+    version = json.loads(program["package.json"])["version"]
     executable, go_license = windows_launcher(source["packaging/prebuilt/acm_windows.go"])
     output.mkdir(parents=True, exist_ok=True)
     packages = []
@@ -102,7 +103,7 @@ def build(revision, output):
         ("win32", "acm-win10-x64", ["x64"]),
     ]:
         manifest = {
-            "revision": revision, "platform": platform, "arches": arches,
+            "revision": revision, "version": version, "platform": platform, "arches": arches,
             "files": {file: hashlib.sha256(data).hexdigest() for file, data in sorted(program.items())},
         }
         files = {f"program/{file}": (data, 0o644) for file, data in program.items()}

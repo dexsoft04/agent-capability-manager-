@@ -71,13 +71,18 @@ function readFile(file) {
 
 function metadata(dir) {
   const value = JSON.parse(readFile(path.join(dir, 'release.json')));
-  const { revision, files } = value;
+  const { revision, version, files } = value;
   requireThat(typeof revision === 'string' && revisionPattern.test(revision) &&
     Object.hasOwn(files, 'bin/acm.mjs') && Object.hasOwn(files, 'package.json'),
   'Invalid ACM release manifest.');
   for (const [file, sha256] of Object.entries(files)) {
     requireThat(programFile.test(file) && typeof sha256 === 'string' && /^[a-f0-9]{64}$/.test(sha256),
       'Invalid program file in the ACM release manifest.');
+  }
+  if (version !== undefined) {
+    requireThat(typeof version === 'string' && version.length > 0 &&
+      version === JSON.parse(readFile(path.join(dir, 'package.json'))).version,
+    'ACM release version does not match the packaged program.');
   }
   return value;
 }
@@ -189,7 +194,7 @@ function removablePaths({ root, marker, current, bin, entry, releases, lock, bar
 function checkRelease(dir, release) {
   trustedDirectory(dir);
   const installed = metadata(dir);
-  requireThat(installed.revision === release.revision && installed.platform === release.platform &&
+  requireThat(installed.revision === release.revision && installed.version === release.version && installed.platform === release.platform &&
     JSON.stringify(installed.arches) === JSON.stringify(release.arches) &&
     JSON.stringify(installed.files) === JSON.stringify(release.files), 'Existing ACM release differs from the package.');
   validateProgram(dir, installed.files);
@@ -240,7 +245,13 @@ async function main() {
       trustedDirectory(releases);
       installed = fs.readdirSync(releases).filter(name => revisionPattern.test(name)).sort();
     }
-    return { action, active, previous, entry, releases: installed, writtenPaths, removedPaths,
+    let version;
+    if (active) {
+      const dir = path.join(releases, active);
+      trustedDirectory(dir);
+      version = metadata(dir).version ?? JSON.parse(readFile(path.join(dir, 'package.json'))).version;
+    }
+    return { action, active, version, previous, entry, releases: installed, writtenPaths, removedPaths,
       written: writtenPaths, removed: removedPaths };
   };
   const report = result => console.log(JSON.stringify(result, null, 2));

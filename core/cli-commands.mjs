@@ -148,8 +148,8 @@ export const commands = Object.freeze({
 export const root = {
   name: 'acm',
   summary: 'Agent Capability Manager. Browse envs, check launch plans, or start a native program.',
-  usage: ['acm --help [--json]', 'acm COMMAND [OPTIONS]', 'acm [--quiet] [--env NAME[,NAME...]]... -- PROGRAM [ARGUMENTS...]'],
-  parameters: [helpOption, jsonOption, launchEnv, launchQuiet, positional('PROGRAM', 'Executable or shell after --.'),
+  usage: ['acm --help [--json]', 'acm --version', 'acm COMMAND [OPTIONS]', 'acm [--quiet] [--env NAME[,NAME...]]... -- PROGRAM [ARGUMENTS...]'],
+  parameters: [helpOption, toggle('version', 'Show the ACM version.'), jsonOption, launchEnv, launchQuiet, positional('PROGRAM', 'Executable or shell after --.'),
     parameter('ARGUMENTS', 'variadic', 'Original program arguments, including the program’s own --help and --json.'),
     ...[policy, device, workspace, project, role, expect, auth, native, limited].map(item => ({
       ...item, description: 'For a named agent only. ' + item.description,

@@ -88,14 +88,29 @@ test('Git worktrees inherit only the selector from an outer dotenv', t => {
 
 test('launch banners are one stderr line and quiet takes precedence over force', t => {
   const f = fixture(t);
+  const version = f.invoke(['--version']);
+  assert.equal(version.status, 0, version.stderr);
+  assert.equal(version.stderr, '');
+  assert.match(version.stdout, /^\d+\.\d+\.\d+[^\r\n]*\n$/);
+  const banner = `▶ acm(${version.stdout.trim()})`;
   const file = f.put('project/.env', 'ACM_ENVS=example-game\nEXAMPLE_TOKEN=fixture-secret\n');
   const cmd = ['--', process.execPath, '-e', 'console.log("native")'];
   assert.equal(f.invoke(cmd).stderr, '');
-  const forced = f.invoke(cmd, { ACM_BANNER: '1' });
+  const force = { ACM_BANNER: '1' };
+  const forced = f.invoke(cmd, force);
   assert.equal(forced.stdout, 'native\n');
-  assert.equal(forced.stderr, `ACM · .env ${file} · env example-game (来自 .env)\n`);
-  assert.equal(f.invoke(['--quiet', ...cmd], { ACM_BANNER: '1' }).stderr, '');
-  assert.equal(f.invoke(cmd, { ACM_BANNER: '1', ACM_QUIET: '1' }).stderr, '');
+  assert.equal(forced.stderr, `${banner} env=example-game (${file})\n`);
+  assert.equal(f.invoke(['--env', 'example-dev,example-game', ...cmd], force).stderr,
+    `${banner} env=example-dev,example-game (--env, .env ${file})\n`);
+  assert.equal(f.invoke(['--quiet', ...cmd], force).stderr, '');
+  assert.equal(f.invoke(cmd, { ...force, ACM_QUIET: '1' }).stderr, '');
+  fs.writeFileSync(file, 'ACM_ENVS=\n');
+  assert.equal(f.invoke(cmd, force).stderr, `${banner} env=none\n`);
+  fs.unlinkSync(file);
+  assert.equal(f.invoke(cmd, force).stderr, '');
+  assert.equal(f.invoke(cmd, { ...force, ACM_ENVS: '' }).stderr, '');
+  assert.equal(f.invoke(cmd, { ...force, ACM_ENVS: 'example-dev' }).stderr, `${banner} env=example-dev (ACM_ENVS)\n`);
+  assert.equal(f.invoke(['--env', 'example-dev', ...cmd], force).stderr, `${banner} env=example-dev (--env)\n`);
   const lines = [];
   const tty = { stdin: { isTTY: true }, stdout: { isTTY: true }, stderr: { isTTY: true, write: line => lines.push(line) } };
   const selection = { names: ['example-dev'], dotenvPath: '/safe\nescape/.env', source: 'cli' };
@@ -104,7 +119,7 @@ test('launch banners are one stderr line and quiet takes precedence over force',
     assert.equal(launchBanner(engine, args, selection, false, {}, tty), undefined);
   }
   launchBanner('codex', ['-p', 'dev'], selection, false, {}, tty)();
-  assert.deepEqual(lines, ['ACM · .env /safe\\u{a}escape/.env · env example-dev (来自 命令行)\n']);
+  assert.deepEqual(lines, [`${banner} env=example-dev (--env, .env /safe\\u{a}escape/.env)\n`]);
 });
 
 test('JSON preview labels ordered selections and conflicting IDs without printing variable values', t => {

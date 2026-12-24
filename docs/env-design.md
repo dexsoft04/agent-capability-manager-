@@ -36,7 +36,7 @@ Orca 1.4.321 的 Codex Chat 在工作区 cwd 中启动 stdio `app-server`，用 
 
 Pi Chat 传递 `--mode rpc`，按会话附加模型、思考等级、指令、Skill、工具范围、扩展或恢复参数。ACM 核对 Orca 1.4.321 的两种后台扩展，使用已核对内容的会话副本，保留 Pi 的原生发现与标准输入输出。别的扩展或会话恢复如改变必需绑定，会在 preview 和启动时给出原因。Claude Code 的 Linux 会话适配接受 2.1.358、2.1.357 和 2.1.356。DeepSeek Harness 0.3.0-rc.4 自带 `dsh`，直接启动经普通程序路由，`dsh --profile acp` 由 Orca 的 Chat 固定调用。Linux 上通过 ACM 启动时，在 Orca Settings → Agents 的 **Command** 栏给 Codex 填 `acm -- codex`，给 Pi 填 `acm -- pi`。可编辑的 Claude 栏可填 `acm -- claude`。原生选项继续放在 **Arguments** 栏。接口依据为 [Orca 原生 Chat](https://github.com/stablyai/orca/blob/v1.4.321/docs/site/content/docs/agents/native-chat.mdx)、[Pi RPC](https://github.com/lhdrc/pi/blob/main/packages/coding-agent/docs/rpc.md)、[Claude Code CLI](https://code.claude.com/docs/en/cli-reference) 和 [Orca 固定 ACP 命令](https://github.com/stablyai/orca/blob/v1.4.321/src/shared/agent-launch/catalog/acp-chat-command-display.ts)。
 
-**目标行为。** 交互式 TTY 启动在原生程序输出前向 stderr 打印一行。提示以 `▶ ` 开头。已安装程序从同一发行目录的 `release.json` 读取版本，源码运行时从 `package.json` 读取。版本与 `acm --version` 和安装收据的 `version` 一致。多个 env 用逗号连接。
+交互式 TTY 启动在原生程序输出前向 stderr 打印一行。提示以 `▶ ` 开头。已安装程序从同一发行目录的 `release.json` 读取版本，源码运行时从 `package.json` 读取。版本与 `acm --version` 和安装收据的 `version` 一致。多个 env 用逗号连接。
 
 | 情形 | 启动提示 |
 | --- | --- |

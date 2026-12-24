@@ -17,7 +17,7 @@ import { applyLaunchKeys, launchDeclarations, launchKeyHelper, launchVariableVie
 import { helpRequest, normalizeOutputArgs, printHelp } from '../core/cli-help.mjs';
 import { commands, exitCodes, root } from '../core/cli-commands.mjs';
 import { launchPathRedactor, projectLaunchSelection } from '../core/project-env.mjs';
-import { launchBanner } from '../core/launch-output.mjs';
+import { launchBanner, readAcmVersion } from '../core/launch-output.mjs';
 import { verifyCodexAppServer } from '../core/codex-app-server.mjs';
 
 const contextFlags = ['policy', 'device', 'project', 'env', 'engine', 'workspace', 'role', 'json'];
@@ -261,6 +261,7 @@ function outputDevice(action, opts) {
 async function main() {
   requireThat(Number(process.versions.node.split('.')[0]) >= 22, '需要 Node.js 22 或更新版本');
   const args = normalizeOutputArgs(process.argv.slice(2), requireThat);
+  if (args.length === 1 && args[0] === '--version') return console.log(readAcmVersion());
   const help = helpRequest(args, root, commands, requireThat, { defaultHelp: true, helpCommand: true });
   if (help) return printHelp(help, { root, commands, exitCodes });
   const { action, opts, prompt, previewArgv, agentArgv, deviceAction, program, programArgs } = parseEntry(args);
