@@ -6,7 +6,7 @@
 ## 启动程序
 
 ```text
-acm [--env NAME[,NAME...]]... -- PROGRAM [原生参数...]
+acm [--quiet] [--env NAME[,NAME...]]... -- PROGRAM [原生参数...]
 acm -- zsh
 acm -- sh
 acm -- bash
@@ -30,6 +30,14 @@ Windows 候选对 `codex`、`pi` 和 `claude` 裸名复用各引擎入口解析�
 
 公共层放共用选择，命名层只写差异。引擎能力按类型和 ID 覆盖公共层，省略项继承，空列表不清除公共项。原生未被声明的内容仍循原生发现。Skill、规则和 MCP 定义等继续维护各自原件，TOML 引用文件或 ID。
 
+## Orca 结构化启动
+
+**目标行为。** Orca 1.4.321 的 Codex Chat 在工作区 cwd 中启动 stdio `app-server`，用 RPC 选择线程 cwd 和审批。在存在 Orca 状态 Hook 时，Orca 启动参数包含 `-c 'hooks.state={…}'`，只应关闭 Orca 自己的状态回调。Orca 的 Arguments 可再提供原生参数。受管的 ACM 入口验证 stdio 路由和 Hook 覆盖，保留自己的会话参数与原生审批。任意配置覆盖、更改目录、替换 Hook 信任或打开其他传输的参数均须独立核验。使用 `acm preview --engine codex -- [原生参数...]` 查看参数门槛。接口依据为 [Codex App Server](https://learn.chatgpt.com/docs/app-server) 和 [Orca 1.4.321 的 Codex 启动实现](https://github.com/stablyai/orca/blob/v1.4.321/src/main/codex/structured/launch/codex-structured-launch-resolution.ts)。
+
+Pi Chat 传递 `--mode rpc`，按会话附加模型、思考等级、指令、Skill、工具范围、扩展或恢复参数。Pi 的原生启动参数与标准输入输出原样保留，已有的必需绑定检查继续生效。Claude Code 的 Linux 会话适配拟加入 2.1.358，保留 2.1.356 和 2.1.357。DeepSeek Harness 0.3.0-rc.4 自带 `dsh`，直接启动经普通程序路由，`dsh --profile acp` 由 Orca 的 Chat 固定调用。带 ACM 的 Orca 启动命令填写在 Settings → Agents 的 **Command** 栏，原生选项继续放在 **Arguments** 栏。接口依据为 [Orca 原生 Chat](https://github.com/stablyai/orca/blob/v1.4.321/docs/site/content/docs/agents/native-chat.mdx)、[Pi RPC](https://github.com/lhdrc/pi/blob/main/packages/coding-agent/docs/rpc.md) 和 [Orca 固定 ACP 命令](https://github.com/stablyai/orca/blob/v1.4.321/src/shared/agent-launch/catalog/acp-chat-command-display.ts)。
+
+交互式 TTY 启动只在原生启动前向 stderr 打印一行，例如 `ACM · .env /path/to/.env · env example-dev (来自 .env)`。没有文件时显示「无 .env」。env 来源可为命令行、.env、进程环境或未配置。管道、`app-server`、`-p` / `--print`、`--mode json` / `rpc` 等启动默认静默。可用 `--quiet` 或调用进程的 `ACM_QUIET=1` 关闭提示，用 `ACM_BANNER=1` 强制向 stderr 打印，关闭开关优先。可选能力诊断通过 preview 查看。启动硬错误仍通过 stderr 和退出状态返回。启动摘要只列路径、env 名称与来源。
+
 ## 项目 .env 和多 env 合并
 
 **已支持，Linux 已验收。** `acm --help --json` 和 `acm preview --help --json` 的 `features` 以 `status: "supported"` 标注此功能。
@@ -41,13 +49,13 @@ ACM_ENVS=example-dev,example-game
 EXAMPLE_LOG_LEVEL=info
 ```
 
-ACM 从启动 cwd 向上查找，选取最近的一份 `.env`。Git 工作树内包含其顶层在内，其他目录最多查到文件系统根。多份文件不合并。cwd 仍原样传给目标程序，同一 cwd 可通过 `--env` 自由改选。
+ACM 从启动 cwd 向上查找，选取最近的一份 `.env`。Git 工作树内包含其顶层在内。如果工作树内没有文件，允许从最近的外层 `.env` 读出 `ACM_ENVS`，其他变量的注入范围仍止于工作树根。工作树外最多查到文件系统根。多份文件不合并。cwd 仍原样传给目标程序，同一 cwd 可通过 `--env` 自由改选。
 
 env 选择按 `--env`、`.env` 的 `ACM_ENVS`、调用进程的 `ACM_ENVS` 依次取首个已提供来源。`--env` 可重复，每项可逗号分隔，按命令行出现顺序展开；`ACM_ENVS` 也按逗号拆分。空的 `ACM_ENVS` 仅选公共配置。完全未提供时也只加载公共层，无配置仍可原生启动。先读公共 `config.toml`，再按列出顺序读取同根的 `profiles/NAME.toml`，后层覆盖前层。任何选中的合法名称不存在时直接以配置错误退出 `2`，错误只列名称。非法列表或非法名称报错时不回显输入。
 
 多层合并适用于 `version = 2` 的能力装配。旧版审计策略仍使用单个 env，保留按工作区校验授权。能力按类型和 ID 覆盖，规则和独立指令分别按文件覆盖。跨层大小写冲突仍报错。任何一层要求保留原生 Hook 都会保留该要求。
 
-`.env` 用标准 dotenv 键值语法，变量名由项目使用者决定。除选择器 `ACM_ENVS` 外，变量注入本次启动进程及子进程。变量优先级为 `.env`、最终 `[launch.env]` 项、调用进程继承值；被 `.env` 覆盖的同名 `agent_key` 不检查取值授权、不调用密码本。受管适配器核定的内部变量沿用原有机制。
+`.env` 用标准 dotenv 键值语法，变量名由项目使用者决定。选中 env 时，以逗号分隔的实际选择作为 `ACM_ENVS` 注入本次启动进程及子进程。其余变量优先级为 `.env`、最终 `[launch.env]` 项、调用进程继承值；被 `.env` 覆盖的同名 `agent_key` 不检查取值授权、不调用密码本。受管适配器核定的内部变量沿用原有机制。
 
 `acm preview --json` 使用相同的选择规则。`selection.envs` 按层列出名称和来源 `cli`、`dotenv` 或 `process`，`selection.dotenvPath` 给出文件绝对路径或 `null`，`selection.conflicts` 列出被覆盖项的 `kind`、`name`、`from` 和 `to`，其中 `null` 代表公共层。单值兼容字段 `env` 或 `context.env` 显示最后选中的名称。`launchVariables` 只显示名称和 `literal`、`agent-key`、`dotenv` 来源类型。ACM 的诊断、错误和预览不显示变量值。
 
