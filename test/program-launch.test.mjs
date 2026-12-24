@@ -332,7 +332,9 @@ test('Win32 bare ACM names run both generations of installed npm entrypoints', w
       }
     }
     f.put(`${root}/pi.cmd`, '"%~dp0..\\outside.js" %*\r\n');
-    const missing = f.invoke(['--', 'pi'], { env });
+    // Keep the negative case from finding a real npm installation after this shim.
+    const missing = f.invoke(['--', 'pi'], { env: { ...env, PATH: path.join(f.folder, root) } });
+    assert.equal(missing.status, 2, 'The malformed Pi shim should leave no eligible executable.');
     assert.equal(JSON.parse(missing.stderr).error.code, 'ENGINE_MISSING');
     assert.match(missing.stderr, /shim target disagrees/);
   }
