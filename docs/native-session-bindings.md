@@ -18,13 +18,13 @@ required = ["godot-editor"]
 required = ["session-audit"]
 ```
 
-`enabled` 表示按目标能力投递，未验证的项进入预览和启动提示。`required` 表示在此会话中启用，目标缺失、版本不匹配、同名来源冲突或调用参数使来源不可核对时，预览和启动返回失败。`disabled` 或未选择的项不由 ACM 投递，原生独立注册仍由引擎管理。命名层按 ID 覆盖公共选择，源文件内的重复状态和大小写别名会报错。跨平台复用的是这些 ID 和选取语义。
+`enabled` 表示按目标能力投递，未验证的项进入预览。`required` 表示该项需要有效的 ACM 目标绑定。绑定缺失、配置损坏或已批准的内容有变化时，预览和启动报告装配错误。独立原生来源优先保留，无法核对的原生目录或版本用于预览诊断。`disabled` 或未选择的项不由 ACM 投递，原生独立注册由引擎管理。命名层按 ID 覆盖公共选择，源文件内的重复状态和大小写别名会报错。
 
 `required` 的启动前检查证明装配映射或原生注册来源。后续服务启动、工具可用性和调用权限由引擎报告。Codex 沿用现有的 `hooks.require_native` 原生信任核验。Pi 和 Claude 在该要求生效时保留原工作目录、Hook 发现和原生信任，已有 Hook 仍由引擎原位加载。预览用 `nativeHookDiscovery: preserved` 表示保留原生发现。Pi 的 `--no-extensions`、Claude 的 `--settings` 和其他原生参数均原样透传。preview 标注其来源，具体加载及运行由引擎决定。指定某个必需 Hook 时使用逐项 `required`，并由设备绑定核对其具体原生目标。
 
 ## 设备绑定和原生目标
 
-Pi 和 Claude 的候选实现从 `device.toml` 的 `[roots].session-bindings` 获取 `<platform>-<engine>.toml`，仅对该平台、匹配版本和列明的 ID 生效。`[roots].mcp` 继续指向原生 `mcp_servers` 定义根，各引擎可复用同一个本地 stdio 来源。
+Pi 和 Claude 从 `device.toml` 的 `[roots].session-bindings` 获取 `<platform>-<engine>.toml`，按平台、引擎和列明的 ID 查找目标。`engine_version` 可记录曾验收的版本。`[roots].mcp` 指向原生 `mcp_servers` 定义根，各引擎可复用同一个本地 stdio 来源。
 
 旁路验收通用发行时，可以在命令的环境里指定发行的 `bin` 路径和经设备固定的策略根及设备文件，然后使用同样的 `acm preview --env demogame --engine <engine>` 或 `acm --env demogame -- <engine>`。这样可以逐引擎验收范围明确的选择，不必替换默认安装或注册项目目录。
 
