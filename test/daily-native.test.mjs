@@ -54,7 +54,9 @@ test('the native Linux entries preserve cwd and argv and report unmapped selecti
       const args = process.argv.slice(2);
       if (args[0] === '--version') console.log(${JSON.stringify(version)});
       else {
-        const flag = args.indexOf(${JSON.stringify(engine === 'pi' ? '--extension' : '--mcp-config')});
+        const separator = args.indexOf('--');
+        const options = separator < 0 ? args : args.slice(0, separator);
+        const flag = options.indexOf(${JSON.stringify(engine === 'pi' ? '--extension' : '--mcp-config')});
         const staged = flag < 0 ? [] : [fs.readFileSync(args[flag + 1], 'utf8')];
         console.log(JSON.stringify([process.cwd(), process.env.HOME, args, ...staged]));
       }
@@ -77,13 +79,34 @@ test('the native Linux entries preserve cwd and argv and report unmapped selecti
     assert.equal(named.status, 0, named.stderr);
     assert.deepEqual(JSON.parse(named.stdout), [cwd, home, args]);
     assert.match(named.stderr, /capabilities: mcp\./);
-    const hookUnverified = invoke('preview', '--engine', engine, '--env', 'native-hook');
-    assert.equal(hookUnverified.status, 2);
-    assert.match(JSON.parse(hookUnverified.stdout).issues[0], /requires native Hooks/);
-    const hookBlocked = invoke('--env', 'native-hook', '--', engine, ...args);
-    assert.equal(hookBlocked.status, 2);
-    assert.equal(hookBlocked.stdout, '');
-    assert.match(hookBlocked.stderr, /SESSION_BINDING_REQUIRED/);
+    const hookPreview = invoke('preview', '--engine', engine, '--env', 'native-hook');
+    assert.equal(hookPreview.status, 0, hookPreview.stderr || hookPreview.stdout);
+    const nativeHookView = JSON.parse(hookPreview.stdout);
+    assert.equal(nativeHookView.nativeHookDiscovery, 'preserved');
+    assert.deepEqual(nativeHookView.hooks, []);
+    assert.deepEqual(nativeHookView.issues, []);
+    const nativeHookLaunch = invoke('--env', 'native-hook', '--', engine, ...args);
+    assert.equal(nativeHookLaunch.status, 0, nativeHookLaunch.stderr);
+    assert.deepEqual(JSON.parse(nativeHookLaunch.stdout), [cwd, home, args]);
+    const preservingOptions = engine === 'pi' ? ['--no-skills', '--no-mcp'] : ['--disable-slash-commands', '--strict-mcp-config', '--mcp-config=servers.json'];
+    for (const option of preservingOptions) {
+      const retained = invoke('--env', 'native-hook', '--', engine, option, ...args);
+      assert.equal(retained.status, 0, retained.stderr);
+      assert.deepEqual(JSON.parse(retained.stdout), [cwd, home, [option, ...args]]);
+    }
+    const changingOptions = engine === 'pi'
+      ? [['--extension', 'another.mjs'], ['-ne'], ['--agent-dir', 'other'], ['--no-approve'], ['--resume']]
+      : [['--settings=other.json'], ['--setting-sources=project'], ['--bare'], ['--plugin-dir=other'], ['--worktree=other']];
+    for (const options of changingOptions) {
+      const blocked = invoke('--env', 'native-hook', '--', engine, ...options, ...args);
+      assert.equal(blocked.status, 2, blocked.stdout);
+      assert.equal(blocked.stdout, '');
+      assert.match(blocked.stderr, /SESSION_BINDING_REQUIRED/);
+    }
+    const positional = ['--', ...changingOptions.flat()];
+    const retained = invoke('--env', 'native-hook', '--', engine, ...positional);
+    assert.equal(retained.status, 0, retained.stderr);
+    assert.deepEqual(JSON.parse(retained.stdout), [cwd, home, positional]);
     assert.equal(invoke('--env', 'native-hook', '--', engine, '--version').status, 0);
     const preview = invoke('preview', '--engine', engine, '--env', 'required');
     assert.equal(preview.status, 2);
@@ -147,6 +170,9 @@ test('the native Linux entries preserve cwd and argv and report unmapped selecti
         hooks: [{ type: 'command', command: '/usr/bin/true' }],
       }] } }));
     const hookTarget = engine === 'pi' ? 'extension="native-audit.mjs"' : 'event="SessionStart"\ngroup=0\nhandler=0';
+    const inPlace = invoke('--env', 'native-hook', '--', engine, ...args);
+    assert.equal(inPlace.status, 0, inPlace.stderr);
+    assert.deepEqual(JSON.parse(inPlace.stdout), [cwd, home, args]);
     fs.appendFileSync(binding, `\n[hooks.audit]\n${hookTarget}\nsha256="${createHash('sha256').update(fs.readFileSync(hook)).digest('hex')}"\n`);
     put('acm/profiles/native-hook.toml', '[hooks]\nrequire_native=true\nenabled=["audit"]\n');
     const verifiedHook = invoke('preview', '--engine', engine, '--env', 'native-hook');

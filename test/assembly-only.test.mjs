@@ -134,11 +134,10 @@ test('the shared loader ignores sibling profiles and a named layer needs no nati
   f.device.acmProfiles.renamed = [f.work];
   f.saveDevice();
   if (process.platform === 'linux') {
-    const result = f.invoke('preview', '--env', 'renamed', '--engine', 'pi');
-    assert.equal(result.status, 2);
-    const preview = JSON.parse(result.stdout);
+    const preview = ok(f.invoke('preview', '--env', 'renamed', '--engine', 'pi'));
     assert.equal(preview.env, 'renamed');
     assert.equal(preview.instructions.status, 'session-append');
+    assert.equal(preview.nativeHookDiscovery, 'preserved');
     assert.deepEqual(preview.unsupported.workflows, [{ id: 'example-flow', mode: 'explicit' }]);
   } else denied(f.invoke('--profile', 'renamed', '--', 'pi'), /暂无 version = 2 装配适配/);
 });
@@ -207,10 +206,9 @@ test('missing, colliding, untrusted and unsupported required selections fail clo
   denied(launch(), /当前定义的信任/);
   denied(launch('--dangerously-bypass-hook-trust'), /ENGINE_ARGS/);
   if (process.platform === 'linux') {
-    const result = f.invoke('preview', '--env', 'sample', '--engine', 'pi');
-    assert.equal(result.status, 2);
-    const preview = JSON.parse(result.stdout);
-    assert.equal(preview.unsupported.hooks.require_native, true);
+    const preview = ok(f.invoke('preview', '--env', 'sample', '--engine', 'pi'));
+    assert.equal(preview.nativeHookDiscovery, 'preserved');
+    assert.deepEqual(preview.issues, []);
     assert.deepEqual(preview.unsupported.mcp, [{ id: 'fixture-server', mode: 'enabled' }]);
   } else denied(f.invoke('--profile', 'sample', '--', 'pi'), /暂无 version = 2/);
 });

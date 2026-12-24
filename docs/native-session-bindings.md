@@ -20,7 +20,7 @@ required = ["session-audit"]
 
 `enabled` 表示按目标能力投递，未验证的项进入预览和启动提示。`required` 表示在此会话中启用，目标缺失、版本不匹配、同名来源冲突或调用参数使来源不可核对时，预览和启动返回失败。`disabled` 或未选择的项不由 ACM 投递，原生独立注册仍由引擎管理。命名层按 ID 覆盖公共选择，源文件内的重复状态和大小写别名会报错。跨平台复用的是这些 ID 和选取语义。
 
-`required` 的启动前检查证明装配映射或原生注册来源。后续服务启动、工具可用性和调用权限由引擎报告。已有 `hooks.require_native` 的 Codex 校验继续生效。Pi 和 Claude 在该要求生效时，须至少匹配一个已选 Hook 的原生绑定，并能核对其余已选启用 Hook。缺失或不匹配时，预览会报告缺口，普通会话会停止启动。单独要求某个 Hook 时可用逐项 `required`。
+`required` 的启动前检查证明装配映射或原生注册来源。后续服务启动、工具可用性和调用权限由引擎报告。Codex 沿用现有的 `hooks.require_native` 原生信任核验。Pi 和 Claude 在该要求生效时保留原工作目录、Hook 发现和原生信任，已有 Hook 仍由引擎原位加载。预览用 `nativeHookDiscovery: preserved` 表示保留原生发现。会改变 Hook 来源或项目上下文的参数会阻断，例如 Pi 的 `--no-extensions` 和 Claude 的 `--settings`。只改变 Skill 或 MCP 来源的选项仍按各自能力的约束处理。指定某个必需 Hook 时使用逐项 `required`，并由设备绑定核对其具体原生目标。
 
 ## 设备绑定和原生目标
 

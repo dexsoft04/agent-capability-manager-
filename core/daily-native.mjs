@@ -15,12 +15,15 @@ const nativeEngines = {
     versions: ['1.11.0'],
     commands: ['install', 'remove', 'uninstall', 'update', 'list', 'config', 'auth', 'mcp'],
     redirects: /^(?:--agent-dir|--no-skills|-ns|--no-extensions|-ne|--export|--list-models|--continue|-c|--resume|-r|--session|--session-id|--fork)(?:=|$)/,
+    // Pi can restore extension and trust options when opening a saved session.
+    hookSourceOverrides: /^(?:--agent-dir|--extension|-e|--no-extensions|-ne|--approve|-a|--no-approve|-na|--continue|-c|--resume|-r|--session|--fork)(?:=|$)/,
   },
   claude: {
     versions: ['2.1.357', '2.1.356'],
     commands: ['accept-program', 'agents', 'attach', 'auth', 'auto-mode', 'doctor', 'gateway', 'import', 'install',
       'logs', 'mcp', 'plugin', 'plugins', 'purge', 'respawn', 'rm', 'setup-token', 'stop', 'kill', 'ultrareview', 'update', 'upgrade'],
     redirects: /^(?:--bare|--safe-mode|--restricted|--bg|--remote|--remote-control|--teleport|--continue|-c|--resume|-r|--fork-session|--worktree|-w|--tmux|--plugin-url|--plugin-dir|--disable-slash-commands)(?:=|$)/,
+    hookSourceOverrides: /^(?:--settings|--setting-sources|--bare|--safe-mode|--restricted|--plugin-dir|--plugin-url|--worktree|-w|--tmux|--bg|--background|--remote|--remote-control|--teleport|--cloud|--environment|--desktop|--resume|-r|--continue|-c|--from-pr)(?:=|$)/,
   },
 };
 
@@ -187,17 +190,13 @@ export function dailyPlan(policy, device, context, ambient = process.env, versio
   for (const kind of ['subagents', 'workflows']) {
     if (assembly[kind].length) unsupported[kind] = assembly[kind];
   }
-  if (bindings.hooks.some(row => row.status === 'unverified') ||
-      assembly.hooks.require_native && !bindings.hooks.some(row => row.status === 'native-hook-matched')) unsupported.hooks = assembly.hooks;
-  const issues = [...bindings.problems];
-  if (assembly.hooks.require_native && (!bindings.hooks.some(row => row.status === 'native-hook-matched') ||
-      bindings.hooks.some(row => row.mode !== 'disabled' && row.status !== 'native-hook-matched'))) {
-    issues.push('The env requires native Hooks; select and verify the native bindings before launching.');
-  }
+  if (bindings.hooks.some(row => row.status === 'unverified')) unsupported.hooks = assembly.hooks;
   const view = {
     engine, ...(context.acmProfile && { env: context.acmProfile }), workspace, verifiedVersions,
     ...guidance, skills: skills.map(({ source, manualBody, filter, ...row }) => row),
-    mcp: bindings.mcp, hooks: bindings.hooks, nativeHooksRequired: assembly.hooks.require_native, issues, unsupported,
+    mcp: bindings.mcp, hooks: bindings.hooks, nativeHooksRequired: assembly.hooks.require_native,
+    ...(assembly.hooks.require_native && { nativeHookDiscovery: 'preserved' }),
+    issues: bindings.problems, unsupported,
   };
   return { view, additions: skills.filter(row => row.source), filters: skills.flatMap(row => row.filter ? [row.filter] : []), documents, bindings };
 }
@@ -337,11 +336,17 @@ export async function runDaily(policy, device, context, argv, checkConfiguration
   const boundary = argv.indexOf('--');
   const options = boundary < 0 ? argv : argv.slice(0, boundary);
   const utility = profile.commands.includes(argv[0]) || options.some(arg => /^(?:--help|-h|--version|-v|-V)$/.test(arg));
-  const native = utility || options.some(arg => profile.redirects.test(arg)) ||
-    engine === 'claude' && Boolean(ambient.CLAUDE_CODE_SAFE_MODE || ambient.CLAUDE_CODE_RESTRICTED);
+  const restricted = engine === 'claude' &&
+    Boolean(ambient.CLAUDE_CODE_SAFE_MODE || ambient.CLAUDE_CODE_RESTRICTED || ambient.CLAUDE_CODE_SIMPLE === '1');
+  const native = utility || restricted || options.some(arg => profile.redirects.test(arg));
   const required = [...plan.view.mcp, ...plan.view.hooks].filter(row => row.required);
+  // The common requirement preserves native discovery. Exact per-ID bindings
+  // are checked separately, without switching the native engine's trust policy.
+  const keepNativeHooks = plan.view.nativeHooksRequired || plan.view.hooks.some(row => row.required);
+  requireThat(!keepNativeHooks || !(restricted || options.some(arg => profile.hookSourceOverrides.test(arg))),
+    'The selected native options change Hook discovery or its project trust context.', 'SESSION_BINDING_REQUIRED');
   if (native) {
-    requireThat(utility || !required.length && !plan.view.nativeHooksRequired,
+    requireThat(utility || !required.length,
       'The selected native mode cannot guarantee the required ACM Hook or MCP bindings.', 'SESSION_BINDING_REQUIRED');
     console.error(`ACM ${engine}: native command or mode selected; ACM session projection is unverified in this mode.`);
     checkConfiguration();
@@ -351,7 +356,7 @@ export async function runDaily(policy, device, context, argv, checkConfiguration
   const stopsBinding = engine === 'pi' ? /^(?:--no-mcp(?:=|$)|--extension(?:=|$)|-e)/ :
     /^(?:--settings|--setting-sources|--mcp-config|--strict-mcp-config|--add-dir)(?:=|$)/;
   const conflictingOptions = options.some(arg => stopsBinding.test(arg));
-  requireThat(!conflictingOptions || !required.length && !plan.view.nativeHooksRequired,
+  requireThat(!conflictingOptions || !required.length,
     'Caller-supplied native source options prevent verification of required bindings.', 'SESSION_BINDING_REQUIRED');
   const servers = conflictingOptions ? [] : plan.bindings.servers;
   if (conflictingOptions && (plan.bindings.servers.length || plan.view.hooks.some(row => row.status === 'native-hook-matched'))) {
