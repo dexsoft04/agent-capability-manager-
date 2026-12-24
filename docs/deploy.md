@@ -1,4 +1,6 @@
-# 部署和撤回
+# 资产部署和撤回
+
+安装 ACM 程序见 [用户级安装指南](prebuilt-install.md)。本页覆盖配置与 ZIP 搬运，以及整目录资产 `install` / `update`、旧版目录授权与 Orca 试点。ZIP 按 env 选装当前仍是设计目标，见 [ACM env 设计](env-design.md#分发与撤回)。
 
 ## 配置与搬运
 

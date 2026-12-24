@@ -53,9 +53,18 @@ test('public help and read-only JSON modes work through the CLI with a zero-conf
     assert.deepEqual(readJson(['help', name, '--json']), page);
   }
   assert.equal(readJson(['describe', '--help', '--json']).name, 'desc');
-  assert.deepEqual(readJson(['preview', '--help', '--json']).outputFields, [
+  const previewHelp = readJson(['preview', '--help', '--json']);
+  assert.deepEqual(previewHelp.outputFields, [
     { name: 'context.env', aliases: [{ name: 'context.acmProfile', deprecated: true }] },
   ]);
+  assert.deepEqual(previewHelp.planned, root.planned);
+  const [dotenv] = root.planned;
+  assert.equal(dotenv.status, 'planned');
+  assert.equal(dotenv.task, '251');
+  assert.deepEqual(dotenv.selectionPrecedence, ['cli', 'dotenv', 'process']);
+  assert.deepEqual(dotenv.outputFields.map(({ name }) => name), ['selection.envs', 'selection.dotenvPath', 'selection.conflicts']);
+  assert.ok(dotenv.parameters[0].repeatable);
+  assert.equal(dotenv.exitCodes[0].code, 2);
   assert.deepEqual(root.parameters.find(({ name }) => name === '--env').aliases, [
     { name: '--acm-profile', deprecated: true }, { name: '--profile', deprecated: true },
   ]);
@@ -71,6 +80,8 @@ test('public help and read-only JSON modes work through the CLI with a zero-conf
   error(['preview', '--incorrect', '--json'], 'USAGE');
   error(['help', 'missing', '--json'], 'USAGE');
   error(['preview', '--env', 'missing', '--json'], 'ACM_PROFILE_SOURCE');
+  error(['preview', '--env', 'missing,second', '--json'], 'ACM_PROFILE_SOURCE');
+  error(['preview', '--env', 'missing', '--env', 'second', '--json'], 'USAGE');
   error(['desc', 'missing', '--json'], 'PORTABLE_CONFIG');
   error(['check', 'missing', '--json'], 'PORTABLE_CONFIG');
   error(['asset-path', '--kind', 'personal', '--id', 'example', '--json', '--device', path.join(home, 'missing.toml')], 'CONFIG_TOML');

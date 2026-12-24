@@ -1,4 +1,6 @@
-# ACM 装配与本机授权
+# ACM 配置与原生装配参考
+
+普通 `acm --env NAME -- AGENT` 的启动和分发契约见 [env 设计](env-design.md)。旧式工作区授权适用于旧版策略、项目命令和专用迁移核对。资产来源、原生目录信任和 Hook 审批各自生效。
 
 ## 查找与设备信任
 
@@ -32,7 +34,7 @@ hooks = "/existing/native-hook-source"
 "example.md" = "<sha256-of-the-exact-UTF-8-file>"
 ```
 
-`allowedWorkspaces` 精确授权共享入口。v2 每个命名 Profile 都需要设备 `[acmProfiles]` 精确授权，复制为另一名称不会继承。设备 `version = 1` 独立于装配版本。仅使用规则或独立指令时才需要对应 `[roots]` 条目。只需要本机默认路径时可省略 `policyRoot`。操作者在设备配置中维护现有引擎直接入口、工作区和内容批准。Orca 的 Workspace ID 映射仅负责选择。
+普通 v2 env 以显式名称选择，无需为每个名称登记工作区。`allowedWorkspaces` 和 `[acmProfiles]` 在使用对应授权规则的旧版策略或专用核对中按实际路径匹配。设备 `version = 1` 独立于装配版本。仅使用规则或独立指令时才需要对应 `[roots]` 条目。只需要本机默认路径时可省略 `policyRoot`。操作者在设备配置中维护现有引擎直接入口、工作区和内容批准。Orca 的 Workspace ID 映射仅负责选择。
 
 ## 知识库目录映射
 
@@ -56,14 +58,20 @@ hooks = "/existing/native-hook-source"
 
 | 意图 | 操作 |
 | --- | --- |
-| 查询或比较声明 | `acm preview`、`acm preview --acm-profile foo`。静态预览标记 `simulation: true`、`executionAllowed: false`。|
-| 核对来源及适配结果 | `acm preview --acm-profile foo --engine codex -p dev`。检查 `assembly`、`native.selection`、`issues` 和 `digest`。无问题的 `native.status: candidate` 表示静态装配候选。 `doctor` 额外调用隔离的 `--version`。|
-| 用同一摘要启动已授权的新会话 | `acm --profile foo --expect DIGEST -- codex -p dev`。启动前复核源、设备授权、装配摘要及引擎版本。引擎退出后回收 ACM 投影。|
+| 查询或比较声明 | `acm preview`、`acm preview --env foo`。静态预览标记 `simulation: true`、`executionAllowed: false`。|
+| 核对来源及适配结果 | `acm preview --env foo --engine codex -p dev`。检查 `assembly`、`native.selection`、`issues` 和 `digest`。无问题的 `native.status: candidate` 表示静态装配候选。 `doctor` 额外调用隔离的 `--version`。|
+| 用同一摘要启动已授权的新会话 | `acm --env foo --expect DIGEST -- codex -p dev`。启动前复核源、设备授权、装配摘要及引擎版本。引擎退出后回收 ACM 投影。|
 | 采用、覆盖或禁用能力 | 编辑公共文件或选定命名文件的对应状态列表。更换规则或显式指令时分别编辑 `rules.file` 或 `instructions.file`。|
 | 更新同一资产 | 维护其既有原件。ID 和引用路径稳定时无需改 Profile。独立指令新增投影或内容变更需要按原始字节更新设备批准。原生 Hook 定义变化由原生信任机制处理。|
 | 查询技能安装目标 | `acm asset-path --kind third-party --id example-skill` 或 `--kind personal`。响应含 `kind`、`id`、`root`、`destination`、`exists`，查询自身不写文件。|
 
-首个 `--` 后的 `-p dev` 或 `--profile dev` 是原生参数。管理命令用 `--acm-profile` 选择 ACM 名称。配置、审批、加载器、信任绕过、恢复及未知原生选项会被拒绝。受控计划失败时，ACM 退出且不会裸启动。
+首个 `--` 后的 `-p dev` 或 `--profile dev` 是原生参数。ACM 名称用 `--env` 选择。配置、审批、加载器、信任绕过、恢复及未知原生选项会被拒绝。受控计划失败时，ACM 退出且不会裸启动。
+
+### Codex 账号、原生配置与 ACM 能力
+
+调用方用既有原生入口选择账号和状态根。Codex 的 `-p NAME` 选择该状态根内的命名配置。ACM 的 `--env NAME` 选择本次工作的能力，这三种选择各自生效。同名入口、env 或命名配置仍须分别核对。
+
+独立状态根保留各自的登录、会话、记忆与 Hook 信任。换用组合入口前须核对实际账号、状态根、有效配置与原生审批，并在有授权的工作区验证组合启动。
 
 现有 Pi、Claude 和 dsh 适配器在标准入口接受一个经过核对的纯位置提示。dsh 仍需要明确接受 headless 限制，例如 `acm --allow-limited -- dsh 'Synthetic prompt'`。
 

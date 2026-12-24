@@ -51,5 +51,12 @@ export function printHelp({ command, json }, { root, commands, exitCodes }) {
     `ACM configuration: ${page.requiresConfig}`, `Key retrieval authorization: ${page.requiresKeyAuthorization}`,
     '', 'Exit codes', ...page.exitCodes.map(({ code, description }) => `  ${code ?? 'native'}  ${description}`),
     '', 'Examples', ...page.examples.map(line => '  ' + line));
+  if (page.planned?.length) {
+    lines.push('', 'Planned features', ...page.planned.flatMap(feature => [
+      `  ${feature.summary} (task ${feature.task})`,
+      ...feature.parameters.flatMap(item => item.syntax.map(syntax => '    ' + syntax)),
+      ...feature.details.map(detail => '    ' + detail),
+    ]));
+  }
   console.log(lines.join('\n'));
 }

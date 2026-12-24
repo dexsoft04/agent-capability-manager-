@@ -71,6 +71,17 @@ Linux 上的 Pi 和 Claude Code 沿用原生配置，并报告 ACM 无法落实�
 
 已有授权的 Codex 配置沿用原生 `-p`、项目规则、账号与 Hook 信任。尚未验证的 Skill、Workflow 和环境规则会话投影会阻断启动。见[会话配置](docs/configuration.md)。
 
+共享资产以本机 `07_AI-Assets` 的固定目录为真源。可以把仓库中的最小示例复制到私有临时目录，再比较公共层与命名差异。
+
+```sh
+sample=$(mktemp -d)
+mkdir -m 700 "$sample/profiles"
+install -m 600 examples/minimal/config.toml "$sample/config.toml"
+install -m 600 examples/minimal/profiles/foo.toml "$sample/profiles/foo.toml"
+acm preview --policy "$sample/config.toml" --json
+acm preview --policy "$sample/config.toml" --env foo --json
+```
+
 ## 浏览能力
 
 ```sh
@@ -99,4 +110,5 @@ acm remove demodev
 - [程序安装、更新、回退和清理](docs/prebuilt-install.md)
 - [ACM env 功能设计及机器输出契约](docs/env-design.md)
 - [ACM 启动与变量来源决策记录](docs/decisions.md)
+- [Codex 原生配置与旧入口审计](docs/codex-entry-parity.md)
 - [能力配置及设备部署](docs/deploy.md)

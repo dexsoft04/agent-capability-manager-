@@ -2,6 +2,8 @@
 
 [平台迁移示例](../policies/codex-platform-migration.toml) 使用合成的项目、角色和 Skill ID。旧环境的工作区、规则、原生 Hook、Workflow、参与者、MCP 与已安装 Skill 由操作者本机盘点。[订立检查合同](codex-entry-parity.md)
 
+迁移前先核对独立原生入口的登录、状态根和 Hook 信任。旧命名引擎配置仍叠加在各自状态根，迁移或撤回 ACM 能力时保留原入口。[账号、原生配置与 ACM 能力](configuration.md#codex-账号原生配置与-acm-能力)
+
 ## 暂存并检查
 
 先确认旧配置的字段。只有 `developer_instructions` 的输入可通过脚本原样暂存正文。其他字段需要单独核对。对于带单项 MCP 定义的输入，可显式用 `--defer-mcp SERVICE` 只暂存指导，并保留服务未验收的阻断。

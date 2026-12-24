@@ -8,6 +8,8 @@ node_modules/
 .env.*
 *.log
 *.trace
+trace.json
 *.trace.json
+*.trace.jsonl
 receipt.json
 *.receipt.json

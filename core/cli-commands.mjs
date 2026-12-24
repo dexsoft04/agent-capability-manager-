@@ -35,14 +35,35 @@ const legacyField = (name, previous) => [{ name, aliases: [alias(previous, true)
 const envField = legacyField('context.env', 'context.acmProfile');
 const envListField = legacyField('envs', 'profiles');
 const envCountField = legacyField('envCount', 'profiles');
+const dotenvSelection = {
+  name: 'dotenv-env-selection',
+  status: 'planned',
+  task: '251',
+  summary: 'Select and merge multiple envs for launch and preview using CLI flags and ACM_ENVS.',
+  commands: ['acm', 'preview'],
+  parameters: [{ name: '--env', repeatable: true, syntax: ['--env NAME[,NAME...]', '--env NAME --env NAME'] }],
+  selectionPrecedence: ['cli', 'dotenv', 'process'],
+  details: [
+    'Use the nearest .env from the launch directory through the Git worktree root, or through the filesystem root outside Git.',
+    'Select names from --env, then ACM_ENVS in .env, then inherited ACM_ENVS, using the first defined source.',
+    'Fall back to the common layer when no names are selected. Later envs override earlier ones, and preview reports conflicts.',
+    'Other .env variables override inherited and same-named agent-key values in this launch. Values stay out of reports and logs.',
+  ],
+  outputFields: [
+    { name: 'selection.envs', type: 'array', description: 'Ordered env names with cli, dotenv, or process sources.' },
+    { name: 'selection.dotenvPath', type: 'string|null', description: 'Absolute path to the selected .env file, if any.' },
+    { name: 'selection.conflicts', type: 'array', description: 'Overridden names and their earlier and later sources without embedded values.' },
+  ],
+  exitCodes: [{ code: 2, kind: 'configuration', description: 'At least one explicitly selected ACM env is missing.' }],
+};
 
 function command(name, summary, usage, parameters, examples, {
-  readOnly = true, requiresConfig = 'never', requiresKeyAuthorization = 'never', aliases = [], outputFields = [], json = true,
+  readOnly = true, requiresConfig = 'never', requiresKeyAuthorization = 'never', aliases = [], outputFields = [], planned, json = true,
 } = {}) {
   return {
     name, summary, usage: usage.map(line => `acm ${name}${line ? ' ' + line : ''}`),
     parameters: [...parameters, helpOption, ...(json ? [jsonOption] : [])], readOnly,
-    requiresConfig, requiresKeyAuthorization, aliases, outputFields, examples,
+    requiresConfig, requiresKeyAuthorization, aliases, outputFields, examples, ...(planned && { planned }),
   };
 }
 
@@ -60,7 +81,7 @@ export const commands = Object.freeze({
     [name, locations], ['acm check demodev --json'], { requiresConfig: 'required', requiresKeyAuthorization: 'conditional' }),
   preview: command('preview', 'Show how ACM resolves an env and report launch blockers.', ['[--env NAME] [--engine ENGINE] [--json]'],
     context, ['acm preview --json', 'acm preview --engine pi --env demodev --json', 'acm preview --engine claude --json'],
-    { requiresConfig: 'conditional', requiresKeyAuthorization: 'conditional', outputFields: envField }),
+    { requiresConfig: 'conditional', requiresKeyAuthorization: 'conditional', outputFields: envField, planned: [dotenvSelection] }),
   registry: command('registry', 'List configured capability registries and env names.', ['[--policy FILE.toml] [--json]'],
     [policy], ['acm registry --json'], { requiresConfig: 'conditional', outputFields: legacyField('envs', 'acmProfiles') }),
   resolve: command('resolve', 'Resolve selected capabilities, optionally as a static simulation.', ['[--env NAME] [--engine ENGINE] [--simulate] [--json]'],
@@ -129,6 +150,7 @@ export const root = {
   readOnly: false,
   requiresConfig: 'conditional',
   requiresKeyAuthorization: 'conditional',
+  planned: [dotenvSelection],
   examples: ['acm --help --json', 'acm preview --help', 'acm -- sh', 'acm -- codex', 'acm -- pi', 'acm -- claude',
     'acm --env demodev -- git status --short', 'acm --env demodev -- codex -p native-dev'],
 };
