@@ -18,8 +18,9 @@ function owned(file, directory) {
     const subject = current === file;
     const sticky = !subject && entry?.isDirectory() && (entry.mode & 0o1000);
     reject(entry && (subject && !directory ? entry.isFile() && entry.nlink === 1 : entry.isDirectory()) &&
-      (entry.uid === 0 || entry.uid === process.getuid()) && (!(entry.mode & 0o022) || sticky),
-    'contains a redirected, shared-writable, missing, or unsupported metadata path');
+      (entry.uid === 0 || entry.uid === process.getuid()), 'contains a redirected, missing, or unsupported metadata path');
+    reject(!(entry.mode & 0o022) || sticky,
+      `has a shared-writable metadata path (${JSON.stringify(current)}, mode ${(entry.mode & 0o777).toString(8)})`);
     if (current === path.dirname(current)) break;
   }
 }

@@ -99,6 +99,18 @@ test('the native Linux entries preserve cwd and argv and report unmapped selecti
     assert.deepEqual(JSON.parse(conflict.stdout).mcp[0].nativeScopes, ['project']);
     fs.unlinkSync(projectMcp);
     if (engine === 'claude') {
+      const stub = path.join(root, 'claude.mjs');
+      const oldSource = fs.readFileSync(stub, 'utf8');
+      fs.writeFileSync(stub, oldSource.replace('2.1.356', '2.1.357'));
+      const mismatched = invoke('--env', 'projected', '--', engine, ...args);
+      assert.equal(mismatched.status, 2);
+      assert.match(mismatched.stderr, /claude@2\.1\.357 .*Binding version does not match/);
+      const match = path.join(root, 'bindings/linux-claude.toml');
+      fs.writeFileSync(match, fs.readFileSync(match, 'utf8').replace('2.1.356', '2.1.357'));
+      const ready = invoke('doctor', '--engine', engine, '--env', 'projected');
+      assert.equal(ready.status, 0, ready.stderr);
+      assert.deepEqual(JSON.parse(ready.stdout).installed, { version: '2.1.357', compatible: true });
+      assert.equal(invoke('--env', 'projected', '--', engine, ...args).status, 0);
       const unreadableState = put('home/.claude.json', 'Not a valid state file.');
       const unset = { ...env };
       delete unset.ENABLE_CLAUDEAI_MCP_SERVERS;

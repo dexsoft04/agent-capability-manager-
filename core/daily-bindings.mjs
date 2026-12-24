@@ -98,7 +98,7 @@ function claudeSources(snapshot, root, home, workspace, ambient, settings) {
   return { names: { ...names, 'project-local': projectServers, user: Object.keys(state.mcpServers ?? {}) } };
 }
 
-export function dailyBindings(assembly, device, { engine, workspace }, { root, home, ambient, version, assets }) {
+export function dailyBindings(assembly, device, { engine, workspace }, { root, home, ambient, versions, installedVersion, assets }) {
   const requested = { mcp: assembly.mcp, hooks: assembly.hooks.selection ?? [] };
   const snapshot = nativeSnapshot();
   const problems = [], servers = [];
@@ -111,7 +111,8 @@ export function dailyBindings(assembly, device, { engine, workspace }, { root, h
     check(snapshot.inspect(file), 'No binding for this platform and engine.');
     assets.trust(file);
     const data = parseUserToml(boundedFile(file, 64 * 1024), 'native session binding');
-    check(data.version === 1 && data.engine_version === version && Object.keys(data).every(k =>
+    check(data.version === 1 && versions.includes(data.engine_version) &&
+      (installedVersion === undefined || installedVersion === data.engine_version) && Object.keys(data).every(k =>
       ['version', 'engine_version', 'mcp', 'hooks'].includes(k)) && ['mcp', 'hooks'].every(k => !own(data, k) || object(data[k])),
       'Binding version does not match the verified native engine.');
     return mapped = data;
@@ -206,7 +207,7 @@ export function dailyBindings(assembly, device, { engine, workspace }, { root, h
         result = { status: 'unverified', reason: error instanceof AcmError ? error.message : 'The native source is unreadable.' };
       }
       if (row.required && !['session-mcp-configured', 'native-hook-matched'].includes(result.status)) {
-        problems.push(`${device.platform}/${engine}@${version} required ${kind} ${row.id}: ${result.reason}`);
+        problems.push(`${device.platform}/${engine}@${installedVersion ?? versions.join('/')} required ${kind} ${row.id}: ${result.reason}`);
       }
       return { ...row, ...result };
     });

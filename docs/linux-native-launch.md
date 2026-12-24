@@ -1,6 +1,6 @@
 # Linux 上通过 ACM 启动 Pi 和 Claude Code
 
-`acm -- pi` 和 `acm -- claude` 使用 `config.toml` 的公共层。加上 `--env NAME` 时，按相同的选择规则合并 `profiles/NAME.toml`。引擎收到调用时的工作目录和分隔符后的所有原生参数。Pi 1.11.0 与 Claude Code 2.1.356 已在 Linux 验证。设备 TOML 继续提供可信资产路径和已有指令批准，无需登记项目或工作目录。
+`acm -- pi` 和 `acm -- claude` 使用 `config.toml` 的公共层。加上 `--env NAME` 时，按相同的选择规则合并 `profiles/NAME.toml`。引擎收到调用时的工作目录和分隔符后的所有原生参数。Pi 1.11.0 与 Claude Code 2.1.356、2.1.357 已在 Linux 验证。设备 TOML 继续提供可信资产路径和已有指令批准，无需登记项目或工作目录。
 
 ```sh
 acm -- pi
@@ -11,9 +11,9 @@ acm preview --engine pi --env devops
 acm doctor --engine claude --env zigo2048
 ```
 
-`preview` 检查配置和本地资产。 `doctor` 还用隔离环境核对已安装版本。正常启动继承调用者的原生登录、配置、权限和发现机制。Pi 的受管安装可从版本标记解析发行入口，避免用带设置链接修复逻辑的 shell 包装器启动。设备中明确配置的引擎入口优先。原生管理命令或改变加载链的参数仍交给原生引擎，同时提示本次会话投递不在验证范围内。
+`preview` 检查配置和本地资产，`verifiedVersions` 列出受支持版本。`doctor` 还用隔离环境核对已安装版本，并像启动一样要求设备绑定的 `engine_version` 与实装版本精确匹配。正常启动继承调用者的原生登录、配置、权限和发现机制。Pi 的受管安装可从版本标记解析发行入口，避免用带设置链接修复逻辑的 shell 包装器启动。设备中明确配置的引擎入口优先。原生管理命令或改变加载链的参数仍交给原生引擎，同时提示本次会话投递不在验证范围内。
 
-| ACM 配置 | Pi 1.11.0 | Claude Code 2.1.356 |
+| ACM 配置 | Pi 1.11.0 | Claude Code 2.1.356 / 2.1.357 |
 | --- | --- | --- |
 | 公共/命名规则、独立指令 | 会话扩展把 Markdown 追加到原生系统提示。已作为原生 AGENTS 或 CLAUDE.md 加载的同一原件只使用一次。 | 通过会话的 `--append-system-prompt-file` 追加。用户级 `CLAUDE.md` 已指向选中原件时交给原生发现。 |
 | 已有的 `visible`、`explicit` Skill | 匹配标准路径和元数据时沿用原生发现。若 ACM 将完全匹配的用户级原件选成 `explicit`，会话扩展从模型目录移除这一份原件，`/skill:NAME` 仍能读取正文。 | 原生目录和调用属性照常生效。同名原生来源分别报告。已设置原生手动模式的技能可用 `/NAME`。 |

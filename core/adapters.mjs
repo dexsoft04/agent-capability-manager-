@@ -8,7 +8,7 @@ import { AcmError, isLocalPath, requireThat, own } from './config.mjs';
 function codexVersions(platform) {
   if (platform === 'win32') return ['0.179.0', '0.177.4'];
   if (platform === 'darwin') return ['0.178.0', '0.179.0'];
-  return platform === 'linux' ? ['0.178.0', '0.179.0'] : ['0.178.0'];
+  return platform === 'linux' ? ['0.178.0', '0.179.0', '0.180.0'] : ['0.178.0'];
 }
 export const adapters = Object.freeze({
   codex: { version: codexVersions(process.platform)[0], skills: 'runtime/home/.agents/skills', explicit: 'agents/openai.yaml', auth: ['OPENAI_API_KEY'], limitations: [] },

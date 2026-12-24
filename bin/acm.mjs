@@ -65,7 +65,7 @@ Pi and Claude receive the current directory and original arguments.
 ACM reports selections that lack a verified session mapping.
 The current directory is passed to native Codex on Linux.
 Arguments after -- select the native engine and its options. On Linux with
-Codex 0.179.0, a session can reuse a matching, already-discovered standard
+Codex 0.179.0 or 0.180.0, a session can reuse a matching, already-discovered standard
 user Skill. Installation grants no launcher permissions. Unverified Workflow,
 library-only Skill and environment rule projections remain blocked.
 `;
@@ -318,11 +318,11 @@ async function main() {
       'The native Pi and Claude entry uses the current directory and accepts --env.', 'LAUNCH_SYNTAX');
   }
   if (dailyPreview && policy.version === 2) {
-    const { view } = dailyPlan(policy, device, context);
-    if (action === 'doctor') {
-      const { version, compatible } = probeDaily(device, context.engine);
-      view.installed = { version, compatible };
-      if (!compatible) process.exitCode = 2;
+    const installed = action === 'doctor' ? probeDaily(device, context.engine) : undefined;
+    const { view } = dailyPlan(policy, device, context, process.env, installed?.version);
+    if (installed) {
+      view.installed = { version: installed.version, compatible: installed.compatible };
+      if (!installed.compatible) process.exitCode = 2;
     }
     if (view.issues?.length) process.exitCode = 2;
     return output(view);

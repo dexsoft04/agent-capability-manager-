@@ -12,12 +12,12 @@ const invocationField = /^(?:disable-model-invocation|"disable-model-invocation"
 
 const nativeEngines = {
   pi: {
-    version: '1.11.0',
+    versions: ['1.11.0'],
     commands: ['install', 'remove', 'uninstall', 'update', 'list', 'config', 'auth', 'mcp'],
     redirects: /^(?:--agent-dir|--no-skills|-ns|--no-extensions|-ne|--export|--list-models|--continue|-c|--resume|-r|--session|--session-id|--fork)(?:=|$)/,
   },
   claude: {
-    version: '2.1.356',
+    versions: ['2.1.357', '2.1.356'],
     commands: ['accept-program', 'agents', 'attach', 'auth', 'auto-mode', 'doctor', 'gateway', 'import', 'install',
       'logs', 'mcp', 'plugin', 'plugins', 'purge', 'respawn', 'rm', 'setup-token', 'stop', 'kill', 'ultrareview', 'update', 'upgrade'],
     redirects: /^(?:--bare|--safe-mode|--restricted|--bg|--remote|--remote-control|--teleport|--continue|-c|--resume|-r|--fork-session|--worktree|-w|--tmux|--plugin-url|--plugin-dir|--disable-slash-commands)(?:=|$)/,
@@ -148,8 +148,9 @@ const outcome = (fn, keys) => {
   }
 };
 
-export function dailyPlan(policy, device, context, ambient = process.env) {
+export function dailyPlan(policy, device, context, ambient = process.env, version) {
   const { engine, workspace } = context;
+  const verifiedVersions = nativeEngines[engine].versions;
   requireThat(policy.version === 2, 'The Linux Pi and Claude entry requires ACM config version = 2.', 'ASSEMBLY_CONFIG');
   const { assembly } = resolveSelection(policy, device, context);
   const { root, home } = nativeRoot(engine, ambient);
@@ -169,7 +170,8 @@ export function dailyPlan(policy, device, context, ambient = process.env) {
       return { status: 'session-append' };
     }, { file });
   }
-  const bindings = dailyBindings(assembly, device, context, { root, home, ambient, version: nativeEngines[engine].version, assets });
+  const bindings = dailyBindings(assembly, device, context, { root, home, ambient,
+    versions: verifiedVersions, installedVersion: version, assets });
   const unsupported = {};
   if (bindings.mcp.some(row => row.status === 'unverified')) {
     unsupported.mcp = bindings.mcp.filter(row => row.status === 'unverified').map(({ status, reason, ...row }) => row);
@@ -179,7 +181,7 @@ export function dailyPlan(policy, device, context, ambient = process.env) {
   }
   if (assembly.hooks.require_native || bindings.hooks.some(row => row.status === 'unverified')) unsupported.hooks = assembly.hooks;
   const view = {
-    engine, ...(context.acmProfile && { env: context.acmProfile }), workspace, verifiedVersion: nativeEngines[engine].version,
+    engine, ...(context.acmProfile && { env: context.acmProfile }), workspace, verifiedVersions,
     ...guidance, skills: skills.map(({ source, manualBody, filter, ...row }) => row),
     mcp: bindings.mcp, hooks: bindings.hooks, issues: bindings.problems, unsupported,
   };
@@ -305,17 +307,17 @@ export function probeDaily(device, engine, ambient = process.env) {
   const { version, file, prefix } = probeVersion(target.device, engine, {
     ambient, check: (...files) => requireExecutableOutsideWorkspace(device, ...files),
   });
-  return { version, file, prefix, compatible: version === nativeEngines[engine].version, installRoot: target.installRoot };
+  return { version, file, prefix, compatible: nativeEngines[engine].versions.includes(version), installRoot: target.installRoot };
 }
 
 export async function runDaily(policy, device, context, argv, checkConfiguration, ambient = process.env) {
   const { engine, workspace } = context;
   const profile = nativeEngines[engine];
   const spec = probeDaily(device, engine, ambient);
-  requireThat(spec.compatible, `${engine} ${spec.version} is unverified. Expected ${profile.version}.`, 'ENGINE_VERSION');
+  requireThat(spec.compatible, `${engine} ${spec.version} is unverified. Expected ${profile.versions.join(' / ')}.`, 'ENGINE_VERSION');
   checkConfiguration();
   const callerEnv = spec.installRoot ? { ...ambient, PI_MANAGED_INSTALL_ROOT: spec.installRoot } : ambient;
-  const plan = dailyPlan(policy, device, context, callerEnv);
+  const plan = dailyPlan(policy, device, context, callerEnv, spec.version);
   const boundary = argv.indexOf('--');
   const options = boundary < 0 ? argv : argv.slice(0, boundary);
   const utility = profile.commands.includes(argv[0]) || options.some(arg => /^(?:--help|-h|--version|-v|-V)$/.test(arg));

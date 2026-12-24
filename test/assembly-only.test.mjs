@@ -262,6 +262,9 @@ test('a verified Git linked checkout preserves assembly sources and rejects conf
   assert.match(JSON.parse(preview().stdout).issues.join(), /未核对的项目 Hook/);
   fs.unlinkSync(linkedHook);
   const pointer = f.abs('work/.git');
+  fs.chmodSync(pointer, 0o664);
+  assert.match(JSON.parse(preview().stdout).issues.join(), /shared-writable metadata path .*mode 664/);
+  fs.chmodSync(pointer, 0o600);
   const original = fs.readFileSync(pointer);
   const admin = git(f.work, 'rev-parse', '--absolute-git-dir');
   fs.writeFileSync(path.join(admin, 'gitdir'), f.abs('unregistered/.git') + '\n');
@@ -293,6 +296,8 @@ test('Linux reuses only matching already-discovered standard Skills on the verif
   denied(launch(), /SESSION_PROJECTION_UNVERIFIED/);
   fs.writeFileSync(stub, source.replace('0.178.0', '0.179.0'));
   const ran = ok(launch());
+  fs.writeFileSync(stub, source.replace('0.178.0', '0.180.0'));
+  assert.deepEqual(ok(launch()).argv, ran.argv);
   assert.ok(ran.argv.includes('dev'));
   const switches = ran.argv.filter(arg => arg.startsWith('skills.config='));
   assert.equal(switches.length, 1);

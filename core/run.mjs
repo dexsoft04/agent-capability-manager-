@@ -61,8 +61,8 @@ export async function run(policy, device, context, { expect, auth = false, nativ
   engineArgs('', engine, plan.view.items, prompt); // Validate before executing even --version.
   const spec = probeVersion(device, engine, { ambient, check: (...files) => requireExecutableOutsideWorkspace(device, ...files) });
   requireThat(spec.compatible, `引擎版本 ${spec.version} 未验证（预期 ${spec.expected}）`, 'ENGINE_VERSION');
-  requireThat(!selectedStandardSkills || process.platform === 'linux' && spec.version === '0.179.0',
-    'Embedded reuse of standard user Skills has only been verified for Codex 0.179.0 on Linux.',
+  requireThat(!selectedStandardSkills || process.platform === 'linux' && ['0.179.0', '0.180.0'].includes(spec.version),
+    'Embedded reuse of standard user Skills has only been verified for Codex 0.179.0 and 0.180.0 on Linux.',
     'SESSION_PROJECTION_UNVERIFIED');
   const verifiedPlan = prepare(policy, device, context, prepareOptions);
   const session = store.apply(verifiedPlan, { expect: plan.view.digest });
