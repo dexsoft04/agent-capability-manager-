@@ -195,7 +195,7 @@ export function detectionPaths(engine, workspace, ambient = process.env, home = 
     if (p === path.dirname(p)) break;
   }
   const system = engine === 'codex' ? [codexAdmin] : engine === 'claude' ? [admin] : [];
-  // The isolated profile must not silently omit pre-existing permission/hook/extension gates. We inspect names only.
+  // Report names without loading native settings or running discovery.
   const gateRoots = {
     codex: [path.join(home, '.codex'), ...ambientAbsolute(ambient.CODEX_HOME)],
     pi: [path.join(home, '.pi/agent'), ...ambientAbsolute(ambient.PI_CODING_AGENT_DIR)],
@@ -208,44 +208,17 @@ export function detectionPaths(engine, workspace, ambient = process.env, home = 
   return { global: [...new Set(global[engine])], project, system, safety };
 }
 
-export function contamination(engine, workspace, ambient, home, { blocked = true } = {}) {
+export function contamination(engine, workspace, ambient, home) {
   const paths = detectionPaths(engine, workspace, ambient, home);
   const findings = [];
   for (const kind of ['global', 'project', 'system', 'safety']) for (const p of paths[kind]) {
     try {
-      const st = fs.lstatSync(p);
-      if (blocked && !st.isSymbolicLink() && st.isDirectory()) {
-        const found = fs.opendirSync(p);
-        try { if (!found.readSync()) continue; } finally { found.closeSync(); }
-      }
+      fs.lstatSync(p);
       const projectConfig = engine === 'codex' && kind === 'project' && p.endsWith(path.join('.codex', 'config.toml'));
-      findings.push({ kind, path: p, blocked, ...(projectConfig && { reason: '项目含原生 Codex 配置' }) });
+      findings.push({ kind, path: p, blocked: false, ...(projectConfig && { reason: '项目含原生 Codex 配置' }) });
     } catch (err) {
-      if (err.code !== 'ENOENT') findings.push({ kind, path: p, blocked, unreadable: true });
+      if (err.code !== 'ENOENT') findings.push({ kind, path: p, blocked: false, unreadable: true });
     }
-  }
-  // --bare can suppress native project guidance. Refuse if any descendant needs it, or the scan is not authoritative.
-  if (blocked && engine === 'claude' && !findings.some((item) => item.blocked)) {
-    try {
-      let budget = 20000;
-      const stack = [workspace];
-      while (stack.length) {
-        const dir = stack.pop();
-        const fd = fs.opendirSync(dir);
-        try {
-          for (let entry; (entry = fd.readSync());) {
-            if (--budget < 0) throw new AcmError('DISCOVERY_BUDGET', '目录清单过大');
-            if (entry.name === '.git') continue;
-            const full = path.join(dir, entry.name);
-            if (entry.isSymbolicLink() || /^(?:agents\.md|claude(?:\.local)?\.md|\.claude)$/i.test(entry.name)) {
-              findings.push({ kind: 'project', path: full, blocked: true });
-              return findings;
-            }
-            if (entry.isDirectory()) stack.push(full);
-          }
-        } finally { fd.closeSync(); }
-      }
-    } catch { findings.push({ kind: 'project', path: workspace, blocked: true, unreadable: true }); }
   }
   return findings;
 }

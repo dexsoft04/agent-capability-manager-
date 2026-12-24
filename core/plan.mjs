@@ -189,8 +189,6 @@ function workspaceAlias(device, cwd) {
 // Include the enclosing Git checkout for registered subdirectories/worktrees. No Git commands
 // or project configuration are evaluated. Trust the explicitly supplied files, not the launch cwd.
 const workspaceTrustRoot = Symbol('workspaceTrustRoot');
-const win32DailyScope = Symbol('win32DailyScope');
-export function withWin32DailyScope(device) { return { ...device, [win32DailyScope]: true }; }
 export function withWorkspaceTrust(device, { engine, workspace }) {
   if (!['codex', 'pi', 'claude'].includes(engine)) return device;
   const cwd = canonicalDirectory(workspace, '工作区');
@@ -591,16 +589,13 @@ export function prepare(policy, device, context, { ambient, home, configRoot, co
     return file;
   };
   const assemblyOptions = selection.assembly ? { assembly: selection.assembly, ...assemblyAssets(device),
-    win32Daily: device[win32DailyScope] === true,
     configurationSources: [...configurationSources, ...Object.values(device.roots ?? {}), ...(configRoot ? [configRoot] : [])],
     approveSkillLink: (root, directory, candidate) => approvedSkillLink(device, root, directory, candidate),
     trustDirectory: dir => requireTrustedPath(device, true, dir),
     trustExecutable: file => requireExecutableOutsideWorkspace(device, file, fs.realpathSync(file)) } : undefined;
   const native = preserving ? nativePlan(context.engine, binding, workspace, selection.items, sourceOf,
     instruction.target && instruction.target !== instructionPreview, ambient, home, projectOwns, context.codexProfile, selection.codexContract, contractSourceOf, skillRows, assemblyOptions) : null;
-  const pollution = policy.version === 2
-    ? (inspectNativeSources ? contamination(context.engine, workspace, ambient, home, { blocked: false }) : [])
-    : native ? [] : contamination(context.engine, workspace, ambient, home);
+  const pollution = inspectNativeSources ? contamination(context.engine, workspace, ambient, home) : [];
   const { version, explicit, limitations } = adapterInfo(context.engine);
   const files = [...contents].map(([name, bytes]) => ({ name, sha256: hash(bytes), bytes: bytes.length })).sort((a, b) => a.name.localeCompare(b.name, 'en'));
   const blocks = [...selection.issues, ...issues, ...instruction.issues, ...(native?.issues ?? [])];
@@ -608,14 +603,12 @@ export function prepare(policy, device, context, { ambient, home, configRoot, co
     for (const [kind, rows] of [['MCP', selection.assembly.mcp], ['Hook', selection.assembly.hooks.selection ?? []]]) {
       for (const row of rows.filter(item => item.required)) blocks.push(`${process.platform}/${context.engine} 缺少必需 ${kind} ${row.id} 的原生会话适配`);
     }
-    blocks.push(`${context.engine} 暂无 version = 2 装配适配，不能忽略请求`);
   }
   if (selection.codex) {
     selection.codexAssembly = assembleCodex(selection.codex).summary;
     blocks.push('完整 Codex 装配仅供预览，原生依赖、工作区授权、内容信任和运行等价尚需独立验收');
   }
   if (native && instruction.target === instructionPreview) blocks.push('原生候选要求所有选中指令可装配；不把仅预览视为切换成功');
-  if (pollution.some((item) => item.blocked)) blocks.push('发现项目/系统/个人引擎配置、安全门禁或未隔离技能；拒绝装配和运行，不会修改这些目录');
   const hookSourceStatus = (hook) => {
     const root = device.roots?.[hook.source.root];
     if (!root) return 'unmapped';
@@ -661,7 +654,6 @@ export function doctor(policy, device, context, options) {
       check: (...files) => requireExecutableOutsideWorkspace(device, ...files),
     });
     engine = { version, expected, compatible };
-    if (!compatible) view.issues.push(`当前版本 ${version} 未验证；预期 ${expected}`);
   } catch (error) {
     engine = { compatible: false, code: error instanceof AcmError ? error.code : 'ENGINE_PROBE' };
     view.issues.push(error instanceof AcmError ? error.message : '隔离探测失败');

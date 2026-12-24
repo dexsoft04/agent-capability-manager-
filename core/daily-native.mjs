@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { probeVersion } from './adapters.mjs';
+import { executable, probeVersion } from './adapters.mjs';
 import { AcmError, requireThat, resolveSelection } from './config.mjs';
 import { checkPiSkillAddition } from './native.mjs';
 import { assemblyAssets, hash, normalizedInstruction, requireExecutableOutsideWorkspace } from './plan.mjs';
@@ -21,7 +21,7 @@ function real(file) {
 }
 
 function nativeRoot(engine, ambient) {
-  const home = ambient.HOME || os.homedir();
+  const home = (process.platform === 'win32' ? ambient.USERPROFILE : ambient.HOME) || os.homedir();
   const root = engine === 'pi' ? ambient.PI_CODING_AGENT_DIR || path.join(home, '.pi/agent') :
     ambient.CLAUDE_CONFIG_DIR || path.join(home, '.claude');
   return { home, root: path.resolve(root) };
@@ -147,10 +147,10 @@ const outcome = (fn, keys) => {
   }
 };
 
-export function dailyPlan(policy, device, context, ambient = process.env, version) {
+export function dailyPlan(policy, device, context, ambient = process.env) {
   const { engine, workspace } = context;
   const verifiedVersions = nativeEngines[engine].versions;
-  requireThat(policy.version === 2, 'The Linux Pi and Claude entry requires ACM config version = 2.', 'ASSEMBLY_CONFIG');
+  requireThat(policy.version === 2, 'The Pi and Claude env entry requires ACM config version = 2.', 'ASSEMBLY_CONFIG');
   const { assembly } = resolveSelection(policy, device, context);
   const { root, home } = nativeRoot(engine, ambient);
   const assets = assemblyAssets(device);
@@ -170,10 +170,11 @@ export function dailyPlan(policy, device, context, ambient = process.env, versio
     }, { file });
   }
   const bindings = dailyBindings(assembly, device, context, { root, home, ambient,
-    versions: verifiedVersions, installedVersion: version, assets });
+    assets });
   const unsupported = {};
-  if (bindings.mcp.some(row => row.status === 'unverified')) {
-    unsupported.mcp = bindings.mcp.filter(row => row.status === 'unverified').map(({ status, reason, ...row }) => row);
+  if (bindings.mcp.some(row => ['unverified', 'native-unverified'].includes(row.status))) {
+    unsupported.mcp = bindings.mcp.filter(row => ['unverified', 'native-unverified'].includes(row.status))
+      .map(({ status, reason, ...row }) => row);
   }
   for (const kind of ['subagents', 'workflows']) {
     if (assembly[kind].length) unsupported[kind] = assembly[kind];
@@ -190,7 +191,7 @@ export function dailyPlan(policy, device, context, ambient = process.env, versio
 }
 
 function managedPiDevice(device, ambient) {
-  if (device.engines?.pi?.executable) return { device };
+  if (process.platform !== 'linux' || device.engines?.pi?.executable) return { device };
   for (const dir of (ambient.PATH ?? '').split(path.delimiter).filter(p => path.isAbsolute(p))) {
     const launcher = real(path.join(dir, 'pi'));
     if (!launcher) continue;
@@ -214,12 +215,16 @@ function stageSkill(directory, { id, source, manualBody }) {
   const original = path.dirname(source);
   const target = path.join(directory, id);
   if (manualBody === undefined) {
-    fs.symlinkSync(original, target);
+    fs.symlinkSync(original, target, 'junction');
   } else {
     fs.mkdirSync(target, { mode: 0o700 });
     fs.writeFileSync(path.join(target, 'SKILL.md'), manualBody, { mode: 0o600 });
     for (const entry of fs.readdirSync(original).filter(name => name !== 'SKILL.md')) {
-      fs.symlinkSync(path.join(original, entry), path.join(target, entry));
+      const source = path.join(original, entry);
+      const destination = path.join(target, entry);
+      if (process.platform !== 'win32') fs.symlinkSync(source, destination);
+      else if (fs.statSync(source).isDirectory()) fs.symlinkSync(source, destination, 'junction');
+      else fs.copyFileSync(source, destination, fs.constants.COPYFILE_EXCL);
     }
   }
   return path.join(target, 'SKILL.md');
@@ -234,9 +239,16 @@ const documents = ${JSON.stringify(plan.documents, (name, value) => name === 'ap
 const filters = new Map(${JSON.stringify(plan.filters.map(row => [row.id, row]))});
 const servers = ${JSON.stringify(servers)};
 export default function (pi) {
-  for (const { id, ...server } of servers) pi.registerMcpServer(id, server);
+  for (const { id, ...server } of servers) pi.registerMcpServer?.(id, server);
   pi.on('before_agent_start', (event) => {
     const context = event.systemPromptOptions;
+    if (!context) {
+      const guidance = Object.values(documents).map(ref => ref.body).join('\\n\\n');
+      if (guidance && typeof event.systemPrompt === 'string') {
+        return { systemPrompt: event.systemPrompt + '\\n\\n' + guidance };
+      }
+      return;
+    }
     context.skills = context.skills.filter(skill => {
       const match = filters.get(skill.name);
       if (!match || skill.sourceInfo?.scope !== 'user' || skill.sourceInfo?.origin !== 'top-level' ||
@@ -296,12 +308,12 @@ export function probeDaily(device, engine, ambient = process.env) {
 export async function runDaily(policy, device, context, argv, checkConfiguration, ambient = process.env,
   launchEnvironment = env => env, beforeLaunch) {
   const { engine, workspace } = context;
-  const spec = probeDaily(device, engine, ambient);
-  const { versions } = nativeEngines[engine];
-  requireThat(spec.compatible, `${engine} ${spec.version} is unverified. Expected ${versions.join(' / ')}.`, 'ENGINE_VERSION');
+  const target = engine === 'pi' ? managedPiDevice(device, ambient) : { device };
+  const spec = executable(target.device, engine, ambient);
+  requireExecutableOutsideWorkspace(device, spec.file, ...spec.prefix);
   checkConfiguration();
-  const callerEnv = spec.installRoot ? { ...ambient, PI_MANAGED_INSTALL_ROOT: spec.installRoot } : ambient;
-  const plan = dailyPlan(policy, device, context, callerEnv, spec.version);
+  const callerEnv = target.installRoot ? { ...ambient, PI_MANAGED_INSTALL_ROOT: target.installRoot } : ambient;
+  const plan = dailyPlan(policy, device, context, callerEnv);
   requireThat(!plan.view.issues.length, plan.view.issues.join(' '), 'SESSION_BINDING_REQUIRED');
   const launch = (args, env) => processExit(spec, args, { cwd: workspace, env: launchEnvironment(env) }, beforeLaunch);
   const { servers } = plan.bindings;

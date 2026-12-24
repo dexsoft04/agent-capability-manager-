@@ -3,12 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { AcmError, defaultDevicePath, defaultPolicyPath, engines, hasCommonPolicy, isId, readUserConfig, requireThat, resolveSelection, validateDevice } from '../core/config.mjs';
 import { codexProfileOption, contamination, isCodexProfile } from '../core/adapters.mjs';
-import { compare, doctor, linkSkill, prepare, requireTrustedConfiguration, skillDestination, withWin32DailyScope, withWorkspaceTrust } from '../core/plan.mjs';
+import { compare, doctor, linkSkill, prepare, requireTrustedConfiguration, skillDestination, withWorkspaceTrust } from '../core/plan.mjs';
 import { distribute } from '../core/distribution.mjs';
 import { portable } from '../core/portable.mjs';
 import { codexProjectionIssue, run } from '../core/run.mjs';
 import { dailyPlan, probeDaily, runDaily } from '../core/daily-native.mjs';
-import { probeWindowsDaily, runWindowsDaily, windowsDailyPlan } from '../core/win32-daily.mjs';
 import { SessionStore } from '../core/store.mjs';
 import { assembleCodex } from '../core/codex-assembly.mjs';
 import { hasAssemblyRequests, mergeAssemblyLayers, selectedEnvLayers } from '../core/assembly.mjs';
@@ -153,7 +152,7 @@ function output(data) {
   console.log(JSON.stringify(result, (key, value) => key === 'dotenvPath' ? value : redactLaunchPath(value), 2));
 }
 function engineView(view, engine, variableView) {
-  const issue = engine === 'codex' && codexProjectionIssue(view.assembly, view.native?.selection, view.engine?.version);
+  const issue = engine === 'codex' && codexProjectionIssue(view.assembly, view.native?.selection);
   return { ...view, ...variableView, ...(issue && { launchBlocked: issue }),
     ...(view.native && issue && { native: { ...view.native, status: 'blocked' } }) };
 }
@@ -273,8 +272,8 @@ async function main() {
   }
   if (deviceAction) return outputDevice(action, opts);
   const dailyEngine = ['pi', 'claude'].includes(opts.engine);
-  const dailyLaunch = process.platform === 'linux' && dailyEngine && agentArgv !== undefined && !opts.native && !opts.auth && !opts.project;
-  const dailyPreview = process.platform === 'linux' && dailyEngine && ['preview', 'doctor'].includes(action) &&
+  const dailyLaunch = dailyEngine && agentArgv !== undefined && !opts.native && !opts.auth && !opts.project;
+  const dailyPreview = dailyEngine && ['preview', 'doctor'].includes(action) &&
     !opts.simulate && !opts.project;
 
   if (['install', 'update'].includes(action)) {
@@ -334,7 +333,7 @@ async function main() {
       } else {
         launchKeyHelper(variables, policyPath, devicePath);
         output({ engine: opts.engine, ...(profile && { env: profile }), mode: 'native-launch',
-          ...(opts.engine !== 'dsh' && { pollution: contamination(opts.engine, process.cwd(), process.env, undefined, { blocked: false }) }),
+          ...(opts.engine !== 'dsh' && { pollution: contamination(opts.engine, process.cwd()) }),
           launchVariables, ...variableView, executionAllowed: false });
       }
       return;
@@ -366,10 +365,7 @@ async function main() {
   requireThat(opts.engine && (hasDevice || policy.version === 2), '装配/运行需要 --engine 和可信设备 TOML', 'DEVICE_REQUIRED');
   const trustDevice = input => policy.version === 2 ? withWorkspaceTrust(input, context) : input;
   const localDevice = deviceInput ?? engineDevice ?? (hasDevice ? readLaunchDevice(devicePath, 'DEVICE_REQUIRED') : undefined);
-  const win32Daily = process.platform === 'win32' && process.arch === 'x64' && policy.version === 2 &&
-    (standardEntry || (['preview', 'doctor'].includes(action) && engineSelectionOnly));
-  const scopedDevice = trustDevice(validateDevice(localDevice ?? { version: 1, platform: process.platform }, policy, { platform: process.platform }));
-  const device = win32Daily ? withWin32DailyScope(scopedDevice) : scopedDevice;
+  const device = trustDevice(validateDevice(localDevice ?? { version: 1, platform: process.platform }, policy, { platform: process.platform }));
   const configRoot = path.dirname(resolvedPolicy);
   const configurationSources = [...(commonPresent ? [policyPath] : []), ...(localDevice ? [devicePath] : []), ...profileFiles];
   requireTrustedConfiguration(device, ...configurationSources);
@@ -385,24 +381,13 @@ async function main() {
   }
   if (dailyPreview && policy.version === 2) {
     const installed = action === 'doctor' ? probeDaily(device, context.engine, ambient) : undefined;
-    const plan = dailyPlan(policy, device, context, ambient, installed?.version);
+    const plan = dailyPlan(policy, device, context, ambient);
     const { view } = plan;
     if (installed) {
       view.installed = { version: installed.version, compatible: installed.compatible };
-      if (!installed.compatible) process.exitCode = 2;
     }
     if (view.issues?.length) process.exitCode = 2;
-    return output({ ...view, ...variableView });
-  }
-  if (win32Daily && dailyEngine && ['preview', 'doctor'].includes(action)) {
-    const { view } = windowsDailyPlan(policy, device, context);
-    if (action === 'doctor') {
-      const { version, compatible } = probeWindowsDaily(device, context.engine, ambient);
-      view.installed = { version, compatible };
-      if (!compatible) process.exitCode = 2;
-    }
-    if (view.issues.length) process.exitCode = 2;
-    const pollution = contamination(opts.engine, context.workspace, ambient, undefined, { blocked: false });
+    const pollution = contamination(opts.engine, context.workspace, ambient);
     return output({ ...view, pollution, ...variableView });
   }
   if (action === 'run') {
@@ -419,10 +404,6 @@ async function main() {
     };
     if (dailyLaunch && policy.version === 2) {
       process.exitCode = await runDaily(policy, device, context, agentArgv, checkConfiguration, ambient, launchEnvironment, beforeLaunch);
-      return;
-    }
-    if (win32Daily && dailyEngine && standardEntry) {
-      process.exitCode = await runWindowsDaily(policy, device, context, agentArgv, checkConfiguration, ambient, launchEnvironment, beforeLaunch);
       return;
     }
     process.exitCode = await run(policy, device, context, { auth: opts.auth, native: opts.native, expect: opts.expect, allowLimited: opts['allow-limited'],

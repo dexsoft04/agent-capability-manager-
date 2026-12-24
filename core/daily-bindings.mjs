@@ -98,9 +98,10 @@ function claudeSources(snapshot, root, home, workspace, ambient, settings) {
   return { names: { ...names, 'project-local': projectServers, user: Object.keys(state.mcpServers ?? {}) } };
 }
 
-export function dailyBindings(assembly, device, { engine, workspace }, { root, home, ambient, versions, installedVersion, assets }) {
+export function dailyBindings(assembly, device, { engine, workspace }, { root, home, ambient, assets }) {
   const requested = { mcp: assembly.mcp, hooks: assembly.hooks.selection ?? [] };
   const snapshot = nativeSnapshot();
+  const advisory = nativeSnapshot();
   const problems = [], servers = [];
   let mapped, source, native, hookSettings;
   const contract = () => {
@@ -111,15 +112,14 @@ export function dailyBindings(assembly, device, { engine, workspace }, { root, h
     check(snapshot.inspect(file), 'No binding for this platform and engine.');
     assets.trust(file);
     const data = parseUserToml(boundedFile(file, 64 * 1024), 'native session binding');
-    check(data.version === 1 && versions.includes(data.engine_version) &&
-      (installedVersion === undefined || installedVersion === data.engine_version) && Object.keys(data).every(k =>
+    check(data.version === 1 && (data.engine_version === undefined || typeof data.engine_version === 'string') && Object.keys(data).every(k =>
       ['version', 'engine_version', 'mcp', 'hooks'].includes(k)) && ['mcp', 'hooks'].every(k => !own(data, k) || object(data[k])),
-      'Binding version does not match the verified native engine.');
+      'Invalid session binding schema.');
     return mapped = data;
   };
-  const hookSources = () => hookSettings ??= claudeSettings(snapshot, root, workspace, ambient);
-  const sources = () => native ??= engine === 'pi' ? piSources(snapshot, root, workspace)
-    : claudeSources(snapshot, root, home, workspace, ambient, hookSources());
+  const hookSources = () => hookSettings ??= claudeSettings(advisory, root, workspace, ambient);
+  const sources = () => native ??= engine === 'pi' ? piSources(advisory, root, workspace)
+    : claudeSources(advisory, root, home, workspace, ambient, hookSources());
   const definitions = () => {
     if (source) return source;
     const base = assets.sourceRoot('mcp');
@@ -142,11 +142,15 @@ export function dailyBindings(assembly, device, { engine, workspace }, { root, h
     check(aliases.length === 1, 'MCP binding name is ambiguous.');
     check(object(target) && Object.keys(target).every(key => ['command_sha256', 'exposure'].includes(key)) && digest(target.command_sha256) &&
       (target.exposure === undefined || engine === 'pi' && ['deferred', 'direct', 'codemode'].includes(target.exposure)), 'Invalid native MCP target binding.');
-    const actual = sources();
+    let actual;
+    try { actual = sources(); } catch (error) {
+      return { status: 'native-unverified', reason: error instanceof AcmError ? error.message : 'Native discovery remains with the engine.' };
+    }
     const nativeScopes = Object.keys(actual.names).filter(scope => actual.names[scope].some(name => nameKey(name) === nameKey(id)));
     if (nativeScopes.length) return { status: 'native-conflict-kept', nativeScopes, reason: 'An independent native MCP declaration has priority.' };
-    check(!actual.dynamic, 'Pi native extensions may own this MCP ID.');
-    check(!actual.opaque, actual.opaque);
+    if (actual.dynamic || actual.opaque) {
+      return { status: 'native-unverified', reason: actual.opaque ?? 'Pi native extensions may own this MCP ID.' };
+    }
     const definitionsById = definitions();
     const server = own(definitionsById, id) && definitionsById[id];
     check(object(server) && Object.keys(server).length === 1 && typeof server.command === 'string' && path.isAbsolute(server.command),
@@ -173,21 +177,14 @@ export function dailyBindings(assembly, device, { engine, workspace }, { root, h
       check(snapshot.inspect(file)?.isFile(), 'Pi native Hook source is missing.');
       assets.trust(file);
       check(hash(boundedFile(file, 1024 * 1024)) === target.sha256, 'Pi native Hook source differs.');
-      // Pi owns extension loading and project trust. Reject resource overrides that make the match ambiguous.
-      for (const settings of [path.join(root, 'settings.json'), ...ancestorPaths(workspace, '.pi/settings.json')]) {
-        const config = readShape(snapshot, settings);
-        check(!exists(config.extensions) && !exists(config.packages), 'Pi extension resource rules prevent an exact native Hook match.');
-      }
     } else {
       check(Object.keys(target).every(key => ['event', 'group', 'handler', 'sha256'].includes(key)) &&
         typeof target.event === 'string' && /^[A-Z][A-Za-z]+$/.test(target.event) &&
         [target.group, target.handler].every(n => Number.isInteger(n) && n >= 0), 'Claude Hook binding requires the native event, group and handler index.');
       const file = path.join(root, 'settings.json');
-      const settings = hookSources();
-      check(!settings.some(layer => own(layer, 'disableAllHooks') && layer.disableAllHooks !== false), 'Claude settings can disable this native Hook.');
       check(snapshot.inspect(file)?.isFile() && hash(boundedFile(file, 512 * 1024)) === target.sha256, 'Claude native Hook source is missing or differs.');
       assets.trust(file);
-      const row = settings[0].hooks?.[target.event]?.[target.group]?.hooks?.[target.handler];
+      const row = readShape(snapshot, file).hooks?.[target.event]?.[target.group]?.hooks?.[target.handler];
       check(object(row) && own(row, 'type'), 'Claude native Hook does not occupy the reviewed position.');
     }
     const nativeTarget = engine === 'pi' ? { extension: target.extension } :
@@ -206,8 +203,8 @@ export function dailyBindings(assembly, device, { engine, workspace }, { root, h
       } catch (error) {
         result = { status: 'unverified', reason: error instanceof AcmError ? error.message : 'The native source is unreadable.' };
       }
-      if (row.required && !['session-mcp-configured', 'native-hook-matched'].includes(result.status)) {
-        problems.push(`${device.platform}/${engine}@${installedVersion ?? versions.join('/')} required ${kind} ${row.id}: ${result.reason}`);
+    if (row.required && result.status === 'unverified') {
+        problems.push(`${device.platform}/${engine} required ${kind} ${row.id}: ${result.reason}`);
       }
       return { ...row, ...result };
     });

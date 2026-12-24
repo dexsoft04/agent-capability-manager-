@@ -73,7 +73,9 @@ test('Codex HOME 下认得同一默认层；可选原生选项保持原指令，
   assert.equal(f.store.rollback(applied.id).removed, true);
   fs.mkdirSync(path.join(workspace, '.codex'));
   fs.symlinkSync(path.join(f.codex, 'config.toml'), path.join(workspace, '.codex/config.toml'));
-  assert.match(prepare(policy, device, ctx, { ambient: f.ambient('codex') }).view.issues.join(), /项目或系统配置层/);
+  const annotated = prepare(policy, device, ctx, { ambient: f.ambient('codex') }).view;
+  assert.deepEqual(annotated.issues, []);
+  assert.ok(annotated.pollution.some(row => row.reason === '项目含原生 Codex 配置' && !row.blocked));
 });
 
 test('Codex 拒绝失效的显式选项、旧业务绑定、默认指令冲突、原生禁用和同名；不回落', linux, (t) => {
@@ -98,7 +100,7 @@ test('Codex 拒绝失效的显式选项、旧业务绑定、默认指令冲突�
   assert.match(errors(), /同名来源不明/);
   put(path.join(f.work, '.codex/config.toml'), 'approval_policy="never"');
   const blocked = f.plan('codex');
-  assert.match(blocked.view.issues.join('；'), /项目或系统配置层/);
+  assert.match(blocked.view.issues.join('；'), /同名来源不明/);
   assert.equal(blocked.view.native.status, 'blocked');
   assert.throws(() => f.store.apply(blocked), { code: 'PLAN_BLOCKED' });
 });

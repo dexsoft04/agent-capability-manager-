@@ -9,7 +9,6 @@ import { encodeToml, isLocalPath, readConfig, readUserConfig, resolveSelection, 
 import { adapterInfo, engineArgs, engineEnvironment, probeVersion } from '../core/adapters.mjs';
 import { bindWorkspace, compare, doctor, prepare } from '../core/plan.mjs';
 import { SessionStore } from '../core/store.mjs';
-import { windowsDailyPlan } from '../core/win32-daily.mjs';
 import { demo } from '../scripts/demo.mjs';
 import './fixtures/isolated-discovery.mjs';
 
@@ -19,17 +18,14 @@ const fixtureDiscovery = new URL('./fixtures/isolated-discovery.mjs', import.met
 const shared = () => readUserConfig(path.join(rootDir, 'examples/config.toml'), 'policy');
 const modes = (result) => Object.fromEntries(result.items.map((x) => [x.id, x.mode]));
 
-test('Windows native append uses the selected env independently of the old device field', () => {
+test('env selection is independent of the old Windows device field', () => {
   const device = { version: 1, platform: 'win32', win32DailyEnv: 'retired-env' };
   const policy = { version: 2, acmProfiles: { studio: { hooks: { require_native: true } } } };
   assert.equal(validateDevice(device, policy), device);
   const context = { engine: 'claude', acmProfile: 'studio' };
-  const { view, instruction } = windowsDailyPlan(policy, device, context);
-  assert.equal(view.env, 'studio');
-  assert.equal(view.nativeHookDiscovery, 'preserved');
-  assert.equal(instruction, undefined);
-  assert.deepEqual(view.issues, []);
-  assert.deepEqual(windowsDailyPlan(policy, undefined, context).view, view);
+  const { assembly } = resolveSelection(policy, device, context);
+  assert.equal(assembly.hooks.require_native, true);
+  assert.deepEqual(resolveSelection(policy, undefined, context).assembly, assembly);
 });
 
 function fixture(t, engine = 'pi', project = 'demogame') {
@@ -161,20 +157,20 @@ test('来源别名冲突；禁止符号链接、密钥路径及不完整资产',
   }
 });
 
-test('发现既有全局或项目技能均拒绝切换，保留原先官方/用户调用策略', (t) => {
+test('preview reports native global and project sources without blocking', (t) => {
   for (const engine of ['pi', 'claude', 'dsh']) {
     const { plan, context, home } = fixture(t, engine);
     for (const dir of [context.workspace, path.dirname(context.workspace)]) {
       const skills = path.join(dir, '.agents/skills');
       fs.mkdirSync(path.join(skills, 'unmanaged'), { recursive: true });
-      assert.ok(plan().view.pollution.some((p) => p.kind === 'project' && p.blocked && p.path === skills));
+      assert.ok(plan().view.pollution.some((p) => p.kind === 'project' && !p.blocked && p.path === skills));
     }
     fs.mkdirSync(path.join(home, engine === 'claude' ? '.claude/skills/unmanaged' : '.agents/skills/unmanaged'), { recursive: true });
-    assert.ok(plan().view.pollution.some((p) => p.kind === 'global' && p.blocked && p.path.startsWith(home)));
+    assert.ok(plan().view.pollution.some((p) => p.kind === 'global' && !p.blocked && p.path.startsWith(home)));
     if (engine === 'pi') {
       fs.mkdirSync(path.join(context.workspace, '.pi'));
       fs.writeFileSync(path.join(context.workspace, '.pi/settings.json'), '{}');
-      assert.ok(plan().view.pollution.some((p) => p.blocked));
+      assert.ok(plan().view.pollution.some((p) => p.path.endsWith('settings.json') && !p.blocked));
     }
   }
 });
@@ -316,11 +312,11 @@ test('指令：未批准或内容变化只预览；必需、重复内容、冲�
   assert.match(plan().view.issues.join(), /不能来自已登记/);
 });
 
-test('Claude bare 不接管带子目录原生指令的项目；Codex 拒绝必需片段耗尽原生预算', (t) => {
+test('Claude project guidance stays native and Codex still checks its managed instruction budget', (t) => {
   const f = fixture(t, 'claude');
   const child = fs.mkdtempSync(path.join(f.context.workspace, 'component-'));
   fs.writeFileSync(path.join(child, 'CLAUDE.md'), 'Fixture native requirements.\n');
-  assert.ok(f.plan().view.pollution.some((x) => x.blocked && x.path.endsWith('CLAUDE.md')));
+  assert.ok(!f.plan().view.pollution.some((x) => x.path.startsWith(child)));
   fs.writeFileSync(path.join(f.context.workspace, 'AGENTS.md'), 'x'.repeat(32 * 1024));
   f.policy.instructions.baseline.requiresNative = true;
   const codex = f.plan({ ...f.context, engine: 'codex' });
@@ -333,8 +329,9 @@ test('检测已有个人设置和安全门禁，不读取、迁移或抑制它�
   fs.mkdirSync(path.dirname(settings), { recursive: true });
   fs.writeFileSync(settings, '{"unknownSafetyPolicy":"fixture"}');
   const plan = f.plan();
-  assert.ok(plan.view.pollution.some((x) => x.kind === 'safety' && x.blocked));
-  assert.throws(() => f.store.apply(plan), { code: 'PLAN_BLOCKED' });
+  assert.ok(plan.view.pollution.some((x) => x.kind === 'safety' && !x.blocked));
+  const session = f.store.apply(plan);
+  f.store.rollback(session.id);
   assert.equal(fs.readFileSync(settings, 'utf8'), '{"unknownSafetyPolicy":"fixture"}');
 });
 
@@ -369,5 +366,6 @@ test('独立 run 使用真实 argv/cwd/env 边界；引擎退出后清理（假�
   assert.deepEqual(fs.readdirSync(f.store.root), []);
   fs.writeFileSync(stub, `console.log('2.0.0')`);
   const changed = spawnSync(process.execPath, command(f, 'run'), { env: f.ambient, encoding: 'utf8', timeout: 5000 });
-  assert.equal(JSON.parse(changed.stderr).error.code, 'ENGINE_VERSION');
+  assert.equal(changed.status, 0, changed.stderr);
+  assert.equal(changed.stdout.trim(), '2.0.0');
 });

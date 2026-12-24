@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { mac, pythonCommand } from './host.mjs';
+import { mac, posixHost, pythonCommand } from './host.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -149,7 +149,6 @@ function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, c
     let primary;
     let outsidePrimary = () => true;
     if (repositories.some(repo => repo.linked)) {
-      stop(!assemblyOptions.win32Daily, 'Linked worktree discovery is outside the verified Windows Codex contract.');
       stop(repositories.length === 1, 'Codex 同时发现多个 Git 根');
       primary = linkedWorktreeBoundary(dirs[0], repositories.map(repo => repo.file), ambient, addStamp);
       outsidePrimary = file => {
@@ -158,22 +157,6 @@ function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, c
       };
       stop([root, home, ...(assemblyOptions.configurationSources ?? [])].every(file => outsidePrimary(file) && outsidePrimary(real(file) ?? file)),
         'Codex linked worktree 的 ACM 配置或资产根位于主检出目录');
-      stop(!base.customProjectDiscovery && !overlay.customProjectDiscovery, 'Codex linked worktree 含自定义项目发现设置');
-      const additional = parentDirs(primary).filter(dir => !dirs.includes(dir));
-      stop(!additional.some(dir => ['.codex', '.agents/skills', '.agents/plugins', 'AGENTS.md', 'AGENTS.override.md', 'CODEX.md'].some(relative => {
-        const file = path.join(dir, relative);
-        const present = stat(file, false);
-        if (present) return true;
-        addStamp(file);
-        return false;
-      })), 'Codex linked worktree 的主检出另有原生项目来源');
-      stop(!dirs.some(dir => {
-        const file = path.join(dir, '.codex/hooks.json');
-        if (file === path.join(root, 'hooks.json')) return false;
-        const present = stat(file, false);
-        if (!present) addStamp(file);
-        return present;
-      }), 'Codex linked worktree 另有未核对的项目 Hook');
     }
     const trustPaths = (verify) => (file) => {
       stop(outsidePrimary(file) && outsidePrimary(real(file) ?? file), 'Codex 会话投递来源位于 linked worktree 的主检出');
@@ -224,19 +207,17 @@ function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, c
         stop(!matching.some(row => row.enabled), 'Skill 有原生启用规则，不能安全覆盖');
         if (!disabled) delta.push(skill.file);
         return { status: disabled ? 'native-disabled' : 'session-disabled', ...(asset && { asset: asset.kind }),
-          ...(assemblyOptions.win32Daily && { nativePath: skill.file }) };
+          nativePath: skill.file };
       }
       stop(!matching.some(row => !row.enabled), 'Skill 被原生禁用，不重新启用');
       stop(explicitCodex(skill) === (mode === 'explicit'), 'Skill 原生调用方式与请求不一致');
       const standardRoot = path.join(account, '.agents/skills');
       const directory = path.dirname(skill.file);
-      // Windows verifies the same trusted, unique user file against Codex's
-      // live catalog, including installations with native discovery junctions.
-      const standard = assemblyOptions.win32Daily || directory === path.join(standardRoot, id) &&
-        (skill.canonical === skill.file || (process.platform === 'linux' && stat(directory, false)?.isSymbolicLink() &&
+      const standard = windows || directory === path.join(standardRoot, id) &&
+        (skill.canonical === skill.file || (posixHost && stat(directory, false)?.isSymbolicLink() &&
           assemblyOptions.approveSkillLink(path.dirname(path.dirname(skill.canonical)), standardRoot, directory)));
       return { status: 'native-skill-matched', ...(standard && { placement: 'standard-user' }), ...(asset && { asset: asset.kind }),
-        ...(assemblyOptions.win32Daily && { nativePath: skill.file }) };
+        nativePath: skill.file };
     };
     const selected = inspectCodexSelection(assembly, { ...assemblyOptions, root, dirs, config, named, addStamp, skills,
       trust, trustDirectory: trustPaths(assemblyOptions.trustDirectory), trustExecutable: trustPaths(assemblyOptions.trustExecutable) });
@@ -247,17 +228,7 @@ function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, c
       args.push('-c', override);
     }
     return { args, selection: selected.results, selectionIssues: selected.issues, sourceDigests: selected.fingerprints,
-      ...(primary && { linkedWorktree: { primary, status: 'verified-no-extra-project-sources' } }) };
-  }
-  if (items.length || guidance || contract || skillRows.length) {
-    // Legacy audit compares the pre-existing overlay against a fixed native configuration.
-    const admin = windows ? [...new Set(['C:\\ProgramData', process.env.ProgramData].filter(Boolean))].map(dir => {
-      stop(absolute(dir), 'Invalid Windows ProgramData');
-      return path.join(dir, 'codex');
-    }) : ['/etc/codex'];
-    const layers = [...admin, ...dirs.map(dir => path.join(dir, '.codex/config.toml')).filter(file => file !== config)];
-    stop(layers.every((file) => { addStamp(file); return !stat(file, false); }),
-      'Codex 具有项目或系统配置层，不能证明技能或开发者指令叠加不覆盖保护');
+      ...(primary && { linkedWorktree: { primary, status: 'verified-worktree' } }) };
   }
   const hasDeveloperInstructions = base.hasDeveloperInstructions || overlay.hasDeveloperInstructions;
   stop(!guidance || !hasDeveloperInstructions, 'Codex 已有 developer_instructions，不能安全追加 ACM 指令');

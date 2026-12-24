@@ -133,7 +133,7 @@ test('the native Linux entries preserve cwd and argv and report unmapped selecti
     const projectMcp = put(engine === 'pi' ? 'unregistered/.pi/mcp.json' : 'unregistered/.mcp.json',
       '{"mcpServers":{"fixture_service":{"command":"independent-fixture"}}}');
     const conflict = invoke('preview', '--engine', engine, '--env', 'projected');
-    assert.equal(conflict.status, 2);
+    assert.equal(conflict.status, 0);
     assert.deepEqual(JSON.parse(conflict.stdout).mcp[0].nativeScopes, ['project']);
     fs.unlinkSync(projectMcp);
     if (engine === 'claude') {
@@ -149,8 +149,7 @@ test('the native Linux entries preserve cwd and argv and report unmapped selecti
       const oldSource = fs.readFileSync(stub, 'utf8');
       fs.writeFileSync(stub, oldSource.replace('2.1.356', '2.1.357'));
       const mismatched = invoke('--env', 'projected', '--', engine, ...args);
-      assert.equal(mismatched.status, 2);
-      assert.match(mismatched.stderr, /claude@2\.1\.357 .*Binding version does not match/);
+      assert.equal(mismatched.status, 0, mismatched.stderr);
       const match = path.join(root, 'bindings/linux-claude.toml');
       fs.writeFileSync(match, fs.readFileSync(match, 'utf8').replace('2.1.356', '2.1.357'));
       const ready = invoke('doctor', '--engine', engine, '--env', 'projected');
@@ -162,7 +161,7 @@ test('the native Linux entries preserve cwd and argv and report unmapped selecti
       delete unset.ENABLE_CLAUDEAI_MCP_SERVERS;
       const unverified = spawnSync(process.execPath, [cli, 'preview', '--engine', engine, '--env', 'projected'],
         { cwd, env: unset, encoding: 'utf8' });
-      assert.equal(unverified.status, 2);
+      assert.equal(unverified.status, 0);
       assert.match(JSON.parse(unverified.stdout).mcp[0].reason, /native Claude connector catalog/);
       fs.unlinkSync(unreadableState);
     }

@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { requireThat } from './config.mjs';
 
@@ -36,8 +37,8 @@ function readMetadata(file, addStamp) {
 // filesystem discovery, this needs the registration pointers, not Git config.
 // The pointers cannot authorize project code or expand ACM's trusted sources.
 export function linkedWorktreeBoundary(workspace, pointers, ambient, addStamp) {
-  reject(process.platform === 'linux' && pointers.length === 1, 'layout or platform is unsupported');
-  const allowedGitEnv = { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_OPTIONAL_LOCKS: '0' };
+  reject(pointers.length === 1, 'layout is unsupported');
+  const allowedGitEnv = { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: os.devNull, GIT_OPTIONAL_LOCKS: '0' };
   reject(Object.keys(ambient).every(key => !key.startsWith('GIT_') || ambient[key] === '' || ambient[key] === allowedGitEnv[key]),
     'contains an alternate Git discovery environment');
   const [pointer] = pointers;

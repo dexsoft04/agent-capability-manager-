@@ -37,7 +37,6 @@ try:
                                 if (names := sorted(set(pattern.findall(hook.get('command', '')))))]
         feature = config.get('features', {}).get('hooks')
     print(json.dumps({'skills': skills, 'hasDeveloperInstructions': 'developer_instructions' in config,
-                      'customProjectDiscovery': bool({'project_root_markers', 'project_doc_fallback_filenames'} & config.keys()),
                       'hooksEnabled': feature if type(feature) is bool else None, 'hookRefs': hook_refs, 'mcp': mcp}))
 except (OSError, ValueError, TypeError, KeyError, AttributeError):
     sys.exit(2)

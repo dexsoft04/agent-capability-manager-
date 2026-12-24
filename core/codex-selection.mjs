@@ -300,11 +300,6 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
   });
   if (assembly.hooks.require_native || assembly.hooks.selection?.length) results.hooks = inspect('原生 Hooks', () => {
     check(effective.features?.hooks !== false && effective.allow_managed_hooks_only !== true, '原生配置禁止此类 Hook');
-    for (const dir of dirs) {
-      const file = path.join(dir, '.codex/hooks.json');
-      addStamp(file);
-      check(dir === path.dirname(root) && path.basename(root) === '.codex' || !present(file), '有项目 Hook 来源，无法核对其有效信任链');
-    }
     const json = path.join(root, 'hooks.json');
     addStamp(json);
     const sources = [{ file: config, data: base.hooks ?? {} }];
