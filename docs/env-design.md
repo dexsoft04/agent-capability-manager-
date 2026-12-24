@@ -24,6 +24,10 @@ acm --env network-diagnostics -- codex -p dev
 
 普通 shell 和外部 CLI 共用原生启动路径。目标程序须实际存在并可执行，ACM 按参数数组启动，继承 cwd、标准输入输出、TTY 和退出行为。普通程序只装配声明的启动变量。对 `codex`、`pi`、`claude`，适配器装配 ACM 选中的能力。目标程序收到原样的原生参数，由用户和引擎决定实际加载的配置、工作区、信任、Hooks、审批、沙箱与权限。普通 shell 无引擎 Skill、Hook 或 MCP 投影。其他独立 Codex 入口保留各自的状态根。
 
+Windows 10 与 Linux 使用相同的 env 选择优先顺序。公共层和命名层均可在没有设备文件时选择。旧设备文件中的 `win32DailyEnv` 可保留，启动选择忽略这个字段。设备文件仍可为实际引用的资产和独立指令提供来源及内容批准。Windows Pi 和 Claude 保留原生发现，所选且已批准的指令通过原生追加选项投递。Claude 使用本机解析到的原生版本。
+
+项目、系统和用户的原生配置属于引擎。发现这些文件或目录时，`preview` 标注来源，Codex 自己加载项目的 `.codex/config.toml`。ACM 仍报告实际读取的配置解析错误和自己无法完成的必需装配。
+
 通用启动契约覆盖 Linux、macOS 和 Windows 10。Linux 与 macOS 走 POSIX 原生进程替换，Windows 走原生可执行文件与控制台，内建命令由显式指定的 shell 解释。该契约独立于各平台已验的引擎适配。当前 Linux 有实机 PTY 证据，macOS 未有实机结果，Win10 239 的现装短入口对通用 shell 返回 `LAUNCH_SYNTAX`。
 
 Windows 候选对 `codex`、`pi` 和 `claude` 裸名复用各引擎入口解析器。PATH 无同名 EXE 时，用已安装 npm 包的 `package.json#bin` 选取 EXE 或 Node 入口，并核对可识别的 npm CMD shim 指向同一文件。ACM 以原生参数数组启动目标。该候选需要单独通过 Win32 夹具和短入口实测。
