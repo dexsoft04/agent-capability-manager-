@@ -262,11 +262,11 @@ test('a verified Git linked checkout preserves assembly sources and rejects conf
   assert.match(JSON.parse(preview().stdout).issues.join(), /未核对的项目 Hook/);
   fs.unlinkSync(linkedHook);
   const pointer = f.abs('work/.git');
-  fs.chmodSync(pointer, 0o664);
-  assert.match(JSON.parse(preview().stdout).issues.join(), /shared-writable metadata path .*mode 664/);
-  fs.chmodSync(pointer, 0o600);
-  const original = fs.readFileSync(pointer);
   const admin = git(f.work, 'rev-parse', '--absolute-git-dir');
+  for (const dir of [f.work, admin, path.dirname(admin)]) fs.chmodSync(dir, 0o775);
+  for (const file of [pointer, path.join(admin, 'gitdir')]) fs.chmodSync(file, 0o664);
+  assert.deepEqual(ok(preview()).native.linkedWorktree, verified.native.linkedWorktree);
+  const original = fs.readFileSync(pointer);
   fs.writeFileSync(path.join(admin, 'gitdir'), f.abs('unregistered/.git') + '\n');
   assert.match(JSON.parse(preview().stdout).issues.join(), /reciprocal registration/);
   fs.writeFileSync(path.join(admin, 'gitdir'), pointer + '\n');
@@ -277,10 +277,16 @@ test('a verified Git linked checkout preserves assembly sources and rejects conf
   fs.writeFileSync(pointer, 'gitdir: ' + primary + '/.git\n');
   assert.match(JSON.parse(preview().stdout).issues.join(), /standard sibling checkout attachment/);
   fs.writeFileSync(pointer, original);
-  git(primary, 'config', 'include.path', f.abs('untrusted-git-config'));
-  assert.match(JSON.parse(preview().stdout).issues.join(), /included repository configuration/);
-  git(primary, 'config', '--unset', 'include.path');
+  // A Git-only configuration does not feed Codex assembly or project trust.
+  const include = f.put('ignored-config-scope', '[core]\nworktree = /invalid-fixture-worktree\n');
+  git(primary, 'config', 'include.path', include);
   assert.equal(ok(preview()).native.selection.hooks.bindings.length, 1);
+  const instructions = f.device.roots.instructions;
+  f.device.roots.instructions = primary;
+  f.saveDevice();
+  assert.match(JSON.parse(preview().stdout).issues.join(), /ACM 配置或资产根位于主检出目录/);
+  f.device.roots.instructions = instructions;
+  f.saveDevice();
   assert.deepEqual(fs.readFileSync(f.abs('native/config.toml')), native);
 });
 

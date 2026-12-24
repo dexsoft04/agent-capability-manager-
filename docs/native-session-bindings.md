@@ -77,6 +77,6 @@ sha256 = "<SHA-256 of the approved native user settings file>"
 
 MCP 首次投递限定为设备已审阅的无参数绝对 stdio 程序。外置执行参数、内联凭据、认证 transport、来源不明的程序及未审阅文件留在原生层。核对时仅使用原生发现所需的结构，文字和数值配置内容不进入装配结果。临时文件只在该引擎进程生命周期内存在。回退时移除新候选入口，或只从候选的命名层撤回对应选择。原生配置、账号、Hook 信任和官方来源保持原位。
 
-Linux Codex 的 linked worktree 须由 Git `rev-parse` 确认 checkout、独立 Git 目录和共用仓库目录，且双方注册指针一致。ACM 遇到共享可写的元数据、外置或额外的 Git 配置、自定义项目发现、额外的项目 Hook 或主检出有其他配置及 Skill 来源时保留原生入口。该校验不修改 Git 工作树或 Codex 项目信任。
+Linux Codex 的标准 linked worktree 通过互认的注册指针识别关联主检出，仅用于排除 ACM 投递来源及检查原生层冲突。Git 配置、目录属主和组写权限由 Git 与原生引擎管理。自定义项目发现、额外的项目 Hook、无法辨认的指针布局或主检出有其他配置及 Skill 来源时，ACM 报告无法核对的装配范围。启动始终把原 cwd 和所选原生 profile 交给 Codex，由 Codex 决定项目是否受信。
 
 原生参考：[Pi 扩展 API](https://pi.dev/docs/latest/extensions)、[Claude MCP](https://code.claude.com/docs/en/mcp)、[Claude Hook](https://code.claude.com/docs/en/hooks)、[Codex 配置](https://developers.openai.com/zh-Hans/docs/config-file/config-basic)。

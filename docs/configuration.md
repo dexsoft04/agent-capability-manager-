@@ -102,7 +102,7 @@ disabled = ["example_gate"]
 
 新增可选 Hook 的会话投影由 Codex 的 SessionFlags 源发现，信任绑定其精确事件、组位置和定义。第一次出现、变化或重排时，受管启动会在原生信任缺失的情况下拒绝。`native.selection.hooks.nativeReview` 标记需审阅的事件和位置。含多个处理器的可选分组和同名定义会拒绝，避免改变信任位置。正常审阅、退出、重新预览和一次性迁出见 [Codex 迁出演练](codex-native-migration.md)。
 
-v2 请求遇到无法核对的系统或项目配置层会阻断。Linux Codex 可以核验标准 linked worktree 的 Git 归属和配置范围。参见 [会话绑定](native-session-bindings.md)。插件、项目及其他独立发现的能力继续由引擎管理。原生入口参考 [Codex AGENTS.md](https://learn.chatgpt.com/docs/agent-configuration/agents-md)、[Codex 原生 Hook](https://learn.chatgpt.com/docs/hooks)、[Codex 配置参考](https://learn.chatgpt.com/docs/config-file/config-reference)。
+v2 请求遇到无法核对的系统或项目配置层会阻断。Linux Codex 支持标准 linked worktree，ACM 用注册指针核对装配冲突，由 Codex 保持原生目录信任决策。参见 [会话绑定](native-session-bindings.md)。插件、项目及其他独立发现的能力继续由引擎管理。原生入口参考 [Codex AGENTS.md](https://learn.chatgpt.com/docs/agent-configuration/agents-md)、[Codex 原生 Hook](https://learn.chatgpt.com/docs/hooks)、[Codex 配置参考](https://learn.chatgpt.com/docs/config-file/config-reference)。
 
 ## 第三方技能与隔离验证
 

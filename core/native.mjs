@@ -11,7 +11,7 @@ import { inspectCodexContract } from './codex-contract.mjs';
 import { inspectSkillRows } from './codex-skill-rules.mjs';
 import { inspectCodexSelection } from './codex-selection.mjs';
 import { hasAssemblyRequests } from './assembly.mjs';
-import { verifyLinkedWorktree } from './git-worktree.mjs';
+import { linkedWorktreeBoundary } from './git-worktree.mjs';
 
 const off = '；请保留原生入口';
 const windows = process.platform === 'win32';
@@ -160,7 +160,7 @@ function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, c
     let outsidePrimary = () => true;
     if (repositories.some(repo => repo.linked)) {
       stop(repositories.length === 1, 'Codex 同时发现多个 Git 根');
-      primary = verifyLinkedWorktree(dirs[0], repositories.map(repo => repo.file), ambient, addStamp);
+      primary = linkedWorktreeBoundary(dirs[0], repositories.map(repo => repo.file), ambient, addStamp);
       outsidePrimary = file => {
         const relative = path.relative(primary, file);
         return path.isAbsolute(relative) || relative.split(path.sep)[0] === '..';
@@ -184,6 +184,11 @@ function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, c
         return present;
       }), 'Codex linked worktree 另有未核对的项目 Hook');
     }
+    const trustPaths = (verify) => (file) => {
+      stop(outsidePrimary(file) && outsidePrimary(real(file) ?? file), 'Codex 会话投递来源位于 linked worktree 的主检出');
+      return verify(file);
+    };
+    const trust = trustPaths(assemblyOptions.trust);
     const { list, scan, nameOf } = findSkills(outsidePrimary);
     const delta = [];
     if (assembly.skills.length || assembly.workflows.length) {
@@ -217,11 +222,11 @@ function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, c
       stop(!asset || skill.canonical === asset.file, '同名原生 Skill 与可信技能库原件不一致');
       stop(skill.file === path.join(account, '.agents/skills', id, 'SKILL.md') ||
         skill.file === path.join(root, 'skills', id, 'SKILL.md'), 'Skill 不在已验证的个人入口');
-      assemblyOptions.trust(skill.file);
+      trust(skill.file);
       addStamp(skill.file);
       const sidecar = path.join(path.dirname(skill.file), 'agents/openai.yaml');
       addStamp(sidecar);
-      if (stat(sidecar, false)) assemblyOptions.trust(sidecar);
+      if (stat(sidecar, false)) trust(sidecar);
       const matching = rules.filter(row => row.path === skill.file || real(row.path) === skill.canonical);
       const disabled = matching.some(row => row.path === skill.file && !row.enabled);
       if (mode === 'disabled') {
@@ -238,12 +243,8 @@ function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, c
           assemblyOptions.approveSkillLink(path.dirname(path.dirname(skill.canonical)), standardRoot, directory)));
       return { status: 'native-skill-matched', ...(standard && { placement: 'standard-user' }), ...(asset && { asset: asset.kind }) };
     };
-    const trustPaths = (verify) => (file) => {
-      stop(outsidePrimary(file) && outsidePrimary(real(file) ?? file), 'Codex 会话投递来源位于 linked worktree 的主检出');
-      return verify(file);
-    };
     const selected = inspectCodexSelection(assembly, { ...assemblyOptions, root, dirs, config, named, addStamp, skills,
-      trust: trustPaths(assemblyOptions.trust), trustExecutable: trustPaths(assemblyOptions.trustExecutable) });
+      trust, trustDirectory: trustPaths(assemblyOptions.trustDirectory), trustExecutable: trustPaths(assemblyOptions.trustExecutable) });
     const args = ['--no-daemon', ...(profile ? ['--profile', profile] : []), ...selected.args];
     if (delta.length) {
       const override = `skills.config=[${delta.map(file => `{path=${tomlString(file)},enabled=false}`).join(',')}]`;
