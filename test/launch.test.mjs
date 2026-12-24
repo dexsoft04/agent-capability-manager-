@@ -24,7 +24,7 @@ function setup(t, { nativeSkill = true } = {}) {
   const profile = put('config/profiles/foo.toml', `[[skills.config]]\npath=${JSON.stringify(skill)}\nenabled=false\n`);
   const home = path.join(tmp, 'home'), work = path.join(tmp, 'workspace'), other = path.join(work, 'child');
   fs.mkdirSync(other, { recursive: true });
-  const env = { PATH: process.env.PATH, HOME: home, TMPDIR: tmp, ACM_CONFIG_DIR: path.dirname(config) };
+  const env = { PATH: path.join(tmp, 'bin') + path.delimiter + process.env.PATH, HOME: home, TMPDIR: tmp, ACM_CONFIG_DIR: path.dirname(config) };
   const invoke = (...args) => spawnSync(process.execPath, [cli, ...args], { cwd: work, env, encoding: 'utf8', timeout: 5000 });
   const stub = put('engine.mjs', `if(process.argv[2] === '--version') console.log('codex-cli 0.178.0');
     else { console.log(JSON.stringify({argv:process.argv.slice(2), cwd:process.cwd(), home:process.env.HOME}));
@@ -88,21 +88,46 @@ test('standard launch: default, named and copied; native argv stays ordered and 
     .every(n => fs.readdirSync(path.join(f.tmp, n)).length === 0));
 });
 
-test('the standard dsh entry can reach its existing headless single-prompt adapter', linux, t => {
+test('dsh is a normal executable while the explicit legacy action preserves its headless adapter', linux, t => {
   const f = setup(t, { nativeSkill: false });
   const stub = f.put('dsh-stub.mjs', "if(process.argv[2] === '--version') console.log('0.3.0-rc.3');" +
     "else console.log(JSON.stringify(process.argv.slice(2)));");
   f.device.engines.dsh = { executable: process.execPath, nodeEntry: stub };
   f.authorize();
   const text = 'Synthetic headless prompt';
+  const ordinary = f.put('bin/dsh', '#!/usr/bin/env node\nconsole.log(JSON.stringify(process.argv.slice(2)));\n');
+  fs.chmodSync(ordinary, 0o700);
+  const native = ['--profile', 'acp', '--', text, ''];
+  assert.deepEqual(ok(f.invoke('--', 'dsh', ...native)), native);
   const legacy = ok(f.invoke('run', '--engine', 'dsh', '--allow-limited', '--', text));
-  const standard = ok(f.invoke('--allow-limited', '--', 'dsh', text));
-  assert.deepEqual(standard.slice(0, 3), ['--profile', 'headless', '--patch']);
-  assert.deepEqual(standard.slice(4), legacy.slice(4));
-  assert.deepEqual(standard.slice(4), ['--', text]);
-  err(f.invoke('--allow-limited', '--', 'dsh'), 'PROMPT_REQUIRED');
-  err(f.invoke('--allow-limited', '--', 'dsh', '--no-sandbox'), 'ENGINE_ARGS');
-  err(f.invoke('--allow-limited', '--', 'dsh', text, 'extra'), 'ENGINE_ARGS');
+  assert.deepEqual(legacy.slice(0, 3), ['--profile', 'headless', '--patch']);
+  assert.deepEqual(legacy.slice(4), ['--', text]);
+  err(f.invoke('run', '--engine', 'dsh', '--allow-limited'), 'PROMPT_REQUIRED');
+  err(f.invoke('--allow-limited', '--', 'dsh'), 'LAUNCH_SYNTAX');
+});
+
+test('the Codex App Server keeps managed argv and rejects alternate transport and arbitrary config', linux, t => {
+  const f = setup(t);
+  const stub = f.device.engines.codex.nodeEntry;
+  fs.writeFileSync(stub, fs.readFileSync(stub, 'utf8').replace('0.178.0', '0.180.0'));
+  f.authorize();
+  const args = ['--model', 'fixture', 'app-server', '--listen', 'stdio://'];
+  const launch = f.invoke('--env', 'foo', '--', 'codex', ...args);
+  const value = ok(launch);
+  assert.equal(launch.stderr, '');
+  assert.equal(value.cwd, f.work);
+  assert.match(value.argv[2], /^skills\.config=/);
+  assert.deepEqual(value.argv.slice(-args.length), args);
+  assert.equal(ok(f.invoke('preview', '--engine', 'codex', '--env', 'foo', '--', ...args)).launchBlocked, undefined);
+  for (const invalid of [['app-server', 'proxy'], ['app-server', '--listen=ws://localhost:8000'],
+    ['-c', 'approval_policy="never"', 'app-server'], ['-c', 'hooks.state={}', 'app-server'],
+    ['--profile=dev', 'app-server'], ['app-server', '--', 'ignored']]) {
+    err(f.invoke('--', 'codex', ...invalid), 'ENGINE_ARGS');
+    const preview = f.invoke('preview', '--engine', 'codex', '--', ...invalid);
+    assert.equal(preview.status, 2, preview.stderr || preview.stdout);
+    assert.equal(preview.stderr, '');
+    assert.equal(JSON.parse(preview.stdout).launchErrorCode, 'ENGINE_ARGS');
+  }
 });
 
 test('argv policy rejects unknown or conflicting options and does not widen operator grants', linux, t => {

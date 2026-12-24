@@ -92,7 +92,7 @@ export const codexProfileOption = (token) => /^(?:--profile(?:=(.*))?|-p(?:(?:=)
 
 // Preserve original Codex argv and fail closed on unverified options.
 export function inspectAgentArgs(context, args) {
-  const conflict = '原生参数无法证明保留工作区、审批、Hooks 或配置叠加；请在 ACM 外单独使用原生命令';
+  const conflict = '此原生选项未验证能保留工作区、审批、Hooks 或配置叠加；请用 acm preview --engine codex -- 核对';
   requireThat(Array.isArray(args) && args.length <= 256 && args.every(arg => typeof arg === 'string' && !arg.includes('\0')), conflict, 'ENGINE_ARGS');
   if (context.engine !== 'codex') {
     requireThat(context.codexProfile === undefined, '原生配置选择与引擎不匹配', 'ENGINE_ARGS');
@@ -100,14 +100,27 @@ export function inspectAgentArgs(context, args) {
     validatePrompt(args[0], 'ENGINE_ARGS');
     return { context, prompt: args[0] };
   }
-  let profile, beforeCommand = true;
+  let profile, beforeCommand = true, appServer = false, transport = false, hooksState;
   const commands = new Set(['agents', 'exec', 'e', 'review', 'login', 'logout', 'mcp', 'plugin', 'app-server', 'remote-control',
     'completion', 'update', 'doctor', 'sandbox', 'debug', 'resume', 'queue', 'archive', 'delete', 'migrate-rollouts',
     'migrate-nfs-db', 'unarchive', 'fork', 'exec-server', 'features', 'help']);
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
+    if (appServer) {
+      const stdio = arg === '--stdio' || arg === '--listen=stdio://' ||
+        (arg === '--listen' && args[++i] === 'stdio://');
+      requireThat(stdio && !transport, '受管 Codex App Server 只接受 stdio 传输', 'ENGINE_ARGS');
+      transport = true;
+      continue;
+    }
     if (arg === '--') break;
     if (!arg.startsWith('-') || arg === '-') {
+      if (beforeCommand && arg === 'app-server') {
+        requireThat(process.platform === 'linux' && profile === undefined,
+          '受管 Codex App Server 目前只验证 Linux 的默认原生配置入口', 'ENGINE_ARGS');
+        appServer = true;
+        continue;
+      }
       requireThat(!beforeCommand || !commands.has(arg), '子命令可能切换加载器或恢复旧会话；ACM 入口只验证 Codex 新会话', 'ENGINE_ARGS');
       beforeCommand = false;
       continue;
@@ -122,12 +135,18 @@ export function inspectAgentArgs(context, args) {
     } else if (arg === '-m' || arg === '--model' || arg === '-i' || arg === '--image') {
       const value = args[++i];
       requireThat(value?.length && !value.startsWith('-'), '原生选项缺少值', 'ENGINE_ARGS');
+    } else if (arg === '-c' || arg === '--config') {
+      const value = args[++i];
+      if (value === 'disable_paste_burst=true') continue;
+      requireThat(value?.startsWith('hooks.state=') && hooksState === undefined, conflict, 'ENGINE_ARGS');
+      hooksState = value.slice('hooks.state='.length);
     } else {
       requireThat(/^(?:--(?:model|image)=|-[mi])[^-].+$|^(?:--(?:model|image)=|-[mi])[^-]$/.test(arg), conflict, 'ENGINE_ARGS');
     }
   }
   requireThat(context.codexProfile === undefined || context.codexProfile === profile, 'Codex 原生配置选择冲突', 'ENGINE_ARGS');
-  return { context: { ...context, codexProfile: profile }, argv: args };
+  requireThat(hooksState === undefined || appServer, '只核对 stdio Codex App Server 使用的 Orca Hook 状态参数', 'ENGINE_ARGS');
+  return { context: { ...context, codexProfile: profile }, argv: args, appServer, hooksState };
 }
 
 export function executable(device, engine, ambient = process.env, { nativeCodex = false } = {}) {

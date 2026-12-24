@@ -167,7 +167,7 @@ async function runWindowsProgram(target, args, env) {
 }
 
 export async function runProgram(program, args, names, { unmanagedEngine = false, policyPath = defaultPolicyPath(), policy,
-  device, devicePath, dotenv = [] } = {}) {
+  device, devicePath, dotenv = [], beforeLaunch } = {}) {
   requireThat(windows || typeof process.execve === 'function',
     'Direct program launch on Unix requires Node.js 22.15 or a later version with process.execve.', 'PROGRAM_RUNTIME');
   policy ??= readLaunchPolicy(names, policyPath).policy;
@@ -178,7 +178,10 @@ export async function runProgram(program, args, names, { unmanagedEngine = false
   const { file: target, prefix } = unmanagedEngine && (windows || device)
     ? executable(device ?? {}, program, env)
     : { file: findProgram(program, launchPath ? env[launchPath] : windows ? '' : '/usr/bin:/bin'), prefix: [] };
-  if (windows) return runWindowsProgram(target, [...prefix, ...args], env);
+  if (windows) {
+    beforeLaunch?.();
+    return runWindowsProgram(target, [...prefix, ...args], env);
+  }
   // Node 22 aborts on execve failures. Replace it with the same trusted Python
   // used by the config parser so target errors are handled before printing anything.
   const python = pythonCommand();
@@ -199,6 +202,7 @@ export async function runProgram(program, args, names, { unmanagedEngine = false
   const payload = JSON.stringify({ variables, helper, original: process.env[bridgeKey], lcCtype: process.env.LC_CTYPE, dotenvChunks });
   requireThat(Buffer.byteLength(payload) <= 64 * 1024, 'Launch variable declarations exceed 64 KiB.', 'LAUNCH_ENV');
   try {
+    beforeLaunch?.();
     process.execve(python, [python, '-IBS', execBridge, target, program, ...prefix, ...args],
       { ...bridgeEnv, [bridgeKey]: payload });
   } catch {

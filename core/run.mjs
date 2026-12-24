@@ -5,6 +5,7 @@ import { prepare, requireExecutableOutsideWorkspace, workspaceForSelection } fro
 import { nativeLaunchArgs } from './native.mjs';
 import { SessionStore } from './store.mjs';
 import { verifyWin32CodexCatalog } from './codex-win32-catalog.mjs';
+import { verifyCodexAppServer } from './codex-app-server.mjs';
 
 export function codexProjectionIssue(assembly, selection, version) {
   if (!assembly) return;
@@ -28,7 +29,7 @@ export function codexProjectionIssue(assembly, selection, version) {
   }
 }
 
-export function processExit(spec, args, options) {
+export function processExit(spec, args, options, beforeLaunch) {
   return new Promise((resolve, reject) => {
     if (process.platform === 'win32') {
       // CreateProcessW counts UTF-16 code units including quoting and the terminating NUL.
@@ -37,6 +38,7 @@ export function processExit(spec, args, options) {
       requireThat([spec.file, ...spec.prefix, ...args].reduce((n, arg) => n + quotedLength(arg) + 1, 0) <= 32767,
         'Windows command line exceeds the native launch limit', 'ENGINE_ARGS');
     }
+    beforeLaunch?.();
     const child = spawn(spec.file, [...spec.prefix, ...args], { ...options, shell: false, stdio: 'inherit' });
     const windows = process.platform === 'win32';
     const signals = windows ? ['SIGINT', 'SIGBREAK'] : ['SIGINT', 'SIGTERM'];
@@ -49,11 +51,12 @@ export function processExit(spec, args, options) {
   });
 }
 
-export async function run(policy, device, context, { expect, auth = false, native = false, allowLimited = false, prompt, agentArgv, store = new SessionStore(), ambient = process.env, configRoot, configurationSources, checkConfiguration, launchEnvironment = env => env } = {}) {
+export async function run(policy, device, context, { expect, auth = false, native = false, allowLimited = false, prompt, agentArgv, store = new SessionStore(), ambient = process.env, configRoot, configurationSources, checkConfiguration, launchEnvironment = env => env, beforeLaunch } = {}) {
   const { engine } = context;
+  let nativeOptions;
   if (agentArgv !== undefined) {
     requireThat(prompt === undefined, '原生 argv 与管理命令的单提示模式不能并用', 'ENGINE_ARGS');
-    const nativeOptions = inspectAgentArgs(context, agentArgv);
+    nativeOptions = inspectAgentArgs(context, agentArgv);
     context = nativeOptions.context;
     agentArgv = nativeOptions.argv;
     prompt = nativeOptions.prompt;
@@ -74,6 +77,7 @@ export async function run(policy, device, context, { expect, auth = false, nativ
   const spec = probeVersion(device, engine, { ambient, nativeCodex: process.platform === 'win32' && engine === 'codex',
     check: (...files) => requireExecutableOutsideWorkspace(device, ...files) });
   requireThat(spec.compatible, `引擎版本 ${spec.version} 未验证（预期 ${spec.expected}）`, 'ENGINE_VERSION');
+  verifyCodexAppServer(nativeOptions, plan.view, spec.version);
   const verifiedProjection = codexProjectionIssue(codexAssembly, plan.view.native?.selection, spec.version);
   requireThat(!verifiedProjection, verifiedProjection, 'SESSION_PROJECTION_UNVERIFIED');
   const verifiedPlan = prepare(policy, device, context, prepareOptions);
@@ -95,14 +99,14 @@ export async function run(policy, device, context, { expect, auth = false, nativ
         requireThat(prepare(policy, device, context, prepareOptions).view.digest === final.view.digest,
           'The native Codex plan changed during catalog verification.', 'DISCOVERY_DRIFT');
       }
-      return await processExit(spec, nativeLaunchArgs(session.directory, final, prompt, agentArgv), {
-        cwd, env: launchEnvironment({ ...ambient, ...final.native.envOverrides }),
-      });
+      const env = launchEnvironment({ ...ambient, ...final.native.envOverrides });
+      verifyCodexAppServer(nativeOptions, final.view, spec.version);
+      return await processExit(spec, nativeLaunchArgs(session.directory, final, prompt, agentArgv), { cwd, env }, beforeLaunch);
     }
     requireThat(!contamination(engine, cwd, ambient).some((p) => p.blocked),
       '启动前发现额外发现源', 'DISCOVERY_DRIFT');
     const args = engineArgs(session.directory, engine, plan.view.items, prompt);
-    return await processExit(spec, args, { cwd, env: launchEnvironment(engineEnvironment(session.directory, engine, { ambient, auth })) });
+    return await processExit(spec, args, { cwd, env: launchEnvironment(engineEnvironment(session.directory, engine, { ambient, auth })) }, beforeLaunch);
   } finally {
     if (unlock) {
       unlock();

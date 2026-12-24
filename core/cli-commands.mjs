@@ -10,6 +10,7 @@ const env = option('env', 'Select a named ACM env. Omit it to use only the commo
 const projectEnv = { ...env, repeatable: true,
   description: 'Select ordered ACM envs, comma-separated or repeated. Overrides ACM_ENVS from the nearest .env or caller environment.' };
 const launchEnv = { ...projectEnv, aliases: [...env.aliases, alias('--profile', true)] };
+const launchQuiet = toggle('quiet', 'Suppress the ACM launch banner. ACM_QUIET=1 also suppresses it. ACM_BANNER=1 opts into it without a TTY.');
 const policy = option('policy', 'Select a local common TOML file.', { defaultValue: 'ACM_CONFIG_DIR/config.toml or ~/.agents/acm/config.toml' });
 const device = option('device', 'Select a local device TOML file.', { defaultValue: 'ACM_DEVICE_FILE or the resolved local device.toml' });
 const project = option('project', 'Select a legacy audit project. Mutually exclusive with --env.');
@@ -82,8 +83,9 @@ export const commands = Object.freeze({
     { requiresConfig: 'required', aliases: [alias('describe')] }),
   check: command('check', 'Check portable dependencies and launch key approvals.', ['NAME [--locations FILE.toml] [--json]'],
     [name, locations], ['acm check demodev --json'], { requiresConfig: 'required', requiresKeyAuthorization: 'conditional' }),
-  preview: command('preview', 'Show how ACM resolves envs and report launch blockers.', ['[--env NAME[,NAME...]]... [--engine ENGINE] [--json]'],
-    context.map(item => item === env ? projectEnv : item),
+  preview: command('preview', 'Show how ACM resolves envs and report launch blockers.', ['[--env NAME[,NAME...]]... [--engine ENGINE] [--json] [-- NATIVE_ARGS...]'],
+    [...context.map(item => item === env ? projectEnv : item),
+      parameter('NATIVE_ARGS', 'variadic', 'Check native launch arguments for the selected engine.')],
     ['acm preview --json', 'acm preview --engine pi --env example-dev,example-game --json', 'acm preview --engine claude --json'],
     { requiresConfig: 'conditional', requiresKeyAuthorization: 'conditional',
       outputFields: [...envField, ...dotenvSelection.outputFields], planned: [], features: [dotenvSelection] }),
@@ -146,8 +148,8 @@ export const commands = Object.freeze({
 export const root = {
   name: 'acm',
   summary: 'Agent Capability Manager. Browse envs, check launch plans, or start a native program.',
-  usage: ['acm --help [--json]', 'acm COMMAND [OPTIONS]', 'acm [--env NAME[,NAME...]]... -- PROGRAM [ARGUMENTS...]'],
-  parameters: [helpOption, jsonOption, launchEnv, positional('PROGRAM', 'Executable or shell after --.'),
+  usage: ['acm --help [--json]', 'acm COMMAND [OPTIONS]', 'acm [--quiet] [--env NAME[,NAME...]]... -- PROGRAM [ARGUMENTS...]'],
+  parameters: [helpOption, jsonOption, launchEnv, launchQuiet, positional('PROGRAM', 'Executable or shell after --.'),
     parameter('ARGUMENTS', 'variadic', 'Original program arguments, including the program’s own --help and --json.'),
     ...[policy, device, workspace, project, role, expect, auth, native, limited].map(item => ({
       ...item, description: 'For a named agent only. ' + item.description,

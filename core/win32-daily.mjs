@@ -51,7 +51,7 @@ export function probeWindowsDaily(device, engine, ambient) {
   return { ...spec, compatible: direct && spec.version === verifiedVersions[engine] };
 }
 
-export async function runWindowsDaily(policy, device, context, args, checkConfiguration, ambient, launchEnvironment) {
+export async function runWindowsDaily(policy, device, context, args, checkConfiguration, ambient, launchEnvironment, beforeLaunch) {
   checkArguments(args);
   const plan = windowsDailyPlan(policy, device, context);
   requireThat(!plan.view.issues.length, plan.view.issues.join(' '), 'SESSION_BINDING_REQUIRED');
@@ -68,8 +68,7 @@ export async function runWindowsDaily(policy, device, context, args, checkConfig
     requireThat(current.digest === plan.digest && current.instruction.canonical === plan.instruction.canonical,
       'The approved Windows instruction changed before launch.', 'CONFIG_DRIFT');
     const flag = engine === 'pi' ? '--append-system-prompt' : '--append-system-prompt-file';
-    if (process.stderr.isTTY) console.error(`ACM Windows ${engine}: approved instruction appended; native Hook, Skill and MCP discovery retained.`);
-    return await processExit(spec, [flag, file, ...args], { cwd, env: launchEnvironment(ambient) });
+    return await processExit(spec, [flag, file, ...args], { cwd, env: launchEnvironment(ambient) }, beforeLaunch);
   } finally {
     fs.rmSync(stage, { recursive: true, force: true });
   }

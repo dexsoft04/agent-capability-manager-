@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { launchBanner } from '../core/launch-output.mjs';
 
 const entry = process.env.ACM_PROJECT_TEST_ENTRY;
 const cli = fileURLToPath(new URL('../bin/acm.mjs', import.meta.url));
@@ -69,17 +70,41 @@ test('the nearest dotenv wins without merging, and CLI selection does not skip d
   assert.deepEqual(f.json(observe), ['common', null, null, 'retained']);
 });
 
-test('Git worktree directories and linked worktree markers bound dotenv discovery', t => {
+test('Git worktrees inherit only the selector from an outer dotenv', t => {
   const f = fixture(t);
-  f.put('.env', 'ACM_ENVS=example-game\n');
-  assert.deepEqual(f.json(observe), ['game', null, null, 'retained']);
+  const parent = f.put('.env', 'ACM_ENVS=example-game\nEXAMPLE_ORIGIN=outside\n');
+  assert.deepEqual(f.json(observe), ['game', 'outside', null, 'retained']);
   fs.mkdirSync(path.join(f.root, 'project/.git'));
-  assert.deepEqual(f.json(observe), ['common', null, null, 'retained']);
+  assert.deepEqual(f.json(observe), ['game', null, null, 'retained']);
   fs.rmdirSync(path.join(f.root, 'project/.git'));
   f.put('project/.git', 'gitdir: ../meta/worktrees/fixture\n');
-  assert.equal(f.json(['preview', '--json']).selection.dotenvPath, null);
+  assert.equal(f.json(['preview', '--json']).selection.dotenvPath, parent);
+  const selector = ['--', process.execPath, '-p', 'JSON.stringify(process.env.ACM_ENVS)'];
+  assert.equal(f.json(selector), 'example-game');
+  assert.equal(f.json(['--env', 'example-dev', ...selector]), 'example-dev');
   const rootFile = f.put('project/.env', 'ACM_ENVS=example-dev\n');
   assert.equal(f.json(['preview', '--json']).selection.dotenvPath, rootFile);
+});
+
+test('launch banners are one stderr line and quiet takes precedence over force', t => {
+  const f = fixture(t);
+  const file = f.put('project/.env', 'ACM_ENVS=example-game\nEXAMPLE_TOKEN=fixture-secret\n');
+  const cmd = ['--', process.execPath, '-e', 'console.log("native")'];
+  assert.equal(f.invoke(cmd).stderr, '');
+  const forced = f.invoke(cmd, { ACM_BANNER: '1' });
+  assert.equal(forced.stdout, 'native\n');
+  assert.equal(forced.stderr, `ACM · .env ${file} · env example-game (来自 .env)\n`);
+  assert.equal(f.invoke(['--quiet', ...cmd], { ACM_BANNER: '1' }).stderr, '');
+  assert.equal(f.invoke(cmd, { ACM_BANNER: '1', ACM_QUIET: '1' }).stderr, '');
+  const lines = [];
+  const tty = { stdin: { isTTY: true }, stdout: { isTTY: true }, stderr: { isTTY: true, write: line => lines.push(line) } };
+  const selection = { names: ['example-dev'], dotenvPath: '/safe\nescape/.env', source: 'cli' };
+  for (const [engine, args] of [['pi', ['--mode', 'rpc']], ['pi', ['--mode=json']], ['claude', ['-p']],
+    ['claude', ['--print']], ['codex', ['-c', 'disable_paste_burst=true', 'app-server']]]) {
+    assert.equal(launchBanner(engine, args, selection, false, {}, tty), undefined);
+  }
+  launchBanner('codex', ['-p', 'dev'], selection, false, {}, tty)();
+  assert.deepEqual(lines, ['ACM · .env /safe\\u{a}escape/.env · env example-dev (来自 命令行)\n']);
 });
 
 test('JSON preview labels ordered selections and conflicting IDs without printing variable values', t => {

@@ -7,10 +7,12 @@ const selector = 'ACM_ENVS';
 export const envKey = name => process.platform === 'win32' ? name.toUpperCase() : name;
 
 function findDotenv(cwd) {
+  let withinWorktree = true;
   for (let directory = cwd;; directory = path.dirname(directory)) {
     const file = path.join(directory, '.env');
-    if (fs.lstatSync(file, { throwIfNoEntry: false })) return file;
-    if (directory === path.dirname(directory) || fs.lstatSync(path.join(directory, '.git'), { throwIfNoEntry: false })) return null;
+    if (fs.lstatSync(file, { throwIfNoEntry: false })) return { file, selectorOnly: !withinWorktree };
+    if (directory === path.dirname(directory)) return null;
+    if (withinWorktree && fs.lstatSync(path.join(directory, '.git'), { throwIfNoEntry: false })) withinWorktree = false;
   }
 }
 
@@ -30,15 +32,17 @@ function readDotenv(file) {
 }
 
 export function projectLaunchSelection(cli, cwd = process.cwd(), ambient = process.env) {
-  const dotenvPath = findDotenv(cwd);
+  const match = findDotenv(cwd);
+  const dotenvPath = match?.file ?? null;
   const entries = dotenvPath ? readDotenv(dotenvPath) : [];
   const local = entries.findLast(([name]) => envKey(name) === selector)?.[1];
   const inherited = Object.entries(ambient).find(([name]) => envKey(name) === selector)?.[1];
-  const source = cli ? 'cli' : local !== undefined ? 'dotenv' : 'process';
+  const source = cli ? 'cli' : local !== undefined ? 'dotenv' : inherited !== undefined ? 'process' : null;
   const raw = cli ?? [(local ?? inherited ?? '').trim()].filter(Boolean);
   const names = raw.flatMap(value => value.split(',').map(name => name.trim()));
   requireThat(names.every(isId), 'Invalid ACM env name in the launch selection.', 'ACM_PROFILE_SOURCE');
-  return { names, dotenvPath, source, variables: entries.filter(([name]) => envKey(name) !== selector) };
+  const variables = match?.selectorOnly ? [] : entries.filter(([name]) => envKey(name) !== selector);
+  return { names, dotenvPath, source, variables, launchVariables: source ? [...variables, [selector, names.join(',')]] : variables };
 }
 
 // Native plans also expose discovery paths. Scrub configured roots from those
