@@ -6,6 +6,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { windowsNpmEntry } from '../core/windows-npm.mjs';
 
 const cli = process.env.ACM_PROGRAM_TEST_CLI ?? fileURLToPath(new URL('../bin/acm.mjs', import.meta.url));
 const linux = { skip: process.platform !== 'linux' };
@@ -250,9 +251,41 @@ test('Win32 runs the installed native executable and both explicitly selected sh
   assert.equal(JSON.parse(result.stderr).error.code, 'PROGRAM_EXEC');
 });
 
-test('Win32 bare ACM engine names use npm package executables without invoking shims', {
-  skip: process.platform !== 'win32' || process.arch !== 'x64',
-}, t => {
+function npmAgent(f, root, engine, packageName, bin, content = '') {
+  const directory = `${root}/node_modules/${packageName}`;
+  f.put(`${directory}/package.json`, JSON.stringify({ name: packageName, bin: { [engine]: bin } }));
+  const target = `node_modules/${packageName}/${bin}`.replaceAll('/', '\\');
+  f.put(`${root}/${engine}.cmd`, `@echo OFF\r\nif exist "%dp0%\\node.exe" exit /b 99\r\n"%_prog%" "%dp0%\\${target}" %*\r\n`);
+  f.put(`${root}/${engine}.ps1`, 'exit 99\n');
+  return f.put(`${directory}/${bin}`, content);
+}
+
+test('npm bin and shim resolution validates the declared package and target on any host', t => {
+  const f = fixture(t);
+  const root = path.join(f.folder, 'npm-fixture');
+  const oldPi = npmAgent(f, 'npm-fixture', 'pi', '@earendil-works/pi-coding-agent', 'dist/cli.js');
+  assert.deepEqual(windowsNpmEntry(root, 'pi').candidate, { file: process.execPath, prefix: [oldPi] });
+  const bundled = npmAgent(f, 'npm-fixture', 'pi', '@earendil-works/pi-coding-agent', 'dist/bundle/cli.js');
+  assert.deepEqual(windowsNpmEntry(root, 'pi').candidate, { file: process.execPath, prefix: [bundled] });
+
+  f.put('npm-fixture/pi.cmd', '"%~dp0\\node_modules\\@earendil-works\\pi-coding-agent\\dist\\cli.js" %*\r\n');
+  assert.match(windowsNpmEntry(root, 'pi').issue, /disagrees/);
+  f.put('npm-fixture/pi.cmd', '"%~dp0..\\outside.js" %*\r\n');
+  assert.match(windowsNpmEntry(root, 'pi').issue, /disagrees/);
+  const pi = 'npm-fixture/node_modules/@earendil-works/pi-coding-agent';
+  f.put(`${pi}/package.json`, '{"name":"@earendil-works/pi-coding-agent","bin":{"pi":"../outside.js"}}');
+  assert.match(windowsNpmEntry(root, 'pi').issue, /outside/);
+  f.put(`${pi}/package.json`, '{"name":"@earendil-works/pi-coding-agent","bin":{"pi":"dist/absent.js"}}');
+  f.put('npm-fixture/pi.cmd', '"%~dp0node_modules\\@earendil-works\\pi-coding-agent\\dist\\absent.js" %*\r\n');
+  assert.match(windowsNpmEntry(root, 'pi').issue, /missing or unreadable/);
+
+  const claude = npmAgent(f, 'npm-fixture', 'claude', '@anthropic-ai/claude-code', 'bin/claude.exe');
+  assert.deepEqual(windowsNpmEntry(root, 'claude').candidate, { file: claude, prefix: [] });
+  const claudeNode = npmAgent(f, 'npm-fixture', 'claude', '@anthropic-ai/claude-code', 'cli.js');
+  assert.deepEqual(windowsNpmEntry(root, 'claude').candidate, { file: process.execPath, prefix: [claudeNode] });
+});
+
+test('Win32 bare ACM names run both generations of installed npm entrypoints', windows, t => {
   const f = fixture(t);
   const appData = path.join(f.folder, 'fixture app data');
   const npm = path.join(appData, 'npm');
@@ -267,29 +300,37 @@ test('Win32 bare ACM engine names use npm package executables without invoking s
     process.exitCode = 43;
   `;
   const script = f.put('verify launch.cjs', probe);
-  const installed = {
-    codex: f.put('fixture app data/npm/node_modules/@openai/codex/node_modules/@openai/' +
-      'codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe', ''),
-    claude: f.put('fixture app data/npm/node_modules/@anthropic-ai/claude-code/bin/claude.exe', ''),
-  };
-  for (const target of Object.values(installed)) fs.copyFileSync(process.execPath, target);
-  f.put('fixture app data/npm/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js', probe);
-  for (const engine of ['codex', 'pi', 'claude']) {
-    f.put(`fixture app data/npm/${engine}.cmd`, '@echo OFF\r\nexit /b 99\r\n');
-    f.put(`fixture app data/npm/${engine}.ps1`, 'exit 99\n');
-  }
+  const root = 'fixture app data/npm';
+  const codexNative = f.put(`${root}/node_modules/@openai/codex/node_modules/@openai/` +
+    'codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe', '');
+  fs.copyFileSync(process.execPath, codexNative);
+  npmAgent(f, root, 'codex', '@openai/codex', 'bin/codex.js', `
+    const { spawnSync } = require('node:child_process');
+    const result = spawnSync(${JSON.stringify(codexNative)}, [${JSON.stringify(script)}, ...process.argv.slice(2)],
+      { stdio: 'inherit' });
+    process.exitCode = result.status ?? 2;
+  `);
   for (const withConfig of [false, true]) {
     if (withConfig) {
       const policy = f.put('npm-launch-config/config.toml', 'version = 2\n');
       f.put('npm-launch-config/profiles/named.toml', '[launch.env]\nACM_MODE = "selected"\n');
       env.ACM_CONFIG_DIR = path.dirname(policy);
     }
-    for (const engine of ['codex', 'pi', 'claude']) {
-      const flags = withConfig ? ['--env', 'named'] : [];
-      const args = engine === 'pi' ? argvFixture : [script, ...argvFixture];
-      const result = f.invoke([...flags, '--', engine, ...args], { env });
-      assert.equal(result.status, 43, result.stderr);
-      assert.deepEqual(JSON.parse(result.stdout), { args: argvFixture, mode: withConfig ? 'selected' : 'parent' });
+    for (const [piEntry, claudeEntry] of [['dist/cli.js', 'bin/claude.exe'], ['dist/bundle/cli.js', 'cli.js']]) {
+      npmAgent(f, root, 'pi', '@earendil-works/pi-coding-agent', piEntry, probe);
+      const claude = npmAgent(f, root, 'claude', '@anthropic-ai/claude-code', claudeEntry, probe);
+      if (claudeEntry.endsWith('.exe')) fs.copyFileSync(process.execPath, claude);
+      for (const engine of ['codex', 'pi', 'claude']) {
+        const flags = withConfig ? ['--env', 'named'] : [];
+        const args = engine === 'claude' && claudeEntry.endsWith('.exe') ? [script, ...argvFixture] : argvFixture;
+        const result = f.invoke([...flags, '--', engine, ...args], { env });
+        assert.equal(result.status, 43, `${engine} ${piEntry} ${claudeEntry}: ${result.stderr}`);
+        assert.deepEqual(JSON.parse(result.stdout), { args: argvFixture, mode: withConfig ? 'selected' : 'parent' });
+      }
     }
   }
+  f.put(`${root}/pi.cmd`, '"%~dp0..\\outside.js" %*\r\n');
+  const missing = f.invoke(['--', 'pi'], { env });
+  assert.equal(JSON.parse(missing.stderr).error.code, 'ENGINE_MISSING');
+  assert.match(missing.stderr, /shim target disagrees/);
 });

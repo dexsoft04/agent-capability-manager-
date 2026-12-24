@@ -25,7 +25,7 @@ acm --env network-diagnostics -- codex -p dev
 
 通用启动契约覆盖 Linux、macOS 和 Windows 10。Linux 与 macOS 走 POSIX 原生进程替换，Windows 走原生可执行文件与控制台，内建命令由显式指定的 shell 解释。该契约独立于各平台已验的引擎适配。当前 Linux 有实机 PTY 证据，macOS 未有实机结果，Win10 239 的现装短入口对通用 shell 返回 `LAUNCH_SYNTAX`。
 
-Windows 候选对 `codex`、`pi` 和 `claude` 裸名复用各引擎入口解析器。PATH 无同名 EXE 时，可定位 npm 包内的 Codex/Claude EXE 和由 Node 执行的 Pi 入口；参数由原生进程接收。该候选需要单独通过 Win32 夹具和短入口实测。
+Windows 候选对 `codex`、`pi` 和 `claude` 裸名复用各引擎入口解析器。PATH 无同名 EXE 时，用已安装 npm 包的 `package.json#bin` 选取 EXE 或 Node 入口，并核对可识别的 npm CMD shim 指向同一文件。ACM 以原生参数数组启动目标。该候选需要单独通过 Win32 夹具和短入口实测。
 
 公共层放共用选择，命名层只写差异。引擎能力按类型和 ID 覆盖公共层，省略项继承，空列表不清除公共项。原生未被声明的内容仍循原生发现。Skill、规则和 MCP 定义等继续维护各自原件，TOML 引用文件或 ID。
 

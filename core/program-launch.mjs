@@ -127,7 +127,7 @@ export async function runProgram(program, args, name, { unmanagedEngine = false 
   }
   const launchPath = Object.keys(env).find(key => windows ? key.toUpperCase() === 'PATH' : key === 'PATH');
   if (windows && unmanagedEngine) {
-    const { file, prefix } = executable({}, program, env);
+    const { file, prefix } = executable({}, program, env, { nativeNpmEntrypoint: true });
     return runWindowsProgram(file, [...prefix, ...args], env);
   }
   const target = findProgram(program, launchPath ? env[launchPath] : windows ? '' : '/usr/bin:/bin');

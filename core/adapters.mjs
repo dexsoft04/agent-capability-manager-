@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { AcmError, isLocalPath, requireThat, own } from './config.mjs';
+import { windowsNpmEntry } from './windows-npm.mjs';
 
 // Pin native versions by host. Test macOS candidates in the native CI matrix.
 function codexVersions(platform) {
@@ -129,27 +130,7 @@ export function inspectAgentArgs(context, args) {
   return { context: { ...context, codexProfile: profile }, argv: args };
 }
 
-function windowsNpmEntries(engine, roots) {
-  return roots.flatMap(root => {
-    const modules = path.join(root, 'node_modules');
-    if (engine === 'codex' && process.arch === 'x64') {
-      const native = 'codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe';
-      return [
-        { file: path.join(modules, '@openai/codex/node_modules/@openai', native), prefix: [] },
-        { file: path.join(modules, '@openai', native), prefix: [] },
-      ];
-    }
-    if (engine === 'pi') {
-      return [{ file: process.execPath, prefix: [path.join(modules, '@earendil-works/pi-coding-agent/dist/bundle/cli.js')] }];
-    }
-    if (engine === 'claude') {
-      return [{ file: path.join(modules, '@anthropic-ai/claude-code/bin/claude.exe'), prefix: [] }];
-    }
-    return [];
-  });
-}
-
-export function executable(device, engine, ambient = process.env) {
+export function executable(device, engine, ambient = process.env, { nativeNpmEntrypoint = false } = {}) {
   const options = device.engines?.[engine] ?? {};
   const windows = process.platform === 'win32';
   const pathKey = windows ? Object.keys(ambient).find(key => key.toUpperCase() === 'PATH') : 'PATH';
@@ -160,16 +141,27 @@ export function executable(device, engine, ambient = process.env) {
   const candidates = options.executable
     ? [{ file: options.executable, prefix: options.nodeEntry ? [options.nodeEntry] : [] }]
     : directories.map(dir => ({ file: path.join(dir, windows ? `${engine}.exe` : engine), prefix: [] }));
-  if (!options.executable && windows) {
-    // npm shims reinterpret argv. Only select the packaged native binary or Node entry.
+  let npmIssue;
+  function* entries() {
+    yield* candidates;
+    if (!windows || options.executable) return;
     const appDataKey = Object.keys(ambient).find(key => key.toUpperCase() === 'APPDATA');
     const appData = appDataKey ? ambient[appDataKey] : undefined;
     const roots = directories.filter(dir => isLocalPath(dir, 'win32'));
     if (isLocalPath(appData, 'win32')) roots.push(path.join(appData, 'npm'));
-    candidates.push(...windowsNpmEntries(engine, [...new Set(roots)]));
+    for (const root of new Set(roots)) {
+      if (!nativeNpmEntrypoint && engine === 'codex' && process.arch === 'x64') {
+        const native = 'codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe';
+        yield { file: path.join(root, 'node_modules/@openai/codex/node_modules/@openai', native), prefix: [] };
+        yield { file: path.join(root, 'node_modules/@openai', native), prefix: [] };
+      }
+      const { candidate, issue } = windowsNpmEntry(root, engine);
+      if (candidate) yield candidate;
+      npmIssue ??= issue;
+    }
   }
   let refusedWrapper = false;
-  for (const { file, prefix } of candidates) {
+  for (const { file, prefix } of entries()) {
     try {
       if (windows && !/\.exe$/i.test(file)) continue;
       fs.accessSync(file, windows ? fs.constants.R_OK : fs.constants.X_OK);
@@ -189,6 +181,9 @@ export function executable(device, engine, ambient = process.env) {
     } catch { /* Try the next trusted absolute PATH location. */ }
   }
   if (refusedWrapper) throw new AcmError('ENGINE_WRAPPER', `拒绝 ${engine} shell 包装器：可能修改真实配置或重新路由状态根。请登记直接入口`);
+  if (windows && !options.executable) {
+    throw new AcmError('ENGINE_MISSING', `Cannot find a native ${engine} executable. ${npmIssue ?? 'No supported npm package bin entry was found in PATH or APPDATA.'}`);
+  }
   throw new AcmError('ENGINE_MISSING', `找不到 ${engine} 的可执行文件；Windows 不通过 shell 启动 .cmd/.bat`);
 }
 
