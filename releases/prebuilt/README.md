@@ -8,10 +8,10 @@
 
 整包摘要见 [SHA256SUMS](SHA256SUMS)。依赖、解包、安装、更新、回退和清理命令见 [用户级安装指南](../../docs/prebuilt-install.md)。
 
-这三个包使用同一个源码提交 `e19cd9aa3314349ef25bc6256f87c21e0dab210e`，提供版本化帮助 JSON、只读数据输出和带路径收据的用户级安装生命周期。项目 `.env` 与多 env 合并在帮助中标为任务 251 的计划能力。
+这三个包使用同一个源码提交 `5c9fe5704b490081c179acdd389a52e223b98e2a`，提供版本化帮助 JSON、只读数据输出和带路径收据的用户级安装生命周期。机器格式可用 `--porcelain=v1` 固定。项目 `.env` 与多 env 合并在帮助中标为任务 251 的计划能力。
 
 ```sh
-python3 scripts/build-prebuilt.py e19cd9aa3314349ef25bc6256f87c21e0dab210e /path/to/output
+python3 scripts/build-prebuilt.py 5c9fe5704b490081c179acdd389a52e223b98e2a /path/to/output
 ```
 
 在 Linux x64 上用 Python 3.14.4、zlib 1.3.1 和 Go 1.26.4 连续构建两次，三个包和摘要清单逐字节一致。每个包的程序清单与源码逐文件比对。包内包含 ACM 程序、启动入口、安装器、说明及许可文件。
