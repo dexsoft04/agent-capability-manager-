@@ -8,17 +8,17 @@
 
 整包摘要见 [SHA256SUMS](SHA256SUMS)。依赖、解包、安装、更新、回退和清理命令见 [用户级安装指南](../../docs/prebuilt-install.md)。
 
-这三个包由 `main` 的同一个源码提交 `87c11a2dec25f6f99dcf0a537592491812289d2a` 构建。Win10 与 Linux 共用 Pi 和 Claude 的 env 装配和原生启动逻辑。Pi 会话扩展按运行时提供的系统提示接口追加已选内容。原生项目配置在预览中标注，原生版本用于诊断。原生参数原样透传，协议启动默认静默。
+这三个包由 `main` 的同一个源码提交 `b59853413c12ada12eebeca9256fe49d81394c1e` 构建。ACM 支持可核对的 `codex-*`、`pi-*` 和 `claude-*` 原生会话入口。交互启动可在来源提示后显示 Skill、MCP 和上下文估算，`preview --porcelain=v1` 提供同口径的机器字段。协议启动默认静默。
 
 ```sh
-python3 scripts/build-prebuilt.py 87c11a2dec25f6f99dcf0a537592491812289d2a /path/to/output
+python3 scripts/build-prebuilt.py b59853413c12ada12eebeca9256fe49d81394c1e /path/to/output
 ```
 
 在 Linux x64 上用 Python 3.14.4、zlib 1.3.1 和 Go 1.26.4 构建两次，三个包和摘要清单逐字节一致。
 
 ## 验收
 
-**Linux x64。** 本次 `npm test` 共 126 项，121 项通过，5 项按平台或环境条件跳过。此前 `3ef0a70` 实机用用户级安装器更新现用入口后，Codex 的 `--yolo` 及 `--no-daemon -C` 均进入交互界面并退出 0。Pi RPC 的 `get_state` 返回成功，Claude Code 的原生帮助与未知选项错误均通过 ACM 返回。preview 标注了 `-p`、`--add-dir` 及配置覆盖。
+**Linux x64。** 本次 `npm test` 共 127 项，122 项通过，5 项按平台或环境条件跳过。用户级现用入口更新后，在含 `.env` 的验收目录核对了 Codex、Pi 和 Claude 的两行提示。Codex 与 Pi 进入交互界面后无输入退出。Claude 仅确认了提示。`mcbeam` 与 `devops` 的 Codex Skill 分类与 `desc` 一致。独立目录和原生参数使用隔离的带前缀入口验证。此前 `3ef0a70` 实机用用户级安装器更新现用入口后，Codex 的 `--yolo` 及 `--no-daemon -C` 均进入交互界面并退出 0。Pi RPC 的 `get_state` 返回成功，Claude Code 的原生帮助与未知选项错误均通过 ACM 返回。preview 标注了 `-p`、`--add-dir` 及配置覆盖。
 
 Orca 的 Codex 和 Pi worker 均通过已更新的 ACM 入口进入结构化模式。Codex worker 完成回报。Pi worker 的模型请求收到提供方用量上限错误，独立的 Pi RPC 实测通过。
 
