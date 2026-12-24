@@ -4,7 +4,18 @@ export const parameter = (name, type, description, {
 } = {}) => ({ name, type, description, required, default: defaultValue, aliases });
 export const helpOption = parameter('--help', 'boolean', 'Show help without running the command.',
   { defaultValue: false, aliases: [alias('-h')] });
-export const jsonOption = parameter('--json', 'boolean', 'Write JSON to stdout.', { defaultValue: false });
+const porcelainFlags = ['--porcelain', '--porcelain=v1', '--porcelain=1'];
+export const jsonOption = parameter('--json', 'boolean', 'Write machine-readable v1 JSON to stdout.',
+  { defaultValue: false, aliases: porcelainFlags.map(name => alias(name)) });
+
+export function normalizeOutputArgs(argv, fail) {
+  const boundary = argv.indexOf('--');
+  return argv.map((arg, index) => {
+    if ((boundary >= 0 && index >= boundary) || !/^--porcelain(?:=|$)/.test(arg)) return arg;
+    fail(porcelainFlags.includes(arg), 'Unsupported porcelain format. Use --porcelain=v1.', 'USAGE');
+    return '--json';
+  });
+}
 
 export function helpRequest(argv, root, commands, fail, { defaultHelp = false, helpCommand = false } = {}) {
   const firstBoundary = argv.indexOf('--');

@@ -151,7 +151,7 @@ export const root = {
   requiresConfig: 'conditional',
   requiresKeyAuthorization: 'conditional',
   planned: [dotenvSelection],
-  examples: ['acm --help --json', 'acm preview --help', 'acm -- sh', 'acm -- codex', 'acm -- pi', 'acm -- claude',
+  examples: ['acm --help --porcelain=v1', 'acm preview --help', 'acm -- sh', 'acm -- codex', 'acm -- pi', 'acm -- claude',
     'acm --env demodev -- git status --short', 'acm --env demodev -- codex -p native-dev'],
 };
 

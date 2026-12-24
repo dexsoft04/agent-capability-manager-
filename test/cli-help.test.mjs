@@ -37,6 +37,10 @@ test('public help and read-only JSON modes work through the CLI with a zero-conf
   assert.equal(root.name, 'acm');
   assert.match(invoke('--help').stdout, /Agent Capability Manager/);
   assert.deepEqual(readJson(['--json', '-h']), root);
+  for (const flag of ['--porcelain', '--porcelain=v1', '--porcelain=1']) {
+    assert.deepEqual(readJson(['--help', flag]), root);
+    assert.deepEqual(readJson(['list', flag]), { profiles: [], envs: [] });
+  }
   const names = ['help', 'list', 'desc', 'check', 'preview', 'registry', 'resolve', 'doctor', 'diff', 'asset-path',
     'apply', 'remove', 'export', 'import', 'undo-import', 'install', 'update', 'link-skill', 'rollback', 'run'];
   assert.deepEqual(root.commands.map(({ name }) => name).sort(), names.sort());
@@ -78,6 +82,8 @@ test('public help and read-only JSON modes work through the CLI with a zero-conf
   assert.deepEqual(readJson(['registry', '--json']).envs, []);
   assert.equal(readJson(['remove', 'unknown', '--dry-run', '--json']).status, 'unchanged');
   error(['preview', '--incorrect', '--json'], 'USAGE');
+  error(['preview', '--porcelain=v2'], 'USAGE');
+  error(['preview', '--json', '--porcelain=v1'], 'USAGE');
   error(['help', 'missing', '--json'], 'USAGE');
   error(['preview', '--env', 'missing', '--json'], 'ACM_PROFILE_SOURCE');
   error(['preview', '--env', 'missing,second', '--json'], 'ACM_PROFILE_SOURCE');
@@ -87,7 +93,8 @@ test('public help and read-only JSON modes work through the CLI with a zero-conf
   error(['asset-path', '--kind', 'personal', '--id', 'example', '--json', '--device', path.join(home, 'missing.toml')], 'CONFIG_TOML');
   error(['--', 'acm-missing-program'], 'PROGRAM_NOT_FOUND', 127);
   assert.deepEqual(readJson(['--', process.execPath, '-e',
-    'console.log(JSON.stringify(process.argv.slice(1))); process.exitCode = 31', '--', '--help', '--json'], 31), ['--help', '--json']);
+    'console.log(JSON.stringify(process.argv.slice(1))); process.exitCode = 31', '--', '--help', '--json', '--porcelain=v2'], 31),
+  ['--help', '--json', '--porcelain=v2']);
   assert.deepEqual(fs.readdirSync(home), []);
 
   const profiles = path.join(home, '.agents/acm/profiles');

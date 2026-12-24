@@ -14,7 +14,7 @@ import { assembleCodex } from '../core/codex-assembly.mjs';
 import { hasAssemblyRequests, mergeAssembly } from '../core/assembly.mjs';
 import { applyLaunchKeys, launchDeclarations, launchKeyHelper, launchVariableView, managedLaunchVariables,
   overlayLaunchVariables, readLaunchDevice, readLaunchPolicy, runProgram } from '../core/program-launch.mjs';
-import { helpRequest, printHelp } from '../core/cli-help.mjs';
+import { helpRequest, normalizeOutputArgs, printHelp } from '../core/cli-help.mjs';
 import { commands, exitCodes, root } from '../core/cli-commands.mjs';
 
 const contextFlags = ['policy', 'device', 'project', 'env', 'engine', 'workspace', 'role', 'json'];
@@ -234,7 +234,7 @@ function outputDevice(action, opts) {
 
 async function main() {
   requireThat(Number(process.versions.node.split('.')[0]) >= 22, '需要 Node.js 22 或更新版本');
-  const args = process.argv.slice(2);
+  const args = normalizeOutputArgs(process.argv.slice(2), requireThat);
   const help = helpRequest(args, root, commands, requireThat, { defaultHelp: true, helpCommand: true });
   if (help) return printHelp(help, { root, commands, exitCodes });
   const { action, opts, prompt, agentArgv, deviceAction, program, envName, programArgs } = parseEntry(args);

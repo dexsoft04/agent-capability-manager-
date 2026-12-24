@@ -112,6 +112,8 @@ Pi 的原生认证或模型配置也可按需调用 `!agent-key`。同一入口�
 
 `acm --help` 与 `acm COMMAND --help` 提供文本帮助，追加 `--json` 输出单个 JSON 对象。`acm help COMMAND --json` 也是有效入口。帮助在读取配置、核验取钥授权或启动程序前返回。首个 `--` 后的 `--help` 和 `--json` 属于目标程序。包内安装器同样支持 `./install.sh --help --json`、`./install.sh status --help --json`（Windows 使用 `install.cmd`），包括 `install`、`status`、`rollback`、`deactivate` 和 `uninstall`。
 
+面向脚本可使用 Git 风格的 `--porcelain=v1`，例如 `acm --help --porcelain=v1`、`acm preview --porcelain=v1` 和 `./install.sh status --porcelain=v1`。`--porcelain` 默认选择 v1，`--porcelain=1` 也是 v1 的写法。它们与 `--json` 使用相同的 JSON 结构和退出码，选择一次即可。未知版本以 `USAGE` 退出 `2`。首个 `--` 后的选项全部交给目标程序。
+
 帮助 JSON 的 `schemaVersion` 为 `1`。`name`、`summary`、`usage`、`parameters`、`readOnly`、`requiresConfig`、`requiresKeyAuthorization`、`aliases`、`exitCodes`、`examples`、`commands` 和 `outputFields` 始终存在。`commands` 列出可发现的子命令及其简介、别名。每个参数有 `name`、`type`、`description`、`required`、`default`、`aliases`；`null` 表示无固定默认值，别名项有 `name` 和 `deprecated`。`outputFields` 列出有兼容别名的结果字段及其 `name`、`aliases`。两个 `requires*` 字段取 `never`、`conditional` 或 `required`，描述命令执行条件。每个 `exitCodes` 项有 `code`、`kind` 和 `description`，原生透传的 `code` 为 `null`。示例可以直接复制，命名 env 等输入按示例准备。
 
 所有只读命令和预览模式接受 `--json`，包括 `check`、`resolve`、`doctor`、`diff`、`asset-path`，以及 `install`、`update` 和 `remove` 的 `--dry-run`。成功和含检查发现的报告在 stdout；无法生成报告的 ACM 失败在 stderr 输出单行 `{"error":{"code":"...","message":"..."}}`，stdout 为空。非 TTY 不输出颜色、进度或启动提示。启动以后两个流由原生程序直接使用。脚本应依据退出状态和机器字段判断，文案可变。

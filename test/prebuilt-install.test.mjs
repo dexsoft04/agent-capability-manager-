@@ -69,6 +69,12 @@ test('prebuilt install switches and rolls back without touching a running releas
   const help = report(first, '--help', '--json');
   assert.equal(help.schemaVersion, 1);
   assert.equal(help.name, 'install.sh');
+  assert.deepEqual(report(first, '--help', '--porcelain=v1'), help);
+  assert.deepEqual(report(first, 'status', '--porcelain=v1'), report(first, 'status', '--json'));
+  const formatError = install(first, 'status', '--porcelain=v2');
+  assert.equal(formatError.status, 2);
+  assert.equal(formatError.stdout, '');
+  assert.equal(JSON.parse(formatError.stderr).error.code, 'USAGE');
   assert.match(install(first, '--help').stdout, /Usage/);
   for (const { name } of help.commands) {
     const page = report(first, name, '--help', '--json');

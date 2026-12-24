@@ -22,9 +22,7 @@ const requireThat = (condition, message, code = 'INSTALL_BLOCKED') => {
   if (!condition) throw new InstallError(code, message);
 };
 
-async function installerHelp(args) {
-  const module = missing(path.join(bundle, 'program')) ? '../../core/cli-help.mjs' : './program/core/cli-help.mjs';
-  const { alias, helpOption, helpRequest, jsonOption, parameter, printHelp } = await import(module);
+function installerHelp(args, { alias, helpOption, helpRequest, jsonOption, parameter, printHelp }) {
   const name = windows ? 'install.cmd' : 'install.sh';
   const entry = windows ? '.\\install.cmd' : './install.sh';
   const page = (action, summary, examples, { readOnly = false, parameters = [], aliases = [] } = {}) => ({
@@ -46,7 +44,7 @@ async function installerHelp(args) {
   const root = { name, summary: 'Install or manage the user-level ACM program.',
     usage: [`${entry} [install | update | status | rollback FULL_REVISION | deactivate | uninstall]`, entry + ' --help [--json]'],
     parameters: [helpOption, jsonOption], readOnly: false, requiresConfig: 'never', requiresKeyAuthorization: 'never',
-    examples: [entry + ' --help --json', entry + ' status --help --json', entry + ' status'],
+    examples: [entry + ' --help --porcelain=v1', entry + ' status --help --json', entry + ' status --porcelain=v1'],
   };
   const exitCodes = [
     { code: 0, kind: 'success', description: 'Help or the operation completed.' },
@@ -198,8 +196,14 @@ function checkRelease(dir, release) {
 }
 
 async function main() {
-  const args = process.argv.slice(2);
-  if (args.includes('--help') || args.includes('-h')) return installerHelp(args);
+  let args = process.argv.slice(2);
+  const wantsHelp = args.includes('--help') || args.includes('-h');
+  if (wantsHelp || args.some(arg => /^--porcelain(?:=|$)/.test(arg))) {
+    const module = missing(path.join(bundle, 'program')) ? '../../core/cli-help.mjs' : './program/core/cli-help.mjs';
+    const help = await import(module);
+    args = help.normalizeOutputArgs(args, requireThat);
+    if (wantsHelp) return installerHelp(args, help);
+  }
   const commandArgs = args.filter(arg => arg !== '--json');
   const [requested = 'install', selected, ...extra] = commandArgs;
   const action = ['clean', 'cleanup'].includes(requested) ? 'uninstall' : requested;

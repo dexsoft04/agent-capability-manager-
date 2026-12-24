@@ -92,6 +92,14 @@ acm desc demonotes
 
 `list` 显示环境名称与英文简介，`--names` 每行只输出名称。把名称原样交给 `desc`，即可按类别查看能力、资产来源、日期和公开简介。用 `--origin self-developed` 或 `--origin third-party` 筛选可核实来源。两个命令都可加相同的 `--source /path/to/07_AI-Assets` 浏览尚未部署的本地配置。脚本可显式使用 `--json`，`describe` 仍是 `desc` 的别名。
 
+脚本可像使用 Git 一样固定机器输出版本。
+
+```sh
+acm --help --porcelain=v1
+acm list --porcelain=v1
+acm preview --help --porcelain=v1
+```
+
 ## 安装、检查与搬运
 
 ```sh

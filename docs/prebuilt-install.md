@@ -109,6 +109,8 @@ Win10 已有 r2/r3 入口的设备，正式验收和维护授权齐备后可从�
 
 `./install.sh --help --json`、`./install.sh status --help --json` 等命令返回与 ACM 相同的[帮助 schema](env-design.md#帮助输出与退出码)，Windows 以 `.\install.cmd` 调用。成功操作的 stdout 是 JSON 收据，字段 `action`、`active`、`previous`、`entry`、`releases`、`writtenPaths` 和 `removedPaths`。`previous` 在没有以前活动版本时为 `null`，状态查询省略该字段。路径数组包含该次操作写入或移除的持久文件和目录的绝对路径，状态查询和无变化操作返回空数组。`written` 和 `removed` 为兼容字段。退出 `0` 表示成功；退出 `2` 表示用法、运行时、程序文件验证或本机操作失败，stderr 的单行 JSON 提供 `error.code` 与 `error.message`，例如 `USAGE`、`INSTALL_RUNTIME`、`INSTALL_BLOCKED`。收据字段与代码在该版本内稳定，允许增补字段。
 
+脚本可使用 `./install.sh status --porcelain=v1` 或 `.\install.cmd status --porcelain=v1` 固定机器格式版本。安装器的帮助与各操作也接受此选项。
+
 ACM 配置及其引用资产、ACM 使用的原始目录（例如 `07_AI-Assets`）、可移植导入 ZIP 及校验摘要是唯一真源。程序目录、用户级程序入口、版本、状态和会话临时产物可从相应来源重建。程序目录只承载程序及其管理状态。已装配配置可从原始目录或导入包重建，由用户独立决定是否清理。安装器对程序的操作保留配置、原始目录、导入包、全局 PATH、原生 Agent 配置、登录和会话。
 
 ## 复现构建
