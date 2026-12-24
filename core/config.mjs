@@ -3,7 +3,7 @@ import { pythonCommand } from './host.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { mergeAssembly, validateAssemblyLayer } from './assembly.mjs';
+import { mergeAssembly, mergeLaunchVariables, validateAssemblyLayer, validateLaunchVariables } from './assembly.mjs';
 
 export const engines = ['codex', 'pi', 'claude', 'dsh'];
 export const platforms = ['linux', 'darwin', 'win32'];
@@ -85,6 +85,7 @@ export function validatePolicy(policy) {
     indexed(values(acmProfiles), 'ACM Profile', isId, (layer, id) => {
       validateAssemblyLayer(layer, `profiles/${id}.toml`);
       mergeAssembly(shared, layer);
+      mergeLaunchVariables(shared, layer);
     });
     return policy;
   }
@@ -152,10 +153,11 @@ export function validatePolicy(policy) {
   return policy;
 }
 export function validateDevice(device, policy, { platform = device?.platform } = {}) {
-  object(device, 'device', ['version', 'id', 'platform', 'roots', 'workspaces', 'aliases', 'engines', 'overrides', 'orca', 'hookDependencies', 'instructionApprovals', 'native', 'acmProfiles', 'allowedWorkspaces', 'policyRoot']);
+  object(device, 'device', ['version', 'id', 'platform', 'roots', 'workspaces', 'aliases', 'engines', 'overrides', 'orca', 'hookDependencies', 'instructionApprovals', 'native', 'acmProfiles', 'allowedWorkspaces', 'policyRoot', 'launchAgentKeys']);
   schema(device.version === 1 && platforms.includes(device.platform) && device.platform === platform, 'device.version/platform 与当前设备不符');
   const localPath = (p) => isLocalPath(p, platform);
   if (own(device, 'policyRoot')) schema(localPath(device.policyRoot), 'policyRoot 需要预先核对的本机实体目录');
+  if (own(device, 'launchAgentKeys')) validateLaunchVariables(device.launchAgentKeys, 'device.launchAgentKeys', true);
   if (own(device, 'id')) schema(isId(device.id), 'device.id');
   indexed(values(device.aliases), 'aliases', isId, (p) => schema(localPath(p), 'aliases 需要本机绝对路径'));
   indexed(values(device.instructionApprovals), 'instructionApprovals', (id) =>

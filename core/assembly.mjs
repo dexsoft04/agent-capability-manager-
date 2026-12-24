@@ -15,9 +15,51 @@ const documentPath = (file, kind) => isRelative(file) &&
 const keys = (data, allowed, label) => requireThat(data && typeof data === 'object' && !Array.isArray(data) &&
   Object.keys(data).every(key => allowed.includes(key)), `${label} 含无效字段`, 'ASSEMBLY_CONFIG');
 
+const launchVariableName = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const agentKeyReference = /^[A-Za-z0-9_-][A-Za-z0-9_.-]*(?:\/[A-Za-z0-9_-][A-Za-z0-9_.-]*)+$/;
+
+export function validateLaunchVariables(data, label, approvals = false) {
+  requireThat(data && typeof data === 'object' && !Array.isArray(data),
+    `${label} must be a TOML table.`, 'LAUNCH_ENV');
+  const names = new Set();
+  for (const [name, value] of Object.entries(data)) {
+    const normalized = name.toUpperCase();
+    requireThat(launchVariableName.test(name) && !names.has(normalized),
+      `${label} has an invalid or case-conflicting variable name.`, 'LAUNCH_ENV');
+    names.add(normalized);
+    if (approvals) {
+      requireThat(typeof value === 'string' && agentKeyReference.test(value),
+        `${label} must map each variable to an agent-key group/entry reference.`, 'LAUNCH_ENV');
+    } else if (typeof value === 'string') {
+      requireThat(!value.includes('\0'), `${label} cannot contain NUL values.`, 'LAUNCH_ENV');
+    } else {
+      keys(value, ['agent_key'], label);
+      requireThat(normalized !== 'PATH' && typeof value.agent_key === 'string' && agentKeyReference.test(value.agent_key),
+        `${label} requires a valid agent_key group/entry reference. PATH requires a plain string.`, 'LAUNCH_ENV');
+    }
+  }
+}
+
+export function mergeLaunchVariables(shared, profile) {
+  const variables = new Map();
+  for (const layer of [shared, profile]) {
+    for (const [name, value] of Object.entries(layer?.launch?.env ?? {})) {
+      const normalized = name.toUpperCase();
+      requireThat(!variables.has(normalized) || variables.get(normalized)[0] === name,
+        'Public and named launch variables use conflicting casing.', 'LAUNCH_ENV');
+      variables.set(normalized, [name, value]);
+    }
+  }
+  return [...variables.values()];
+}
+
 export function validateAssemblyLayer(data, label, shared = false) {
-  keys(data, [...Object.keys(states), 'rules', 'instructions', ...(shared ? ['version'] : [])], label);
+  keys(data, [...Object.keys(states), 'rules', 'instructions', 'launch', ...(shared ? ['version'] : [])], label);
   if (shared) requireThat(data.version === 2, '装配配置需要 version = 2', 'ASSEMBLY_CONFIG');
+  if (own(data, 'launch')) {
+    keys(data.launch, ['env'], `${label}.launch`);
+    if (own(data.launch, 'env')) validateLaunchVariables(data.launch.env, `${label}.launch.env`);
+  }
   for (const kind of ['rules', 'instructions']) {
     if (!own(data, kind)) continue;
     keys(data[kind], ['file'], `${label}.${kind}`);

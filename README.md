@@ -5,11 +5,17 @@ ACM 用 `config.toml` 声明公共能力，用独立的 `profiles/NAME.toml` 声
 ## 启动新会话
 
 ```sh
+acm -- zsh
+acm -- sh
+acm -- bash
+acm --env NAME -- git status --short
 acm -- codex
 acm --env NAME -- codex
 acm --env NAME -- pi
 acm --env NAME -- claude
 ```
+
+普通程序继承当前终端和工作目录。用 `config.toml` 的 `[launch.env]` 声明公共启动变量，命名 ACM env 可覆盖同名变量。变量与密钥引用的示例见 [ACM env 功能设计](docs/env-design.md)。
 
 Linux 上的 Pi 和 Claude Code 沿用原生配置，并报告 ACM 无法落实的选择。见 [Linux 原生入口](docs/linux-native-launch.md)。
 

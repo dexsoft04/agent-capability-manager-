@@ -10,6 +10,7 @@ import { run } from '../core/run.mjs';
 import { dailyPlan, probeDaily, runDaily } from '../core/daily-native.mjs';
 import { SessionStore } from '../core/store.mjs';
 import { assembleCodex } from '../core/codex-assembly.mjs';
+import { runProgram } from '../core/program-launch.mjs';
 
 const usage = `Agent Capability Manager
 
@@ -53,9 +54,12 @@ Import reports conflicts and incomplete environments. -f can replace
 eligible content after saving the original. Use the returned import ID to
 undo the batch where later changes and shared references permit it.
 
-Start a native Linux session with the common config or a selected env
-  acm [--env NAME] -- pi [native arguments...]
-  acm [--env NAME] -- claude [native arguments...]
+Start a program with the common config or a selected ACM env
+  acm [--env NAME] -- PROGRAM [native arguments...]
+  acm -- zsh
+  acm -- sh
+  acm -- bash
+  acm --env devops -- git status --short
   acm preview --engine pi|claude [--env NAME]
   acm -- codex
   acm --env devops -- codex
@@ -64,7 +68,8 @@ Start a native Linux session with the common config or a selected env
 Pi and Claude receive the current directory and original arguments.
 ACM reports selections that lack a verified session mapping.
 The current directory is passed to native Codex on Linux.
-Arguments after -- select the native engine and its options. On Linux with
+Ordinary programs receive the configured launch variables and original arguments.
+Named engines keep their native adapters. On Linux with
 Codex 0.179.0 or 0.180.0, a session can reuse a matching, already-discovered standard
 user Skill. Installation grants no launcher permissions. Unverified Workflow,
 library-only Skill and environment rule projections remain blocked.
@@ -145,8 +150,16 @@ function parseEntry(args) {
   }
   if (!args.length || Object.hasOwn(flags, args[0]) || ['help', '--help', '-h'].includes(args[0])) return parse(args);
   const boundary = args.indexOf('--');
-  const engine = args[boundary + 1];
-  requireThat(boundary >= 0 && engines.includes(engine), '启动语法需要独立 -- 及受支持的 AGENT，如 acm -- codex', 'LAUNCH_SYNTAX');
+  const program = args[boundary + 1];
+  requireThat(boundary >= 0 && program && !program.startsWith('-'),
+    'Expected acm [--env NAME] -- PROGRAM [native arguments...].', 'LAUNCH_SYNTAX');
+  if (!engines.includes(program)) {
+    const prefix = args.slice(0, boundary);
+    requireThat(!prefix.length || prefix.length === 2 && prefix[0] === '--env' && !prefix[1].startsWith('-'),
+      'Ordinary programs accept only --env NAME before --.', 'LAUNCH_SYNTAX');
+    return { action: 'program', program, envName: prefix[1], programArgs: args.slice(boundary + 2) };
+  }
+  const engine = program;
   const prefix = args.slice(0, boundary), normalized = [];
   const options = new Set(['--policy', '--device', '--workspace', '--env', '--profile', '--project', '--role', '--expect', '--auth', '--native', '--allow-limited']);
   while (prefix.length) {
@@ -258,8 +271,12 @@ function outputDevice(action, opts) {
 
 async function main() {
   requireThat(Number(process.versions.node.split('.')[0]) >= 22, '需要 Node.js 22 或更新版本');
-  const { action, opts, prompt, agentArgv, deviceAction } = parseEntry(process.argv.slice(2));
+  const { action, opts, prompt, agentArgv, deviceAction, program, envName, programArgs } = parseEntry(process.argv.slice(2));
   if (action === 'help') return console.log(usage.trimEnd());
+  if (action === 'program') {
+    process.exitCode = await runProgram(program, programArgs, envName);
+    return;
+  }
   if (deviceAction) return outputDevice(action, opts);
   const dailyEngine = ['pi', 'claude'].includes(opts.engine);
   const dailyLaunch = process.platform === 'linux' && dailyEngine && agentArgv !== undefined && !opts.native && !opts.auth && !opts.project;
@@ -363,5 +380,5 @@ try { await main(); } catch (error) {
   // Never echo engine stderr, child environment or raw exceptions containing arbitrary paths/content.
   const safe = error instanceof AcmError ? error : new AcmError('IO', '本机操作失败；检查路径、权限和文件状态');
   console.error(JSON.stringify({ error: { code: safe.code, message: safe.message } }));
-  process.exitCode = 2;
+  process.exitCode = { PROGRAM_NOT_FOUND: 127, PROGRAM_EXEC: 126 }[safe.code] ?? 2;
 }

@@ -109,7 +109,9 @@ test('argv policy rejects unknown or conflicting options and does not widen oper
   const f = setup(t);
   f.authorize();
   err(f.invoke('--'), 'LAUNCH_SYNTAX');
-  err(f.invoke('--', 'other'), 'LAUNCH_SYNTAX');
+  const unknown = f.invoke('--', 'acm-nonexistent-launch-fixture');
+  assert.equal(unknown.status, 127);
+  assert.equal(JSON.parse(unknown.stderr).error.code, 'PROGRAM_NOT_FOUND');
   err(f.invoke('--profile', 'missing', '--', 'codex'), 'ACM_PROFILE_SOURCE');
   err(f.invoke('--workspace', f.other, '--', 'codex'), 'WORKSPACE_MISMATCH');
   for (const args of [['-C', f.other], ['--cloud'], ['--remote=unix:///tmp/other'], ['-csomething=true'], ['--ignore-user-config'],

@@ -1,0 +1,179 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const cli = process.env.ACM_PROGRAM_TEST_CLI ?? fileURLToPath(new URL('../bin/acm.mjs', import.meta.url));
+const linux = { skip: process.platform !== 'linux' };
+const windows = { skip: process.platform !== 'win32' };
+const argvFixture = ['space and "quotes"', 'a\\', '雪', '', '--', '\$(literal);&|'];
+
+function fixture(t) {
+  const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'acm-program-')));
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  function put(relative, content, mode = 0o600) {
+    const file = path.join(folder, relative);
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(file, content, { mode });
+    return file;
+  }
+  const common = put('config/config.toml', 'version = 2\n[hooks]\nrequire_native = true\n[skills]\nvisible = ["fixture"]\n' +
+    '[launch.env]\nACM_MODE = "common"\nACM_COMMON = "retained"\n');
+  put('config/profiles/named.toml', '[launch.env]\nACM_MODE = "named"\nACM_LITERAL = "$HOME \\u2603"\n');
+  put('config/profiles/unrelated.toml', 'invalid');
+  const target = put('work with spaces/inspect argv.cjs', `
+    const fs = require('node:fs');
+    const {execFileSync} = require('node:child_process');
+    const report = {
+      argv: process.argv.slice(2), cwd: process.cwd(), mode: process.env.ACM_MODE, common: process.env.ACM_COMMON,
+      literal: process.env.ACM_LITERAL, inherited: process.env.ACM_CALLER, input: fs.readFileSync(0, 'utf8'),
+      nested: execFileSync(process.execPath, ['-e', 'console.log(process.env.ACM_MODE)'], {encoding: 'utf8'}).trim()
+    };
+    console.log(JSON.stringify(report));
+    console.error('fixture-stderr');
+    process.exitCode = 37;
+  `);
+  const cwd = path.dirname(target);
+  const home = path.join(folder, 'home');
+  const device = path.join(folder, 'device.toml');
+  fs.mkdirSync(home, { mode: 0o700 });
+  const env = {
+    PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TMP: folder, TMPDIR: folder,
+    HOME: home, USERPROFILE: home, ACM_CONFIG_DIR: path.dirname(common), ACM_DEVICE_FILE: device,
+    ACM_CALLER: 'ambient', [process.platform === 'win32' ? 'Acm_Mode' : 'ACM_MODE']: 'parent',
+  };
+  const options = { cwd, env, encoding: 'utf8', timeout: 10000 };
+  const invoke = (args, opts) => spawnSync(process.execPath, [cli, ...args], { ...options, ...opts });
+  return { folder, home, cwd, put, common, target, device, invoke, env, options };
+}
+
+test('ordinary executable inherits cwd and streams, and overlays only the selected ACM env', t => {
+  const f = fixture(t);
+  for (const [flags, mode, literal] of [[[], 'common', undefined], [['--env', 'named'], 'named', '$HOME ☃']]) {
+    const result = f.invoke([...flags, '--', process.execPath, f.target, ...argvFixture], { input: 'fixture-stdin' });
+    assert.equal(result.status, 37, result.stderr);
+    assert.equal(result.stderr.trim(), 'fixture-stderr');
+    assert.deepEqual(JSON.parse(result.stdout), {
+      argv: argvFixture, cwd: f.cwd, mode, common: 'retained', ...(literal !== undefined && { literal }),
+      inherited: 'ambient', input: 'fixture-stdin', nested: mode,
+    });
+  }
+  const outside = spawnSync(process.execPath, [f.target], { ...f.options, input: '' });
+  const report = JSON.parse(outside.stdout);
+  assert.equal(report.mode, 'parent');
+  assert.equal(report.common, undefined);
+});
+
+test('rejects malformed launches, unknown names and absent targets without falling back', t => {
+  const f = fixture(t);
+  for (const [args, code, status] of [
+    [['--'], 'LAUNCH_SYNTAX', 2],
+    [['--', '', 'sh'], 'LAUNCH_SYNTAX', 2],
+    [['--', '-invalid'], 'LAUNCH_SYNTAX', 2],
+    [['--env', 'missing', '--', process.execPath], 'ACM_PROFILE_SOURCE', 2],
+    [['--env', '../named', '--', process.execPath], 'ACM_PROFILE_SOURCE', 2],
+    [['--workspace', f.cwd, '--', process.execPath], 'LAUNCH_SYNTAX', 2],
+    [['--', 'acm-missing-launch-test-program'], 'PROGRAM_NOT_FOUND', 127],
+  ]) {
+    const result = f.invoke(args);
+    assert.equal(result.status, status, result.stderr);
+    assert.equal(JSON.parse(result.stderr).error.code, code);
+    assert.equal(result.stdout, '');
+  }
+  f.put('config/profiles/collision.toml', '[launch.env]\nAcm_Mode = "case conflict"\n');
+  const collision = f.invoke(['--env', 'collision', '--', process.execPath]);
+  assert.equal(JSON.parse(collision.stderr).error.code, 'LAUNCH_ENV');
+});
+
+test('Linux shells and external CLI use the same env, and executable lookup follows its PATH', linux, t => {
+  const f = fixture(t);
+  for (const shell of ['zsh', 'sh', 'bash']) {
+    const args = [...(shell === 'zsh' ? ['-f'] : []), '-c',
+      'printf "%s\\n" "$ACM_MODE" "$1" "$PWD"', '_', argvFixture[0]];
+    const result = f.invoke(['--env', 'named', '--', shell, ...args]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.stdout.trimEnd().split('\n'), ['named', argvFixture[0], f.cwd]);
+  }
+  const ordinary = f.invoke(['--', 'printenv', 'ACM_MODE']);
+  assert.equal(ordinary.status, 0, ordinary.stderr);
+  assert.equal(ordinary.stdout.trim(), 'common');
+  const marker = f.put('tools with spaces/acm-path-test', '#!/bin/sh\nprintf "%s" "$ACM_MODE"\n', 0o700);
+  f.put('config/profiles/path-test.toml', `[launch.env]\nPATH = ${JSON.stringify(path.dirname(marker))}\n`);
+  assert.equal(f.invoke(['--env', 'path-test', '--', 'acm-path-test']).stdout, 'common');
+  const invalid = f.put('not-executable', 'some text\n', 0o700);
+  const failure = f.invoke(['--', invalid]);
+  assert.equal(failure.status, 126, failure.stderr);
+  assert.equal(JSON.parse(failure.stderr).error.code, 'PROGRAM_EXEC');
+});
+
+test('Linux keeps the executable PID and delivers SIGINT directly', { ...linux, timeout: 10000 }, async t => {
+  const f = fixture(t);
+  const child = spawn(process.execPath, [cli, '--', process.execPath, '-e',
+    'console.log(process.pid); setInterval(() => {}, 1000);'],
+  { ...f.options, stdio: ['ignore', 'pipe', 'pipe'] });
+  t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); });
+  const exited = once(child, 'exit');
+  const [data] = await Promise.race([
+    once(child.stdout, 'data'),
+    exited.then(() => assert.fail('Program exited before reporting its PID.')),
+  ]);
+  assert.equal(Number(String(data).trim()), child.pid);
+  child.kill('SIGINT');
+  assert.deepEqual(await exited, [null, 'SIGINT']);
+});
+
+test('Linux only reads approved effective agent-key references and never logs returned values', linux, t => {
+  const f = fixture(t);
+  const calls = path.join(f.folder, 'helper-calls');
+  f.put('home/.local/bin/agent-key', `#!/bin/sh
+[ "$1" = "--strict" ] || exit 9
+printf '%s\\n' "$2" >> "${calls}"
+printf '%s' 'fake-only-helper-stderr' >&2
+case "$2" in
+  env/stub-named) printf '%s' 'fake-only-returned-value' ;;
+  *) printf '%s' 'fake-only-failed-value'; exit 7 ;;
+esac
+`, 0o700);
+  fs.appendFileSync(f.common, 'ACM_TEST_SECRET = { agent_key = "env/not-approved" }\n');
+  f.put('config/profiles/named.toml', '[launch.env]\nACM_TEST_SECRET = { agent_key = "env/stub-named" }\n');
+  f.put('device.toml', 'version = 1\nplatform = "linux"\n[launchAgentKeys]\nACM_TEST_SECRET = "env/stub-named"\n');
+  const probe = ['--', process.execPath, '-e',
+    'process.exitCode = process.env.ACM_TEST_SECRET === "fake-only-returned-value" ? 23 : 1'];
+  let result = f.invoke(probe);
+  assert.equal(JSON.parse(result.stderr).error.code, 'LAUNCH_SECRET');
+  assert.equal(fs.existsSync(calls), false);
+  result = f.invoke(['--env', 'named', ...probe]);
+  assert.equal(result.status, 23, result.stderr);
+  assert.equal(result.stdout + result.stderr, '');
+  assert.equal(fs.readFileSync(calls, 'utf8'), 'env/stub-named\n');
+  f.put('device.toml', 'version = 1\nplatform = "linux"\n[launchAgentKeys]\nACM_TEST_SECRET = "env/not-approved"\n');
+  result = f.invoke(probe);
+  assert.equal(JSON.parse(result.stderr).error.code, 'LAUNCH_SECRET');
+  assert.doesNotMatch(result.stdout + result.stderr, /fake-only/);
+  assert.equal(fs.readFileSync(calls, 'utf8'), 'env/stub-named\nenv/not-approved\n');
+});
+
+test('Win32 runs the installed native executable and both explicitly selected shells', windows, t => {
+  const f = fixture(t);
+  const programs = [
+    [path.join(f.env.SystemRoot, 'System32', 'cmd.exe'), '/d', '/c', 'echo', '%ACM_MODE%'],
+    [path.join(f.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+      '-NoProfile', '-Command', '[Console]::WriteLine($env:ACM_MODE)'],
+  ];
+  for (const args of programs) {
+    const result = f.invoke(['--env', 'named', '--', ...args]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), 'named');
+  }
+  f.put('config/profiles/win-path.toml', `[launch.env]\nPath = ${JSON.stringify(path.dirname(process.execPath))}\n`);
+  const fromPath = f.invoke(['--env', 'win-path', '--', 'node', '-p', 'process.env.ACM_MODE']);
+  assert.equal(fromPath.status, 0, fromPath.stderr);
+  assert.equal(fromPath.stdout.trim(), 'common');
+  const result = f.invoke(['--', 'some-wrapper.cmd']);
+  assert.equal(result.status, 126);
+  assert.equal(JSON.parse(result.stderr).error.code, 'PROGRAM_EXEC');
+});

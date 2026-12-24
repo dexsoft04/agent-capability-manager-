@@ -67,6 +67,8 @@ ACM_DEMO_TOKEN = "env/acm-example"
 
 启动前用现有受信任的 `agent-key --strict` 按显式条目从 KeePassXC 取值。缺授权、缺值或取值失败即停止启动。ACM 不执行配置提供的脚本、shell 表达式，不扫 shell 或整个密码本。值只进入目标进程及其子进程的环境，不写入父 Shell、`.zshrc`、命令行、日志、配置或导出。原生认证、原生 Hook 与受管引擎启动继续沿用各自机制。本轮无获准的真实变量映射，用隔离的假值验收。
 
+Linux 从 `~/.local/bin/agent-key` 解析已安装的取值程序，并核验真实文件及父目录的属主与写权限。两层声明合计须满足 64 KiB 的启动数据限制。Unix 通用启动使用 Node.js 22.15+ 和 ACM 已依赖的 Python 3.11+。
+
 ## 通用启动的实现状态与验收
 
 2026-12-24 本机已装 Linux ACM 指向 `f2265d045ad6` 的用户级发行，`acm -- zsh` 返回 `LAUNCH_SYNTAX`。下列为通用启动验收目标，需从候选入口取证后才能报告可用。
