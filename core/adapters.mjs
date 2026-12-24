@@ -183,7 +183,7 @@ export function detectionPaths(engine, workspace, ambient = process.env, home = 
     dsh: [...ambientAbsolute(ambient.DSH_HOME).map((p) => path.join(p, 'skills')), path.join(home, '.dsh/skills'), path.join(home, '.agents/skills')],
   };
   const names = {
-    codex: ['.agents/skills', '.agents/plugins', '.codex'],
+    codex: ['.agents/skills', '.agents/plugins', '.codex', '.codex/config.toml'],
     pi: ['.pi/settings.json', '.pi/skills', '.agents/skills', '.pi/extensions'],
     claude: ['.agents/skills', '.claude', '.mcp.json', 'AGENTS.md', 'CLAUDE.md', 'CLAUDE.local.md'],
     dsh: ['.dsh', '.agents/skills'],
@@ -208,23 +208,24 @@ export function detectionPaths(engine, workspace, ambient = process.env, home = 
   return { global: [...new Set(global[engine])], project, system, safety };
 }
 
-export function contamination(engine, workspace, ambient, home) {
+export function contamination(engine, workspace, ambient, home, { blocked = true } = {}) {
   const paths = detectionPaths(engine, workspace, ambient, home);
   const findings = [];
   for (const kind of ['global', 'project', 'system', 'safety']) for (const p of paths[kind]) {
     try {
       const st = fs.lstatSync(p);
-      if (!st.isSymbolicLink() && st.isDirectory()) {
+      if (blocked && !st.isSymbolicLink() && st.isDirectory()) {
         const found = fs.opendirSync(p);
         try { if (!found.readSync()) continue; } finally { found.closeSync(); }
       }
-      findings.push({ kind, path: p, blocked: true });
+      const projectConfig = engine === 'codex' && kind === 'project' && p.endsWith(path.join('.codex', 'config.toml'));
+      findings.push({ kind, path: p, blocked, ...(projectConfig && { reason: '项目含原生 Codex 配置' }) });
     } catch (err) {
-      if (err.code !== 'ENOENT') findings.push({ kind, path: p, blocked: true, unreadable: true });
+      if (err.code !== 'ENOENT') findings.push({ kind, path: p, blocked, unreadable: true });
     }
   }
   // --bare can suppress native project guidance. Refuse if any descendant needs it, or the scan is not authoritative.
-  if (engine === 'claude' && !findings.some((item) => item.blocked)) {
+  if (blocked && engine === 'claude' && !findings.some((item) => item.blocked)) {
     try {
       let budget = 20000;
       const stack = [workspace];

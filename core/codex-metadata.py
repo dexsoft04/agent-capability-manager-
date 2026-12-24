@@ -1,5 +1,4 @@
 """Read a narrow TOML projection. No config values other than skill paths/booleans cross stdout."""
-import hashlib
 import json
 import re
 import sys
@@ -11,17 +10,6 @@ try:
     if len(raw) > 512 * 1024:
         raise ValueError
     config = tomllib.loads(raw.decode('utf-8'))
-    if sys.argv[2:] == ['project-native-policy']:
-        # The native process owns these settings. Return only an identity stamp.
-        if set(config) - {'approval_policy', 'sandbox_mode', 'notify'}:
-            raise ValueError
-        if any(type(config[key]) is not str for key in ('approval_policy', 'sandbox_mode') if key in config):
-            raise ValueError
-        if 'notify' in config and (not isinstance(config['notify'], list)
-                                  or any(type(arg) is not str or '\0' in arg for arg in config['notify'])):
-            raise ValueError
-        print(json.dumps({'sha256': hashlib.sha256(raw).hexdigest()}))
-        sys.exit(0)
     if 'profile' in config or 'profiles' in config:
         print(json.dumps({'legacyProfiles': True}))
         sys.exit(0)

@@ -9,6 +9,7 @@ import { encodeToml, isLocalPath, readConfig, readUserConfig, resolveSelection, 
 import { adapterInfo, engineArgs, engineEnvironment, probeVersion } from '../core/adapters.mjs';
 import { bindWorkspace, compare, doctor, prepare } from '../core/plan.mjs';
 import { SessionStore } from '../core/store.mjs';
+import { windowsDailyPlan } from '../core/win32-daily.mjs';
 import { demo } from '../scripts/demo.mjs';
 import './fixtures/isolated-discovery.mjs';
 
@@ -18,12 +19,17 @@ const fixtureDiscovery = new URL('./fixtures/isolated-discovery.mjs', import.met
 const shared = () => readUserConfig(path.join(rootDir, 'examples/config.toml'), 'policy');
 const modes = (result) => Object.fromEntries(result.items.map((x) => [x.id, x.mode]));
 
-test('an explicit Windows managed env requires a pinned v2 device policy', () => {
-  const device = { version: 1, platform: 'win32', policyRoot: 'C:\\example\\config', win32DailyEnv: 'demogame' };
-  assert.equal(validateDevice(device, { version: 2 }), device);
-  assert.throws(() => validateDevice(device, { version: 1 }), /win32DailyEnv/);
-  assert.throws(() => validateDevice({ ...device, win32DailyEnv: '../escape' }, { version: 2 }), /win32DailyEnv/);
-  assert.throws(() => validateDevice({ version: 1, platform: 'win32', win32DailyEnv: 'demogame' }, { version: 2 }), /win32DailyEnv/);
+test('Windows native append uses the selected env independently of the old device field', () => {
+  const device = { version: 1, platform: 'win32', win32DailyEnv: 'retired-env' };
+  const policy = { version: 2, acmProfiles: { studio: { hooks: { require_native: true } } } };
+  assert.equal(validateDevice(device, policy), device);
+  const context = { engine: 'claude', acmProfile: 'studio' };
+  const { view, instruction } = windowsDailyPlan(policy, device, context);
+  assert.equal(view.env, 'studio');
+  assert.equal(view.nativeHookDiscovery, 'preserved');
+  assert.equal(instruction, undefined);
+  assert.deepEqual(view.issues, []);
+  assert.deepEqual(windowsDailyPlan(policy, undefined, context).view, view);
 });
 
 function fixture(t, engine = 'pi', project = 'demogame') {

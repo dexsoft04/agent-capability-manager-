@@ -52,7 +52,7 @@ export function processExit(spec, args, options, beforeLaunch) {
 
 export async function run(policy, device, context, { expect, auth = false, native = false, allowLimited = false, prompt, agentArgv, store = new SessionStore(), ambient = process.env, configRoot, configurationSources, checkConfiguration, launchEnvironment = env => env, beforeLaunch } = {}) {
   const { engine } = context;
-  const prepareOptions = { ambient, configRoot, configurationSources };
+  const prepareOptions = { ambient, configRoot, configurationSources, inspectNativeSources: false };
   const plan = prepare(policy, device, context, prepareOptions);
   requireThat(!plan.view.issues.length, `运行已拒绝：${plan.view.issues.join('；')}`, 'PLAN_BLOCKED');
   const codexAssembly = engine === 'codex' ? plan.view.assembly : undefined;
@@ -83,7 +83,7 @@ export async function run(policy, device, context, { expect, auth = false, nativ
       const final = prepare(policy, device, context, prepareOptions);
       requireThat(!final.view.issues.length && final.view.digest === plan.view.digest,
         '启动前原生计划或发现源已改变；未运行引擎', 'DISCOVERY_DRIFT');
-      if (engine === 'codex' && process.platform === 'win32' && spec.version === '0.180.0') {
+      if (engine === 'codex' && process.platform === 'win32' && spec.version === '0.180.0' && final.view.native.selection) {
         await verifyWin32CodexCatalog(spec, final, nativeLaunchArgs(session.directory, final), ambient);
         checkConfiguration?.();
         requireThat(prepare(policy, device, context, prepareOptions).view.digest === final.view.digest,
@@ -92,7 +92,7 @@ export async function run(policy, device, context, { expect, auth = false, nativ
       const env = launchEnvironment({ ...ambient, ...final.native.envOverrides });
       return await processExit(spec, nativeLaunchArgs(session.directory, final, prompt, agentArgv), { cwd, env }, beforeLaunch);
     }
-    requireThat(!contamination(engine, cwd, ambient).some((p) => p.blocked),
+    requireThat(policy.version === 2 || !contamination(engine, cwd, ambient).some((p) => p.blocked),
       '启动前发现额外发现源', 'DISCOVERY_DRIFT');
     const args = [...engineArgs(session.directory, engine, plan.view.items, prompt), ...(agentArgv ?? [])];
     return await processExit(spec, args, { cwd, env: launchEnvironment(engineEnvironment(session.directory, engine, { ambient, auth })) }, beforeLaunch);

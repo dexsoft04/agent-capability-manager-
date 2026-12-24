@@ -165,8 +165,6 @@ export function validateDevice(device, policy, { platform = device?.platform } =
   schema(device.version === 1 && platforms.includes(device.platform) && device.platform === platform, 'device.version/platform 与当前设备不符');
   const localPath = (p) => isLocalPath(p, platform);
   if (own(device, 'policyRoot')) schema(localPath(device.policyRoot), 'policyRoot 需要预先核对的本机实体目录');
-  if (own(device, 'win32DailyEnv')) schema(platform === 'win32' && policy.version === 2 &&
-    own(device, 'policyRoot') && isId(device.win32DailyEnv), 'win32DailyEnv requires one named env and a pinned Windows v2 policy root');
   if (own(device, 'launchAgentKeys')) validateLaunchVariables(device.launchAgentKeys, 'device.launchAgentKeys', true);
   if (own(device, 'id')) schema(isId(device.id), 'device.id');
   indexed(values(device.aliases), 'aliases', isId, (p) => schema(localPath(p), 'aliases 需要本机绝对路径'));

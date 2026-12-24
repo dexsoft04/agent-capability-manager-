@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { AcmError, defaultDevicePath, defaultPolicyPath, engines, hasCommonPolicy, isId, readUserConfig, requireThat, resolveSelection, validateDevice } from '../core/config.mjs';
-import { codexProfileOption, isCodexProfile } from '../core/adapters.mjs';
+import { codexProfileOption, contamination, isCodexProfile } from '../core/adapters.mjs';
 import { compare, doctor, linkSkill, prepare, requireTrustedConfiguration, skillDestination, withWin32DailyScope, withWorkspaceTrust } from '../core/plan.mjs';
 import { distribute } from '../core/distribution.mjs';
 import { portable } from '../core/portable.mjs';
@@ -334,6 +334,7 @@ async function main() {
       } else {
         launchKeyHelper(variables, policyPath, devicePath);
         output({ engine: opts.engine, ...(profile && { env: profile }), mode: 'native-launch',
+          ...(opts.engine !== 'dsh' && { pollution: contamination(opts.engine, process.cwd(), process.env, undefined, { blocked: false }) }),
           launchVariables, ...variableView, executionAllowed: false });
       }
       return;
@@ -365,11 +366,7 @@ async function main() {
   requireThat(opts.engine && (hasDevice || policy.version === 2), '装配/运行需要 --engine 和可信设备 TOML', 'DEVICE_REQUIRED');
   const trustDevice = input => policy.version === 2 ? withWorkspaceTrust(input, context) : input;
   const localDevice = deviceInput ?? engineDevice ?? (hasDevice ? readLaunchDevice(devicePath, 'DEVICE_REQUIRED') : undefined);
-  const win32Daily = process.platform === 'win32' && process.arch === 'x64' &&
-    policy.version === 2 && names.length === 1 && profile === localDevice?.win32DailyEnv && localDevice.policyRoot &&
-    path.relative(localDevice.policyRoot, path.dirname(resolvedPolicy)) === '' &&
-    path.relative(policyPath, resolvedPolicy) !== '' &&
-    !process.env.ACM_CONFIG_DIR && !process.env.ACM_DEVICE_FILE && !process.env.XDG_CONFIG_HOME &&
+  const win32Daily = process.platform === 'win32' && process.arch === 'x64' && policy.version === 2 &&
     (standardEntry || (['preview', 'doctor'].includes(action) && engineSelectionOnly));
   const scopedDevice = trustDevice(validateDevice(localDevice ?? { version: 1, platform: process.platform }, policy, { platform: process.platform }));
   const device = win32Daily ? withWin32DailyScope(scopedDevice) : scopedDevice;
@@ -405,7 +402,8 @@ async function main() {
       if (!compatible) process.exitCode = 2;
     }
     if (view.issues.length) process.exitCode = 2;
-    return output({ ...view, ...variableView });
+    const pollution = contamination(opts.engine, context.workspace, ambient, undefined, { blocked: false });
+    return output({ ...view, pollution, ...variableView });
   }
   if (action === 'run') {
     const checkConfiguration = () => {

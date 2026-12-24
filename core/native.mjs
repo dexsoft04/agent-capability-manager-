@@ -125,19 +125,6 @@ function implicitCodex(skill) {
   return implicit;
 }
 const explicitCodex = (skill) => implicitCodex(skill) === false;
-export function inspectNativeProjectPolicy(file) {
-  const entry = stat(file, false);
-  stop(entry?.isFile() && entry.nlink === 1 && entry.size <= 512 * 1024 &&
-    path.relative(file, real(file) ?? '') === '', 'Codex project policy must be a regular file at its native location.');
-  const result = spawnSync(pythonCommand(), ['-IBS', metadataScript, file, 'project-native-policy'], {
-    cwd: path.parse(process.execPath).root, windowsHide: true, encoding: 'utf8', timeout: 3000, maxBuffer: 4096,
-    env: windows ? { SystemRoot: process.env.SystemRoot, PATH: process.env.PATH } : { PATH: '/usr/bin:/bin' },
-  });
-  stop(result.status === 0, 'Codex project policy contains settings beyond native approval, sandbox or notifications.');
-  const { sha256 } = JSON.parse(result.stdout);
-  stop(/^[0-9a-f]{64}$/.test(sha256), 'Codex project policy identity is unavailable.');
-  return { path: file, sha256, status: 'native-policy-retained' };
-}
 
 function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, contract, contractSourceOf, skillRows = [], assemblyOptions, ambient) {
   // Codex on Windows uses the account profile even with a process-local USERPROFILE.
@@ -150,23 +137,8 @@ function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, c
   stop(!named || stat(named, false)?.isFile(), '找不到主动选择的 Codex 引擎配置文件；不退回默认入口');
   const overlay = named ? codexConfig(named, contract) : emptyToml;
   if (named) addStamp(named);
-  // No overwrite if another configuration layer might define either managed key.
-  // An exact match for the user config in the ancestor walk is not a second layer.
-  const admin = windows ? [...new Set(['C:\\ProgramData', process.env.ProgramData].filter(Boolean))].map(dir => {
-    stop(absolute(dir), 'Invalid Windows ProgramData');
-    return path.join(dir, 'codex');
-  }) : ['/etc/codex'];
-  const layers = [...admin, ...dirs.map((dir) => path.join(dir, '.codex/config.toml')).filter((file) => file !== config)];
   const assembly = assemblyOptions?.assembly;
   if (hasAssemblyRequests(assembly)) {
-    const projectPolicy = [];
-    stop([...layers, path.join(root, 'requirements.toml')].every(file => {
-      addStamp(file);
-      if (!stat(file, false)) return true;
-      if (!assemblyOptions.win32Daily || admin.includes(file) || file === path.join(root, 'requirements.toml')) return false;
-      projectPolicy.push(inspectNativeProjectPolicy(file));
-      return true;
-    }), 'Codex 另有未纳入核对的策略层');
     const repositories = dirs.flatMap(dir => {
       const file = path.join(dir, '.git');
       const entry = stat(file, false);
@@ -275,10 +247,15 @@ function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, c
       args.push('-c', override);
     }
     return { args, selection: selected.results, selectionIssues: selected.issues, sourceDigests: selected.fingerprints,
-      ...(projectPolicy.length && { projectPolicy }),
       ...(primary && { linkedWorktree: { primary, status: 'verified-no-extra-project-sources' } }) };
   }
   if (items.length || guidance || contract || skillRows.length) {
+    // Legacy audit compares the pre-existing overlay against a fixed native configuration.
+    const admin = windows ? [...new Set(['C:\\ProgramData', process.env.ProgramData].filter(Boolean))].map(dir => {
+      stop(absolute(dir), 'Invalid Windows ProgramData');
+      return path.join(dir, 'codex');
+    }) : ['/etc/codex'];
+    const layers = [...admin, ...dirs.map(dir => path.join(dir, '.codex/config.toml')).filter(file => file !== config)];
     stop(layers.every((file) => { addStamp(file); return !stat(file, false); }),
       'Codex 具有项目或系统配置层，不能证明技能或开发者指令叠加不覆盖保护');
   }

@@ -101,7 +101,12 @@ test('assembly v2 merges IDs and uses one controlled native invocation without c
   f.put('home/.agents/acm/config.toml', encodeToml({ ...f.policy, skills: { visible: ['beta'] } }));
   const { workflows, ...withoutWorkflow } = f.profile;
   f.put('home/.agents/acm/profiles/sample.toml', encodeToml(withoutWorkflow));
+  const nativeProject = 'model = "project-native-model"\n[features]\nplugins = true\n';
+  const projectConfig = f.put('work/.codex/config.toml', nativeProject);
   const supported = ok(f.invoke('preview', ...v2));
+  assert.ok(supported.pollution.some(row => row.path === projectConfig && row.blocked === false &&
+    row.reason === '项目含原生 Codex 配置'));
+  assert.deepEqual(supported.issues, []);
   const ran = ok(f.invoke('--profile', 'sample', '--expect', supported.digest, '--', 'codex', ...raw));
   assert.deepEqual(ran.argv.slice(-raw.length), raw);
   assert.deepEqual(ran.argv.slice(0, 3), ['--no-daemon', '-c', `developer_instructions=${JSON.stringify(f.instruction)}`]);
@@ -109,6 +114,7 @@ test('assembly v2 merges IDs and uses one controlled native invocation without c
   assert.ok(ran.argv.some(arg => /beta\/SKILL.md",enabled=false/.test(arg)));
   assert.deepEqual([ran.cwd, ran.home, ran.codex], [f.work, f.home, f.nativeRoot]);
   assert.equal(fs.readFileSync(f.abs('native/config.toml'), 'utf8'), originalNative);
+  assert.equal(fs.readFileSync(projectConfig, 'utf8'), nativeProject);
   const sessionRoot = fs.readdirSync(f.abs('.')).find(name => name.startsWith('acm-sessions-v1-'));
   assert.deepEqual(fs.readdirSync(f.abs(sessionRoot)), []);
   f.put('home/.agents/skills/beta/SKILL.md', '---\nname: beta\ndescription: Updated.\n---\nNew content.\n');
