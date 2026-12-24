@@ -252,21 +252,19 @@ function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, c
         stop(!matching.some(row => row.enabled), 'Skill 有原生启用规则，不能安全覆盖');
         if (!disabled) delta.push(skill.file);
         return { status: disabled ? 'native-disabled' : 'session-disabled', ...(asset && { asset: asset.kind }),
-          ...(windows && { nativePath: skill.file }) };
+          ...(assemblyOptions.win32Daily && { nativePath: skill.file }) };
       }
       stop(!matching.some(row => !row.enabled), 'Skill 被原生禁用，不重新启用');
       stop(explicitCodex(skill) === (mode === 'explicit'), 'Skill 原生调用方式与请求不一致');
       const standardRoot = path.join(account, '.agents/skills');
       const directory = path.dirname(skill.file);
-      const verifiedWin32 = assemblyOptions.win32Daily &&
-        (skill.canonical === skill.file || Boolean(asset && asset.file === skill.canonical &&
-          assemblyOptions.approveSkillLink(path.dirname(path.dirname(skill.canonical)), path.dirname(directory), directory)));
-      const standard = directory === path.join(standardRoot, id) &&
+      // Windows verifies the same trusted, unique user file against Codex's
+      // live catalog, including installations with native discovery junctions.
+      const standard = assemblyOptions.win32Daily || directory === path.join(standardRoot, id) &&
         (skill.canonical === skill.file || (process.platform === 'linux' && stat(directory, false)?.isSymbolicLink() &&
-          assemblyOptions.approveSkillLink(path.dirname(path.dirname(skill.canonical)), standardRoot, directory))) ||
-        verifiedWin32;
+          assemblyOptions.approveSkillLink(path.dirname(path.dirname(skill.canonical)), standardRoot, directory)));
       return { status: 'native-skill-matched', ...(standard && { placement: 'standard-user' }), ...(asset && { asset: asset.kind }),
-        ...(windows && { nativePath: skill.file }) };
+        ...(assemblyOptions.win32Daily && { nativePath: skill.file }) };
     };
     const selected = inspectCodexSelection(assembly, { ...assemblyOptions, root, dirs, config, named, addStamp, skills,
       trust, trustDirectory: trustPaths(assemblyOptions.trustDirectory), trustExecutable: trustPaths(assemblyOptions.trustExecutable) });

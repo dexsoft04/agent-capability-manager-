@@ -8,7 +8,9 @@ import { verifyWin32CodexCatalog } from './codex-win32-catalog.mjs';
 
 export function codexProjectionIssue(assembly, selection, version) {
   if (!assembly) return;
-  if (assembly.workflows.some(({ mode }) => mode !== 'disabled')) {
+  const windows = process.platform === 'win32' && process.arch === 'x64' && (!version || version === '0.180.0');
+  if (assembly.workflows.some(({ mode, id }) => mode !== 'disabled' && !(windows && selection?.workflows?.some(row =>
+    row.id === id && row.mode === mode && row.status === 'native-skill-matched' && row.via === 'native-skill' && row.nativePath)))) {
     return 'Codex session-scoped Workflow selection has not been verified.';
   }
   const skills = assembly.skills.filter(({ mode }) => mode !== 'disabled');
@@ -17,9 +19,8 @@ export function codexProjectionIssue(assembly, selection, version) {
     return 'Only an already discovered standard user Skill with matching native invocation policy can be reused.';
   }
   const linux = process.platform === 'linux' && (!version || ['0.179.0', '0.180.0'].includes(version));
-  const windows = process.platform === 'win32' && process.arch === 'x64' && (!version || version === '0.180.0') &&
-    skills.every(({ id }) => selection?.skills?.some(row => row.id === id && row.nativePath));
-  if (skills.length && !linux && !windows) {
+  if (skills.length && !linux && !(windows && skills.every(({ id }) =>
+    selection?.skills?.some(row => row.id === id && row.nativePath)))) {
     return 'Native Skill reuse requires a verified engine version and discovery contract for this platform.';
   }
   if (/(?:^|\/)AGENTS\.(?!override\.md$)[^/]+\.md$/.test(assembly.rules?.file ?? '')) {

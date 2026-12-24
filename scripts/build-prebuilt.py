@@ -20,7 +20,9 @@ ROOT = Path(__file__).resolve().parents[1]
 PROGRAM_FILE = re.compile(r"(?:bin/acm\.mjs|core/[\w-]+\.(?:mjs|py)|package\.json)")
 PACKAGING_FILES = {
     "docs/prebuilt-install.md",
-    *("packaging/prebuilt/" + name for name in ("acm", "acm_windows.go", "install.cmd", "install.mjs", "install.sh")),
+    *("packaging/prebuilt/" + name for name in (
+        "acm", "acm_windows.go", "install.cmd", "install.mjs", "install.sh", "maintenance.ps1",
+    )),
 }
 GO_VERSION = "go1.26.4"
 
@@ -109,6 +111,7 @@ def build(revision, output):
         files["install.mjs"] = (source["packaging/prebuilt/install.mjs"], 0o644)
         if platform == "win32":
             files["install.cmd"] = (source["packaging/prebuilt/install.cmd"].replace(b"\n", b"\r\n"), 0o644)
+            files["maintenance.ps1"] = (source["packaging/prebuilt/maintenance.ps1"], 0o644)
             files["acm.exe"] = (executable, 0o755)
             files["GO-LICENSE.txt"] = (go_license, 0o644)
             extension, write_archive = ".zip", zip_package

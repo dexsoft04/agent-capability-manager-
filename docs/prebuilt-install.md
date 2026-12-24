@@ -71,9 +71,20 @@ $acm = Join-Path $acmDir 'acm.exe'
 & $acm -- cmd.exe /d /c ver
 ```
 
-可在当前终端执行 `$env:Path = "$acmDir;$env:Path"`，再运行 `acm -- cmd.exe` 进入交互式命令提示符。为确保命中新包，可以用 `Get-Command acm -All` 查看当前解析。
+安装无需 ACM 配置。先使用上面的绝对路径验收，避免解析到现有短入口。Windows 批处理和 PowerShell 脚本由对应解释器启动。程序安装与已装配的 ACM TOML、原始资产目录、可移植 ZIP 和摘要分离。程序、入口、版本指针和安装状态都可重建。
 
-该包的 `acm.exe` 是本仓库的控制台入口，将原始参数交给同包 ACM。Win10 已有的 `acm.exe`/r3 是另一份设备部署，其历史验收只适用于对应部署。该包直接调用共享程序启动实现。Windows 批处理和 PowerShell 脚本应由对应解释器显式启动。
+在解包后的目录用以下四组命令。每次返回 JSON 收据，列出持久写入或移除路径。
+
+| 操作 | 命令 | 影响路径 |
+| --- | --- | --- |
+| 安装 | `.\install.cmd install` | `%LOCALAPPDATA%\acm-program` 中的 `format`、`bin\acm.exe`、`releases\REVISION` 和 `current` |
+| 更新 | `.\install.cmd update` | 同一程序根中的新版本目录和 `current` |
+| 回退 | `.\install.cmd rollback FULL_REVISION` | 同一程序根中的 `current` |
+| 清理 | `.\install.cmd clean` | 同一程序根中的程序、版本目录、入口、指针和安装标记 |
+
+`.\install.cmd --help` 显示这些路径。清理在独占检查发现程序仍在运行时返回失败，可在实例正常退出后重试。包的解压副本可随时删除，供重新安装或导入的 ZIP 及摘要按原位置保留。
+
+Win10 已有 r2/r3 入口的设备，正式验收和维护授权齐备后可从解包目录运行 `.\maintenance.ps1 -Action Activate`。该命令只接管 `%USERPROFILE%\.local\bin\acm.exe`，同目录备份原入口并记录其摘要。保留现有 `acm.cmd`、r2 与 r3。程序版本回退使用 `.\maintenance.ps1 -Action Rollback -Revision FULL_REVISION`。省略版本可恢复原短入口。若已接管短入口，改用 `.\maintenance.ps1 -Action Clean`，先恢复原短入口、移除备份及入口记录，再清理程序根。各步骤都使用当前用户权限并保留 PATH 和原生 Agent 配置。运行 `.\maintenance.ps1 -Action Help` 可查看命令及落位。
 
 ## 配置与启动
 

@@ -23,14 +23,15 @@ export function validateWin32Catalog(selection, hookCatalog, skillCatalog, realp
   }
   check(Array.isArray(skillCatalog?.errors) && !skillCatalog.errors.length && Array.isArray(skillCatalog.skills),
     'The native Skill inventory is unavailable or reported discovery errors.');
-  for (const row of selection.skills ?? []) {
+  const selected = new Map([...(selection.skills ?? []), ...(selection.workflows ?? [])].map(row => [row.id, row]));
+  for (const row of selected.values()) {
     const matches = skillCatalog.skills.filter(skill => skill?.name === row.id && skill.scope === 'user');
     check(matches.length === 1 && matches[0].enabled === (row.mode !== 'disabled') &&
       row.nativePath && typeof matches[0].path === 'string' &&
       path.win32.relative(realpath(matches[0].path), realpath(row.nativePath)) === '',
       `Native Skill source or visibility differs: ${row.id}.`);
   }
-  return { hooks: hooks.length, hookWarnings: list(hookCatalog.warnings).length, requestedSkills: selection.skills?.length ?? 0 };
+  return { hooks: hooks.length, hookWarnings: list(hookCatalog.warnings).length, requestedSkills: selected.size };
 }
 
 export async function verifyWin32CodexCatalog(spec, plan, args, ambient) {

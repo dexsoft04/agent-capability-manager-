@@ -73,7 +73,8 @@ sha256 = "<SHA-256 of the approved native user settings file>"
 - **Pi 1.11.0，Linux。** 使用原生 `registerMcpServer()` 会话扩展。以 native namespace 规则比较 ID，项目及用户同名定义保留且 ACM 不再注册。动态包、资源规则、自定义扩展或 caller 提供的额外 MCP 或扩展入口使新增来源无法闭合时，省略可选投递或阻断必需项。Hook 通过已安装的用户扩展原位执行。绑定只核对其内容和可发现位置，项目来源仍受 Pi 原生信任管理。
 - **Claude Code 2.1.356 和 2.1.357，Linux。** 通过附加的 `--mcp-config` 投递，遇到独立同名定义保留原生层。因为 CLI 参数原本会覆盖同名项目定义，存在插件、受管策略、连接器来源或另外的 CLI 加载入口而无法证明唯一性时，省略可选投递或阻断必需项。只有调用者已经通过 `ENABLE_CLAUDEAI_MCP_SERVERS=false` 选择本地连接器范围且其余来源允许核对，才继续读取混合状态文件中的 MCP 名称。ACM 保留调用者的环境值。Hook 单独使用 `~/.claude/settings.json` 中经过审阅的原始事件、组号和处理器号，索引从零开始，整个文件摘要保护 matcher、处理器选项与排列顺序。新增或改变 Hook 原生信任需要先走 Claude 的正常审阅流程。
 - **Codex 0.179.0 和 0.180.0，Linux。** 继续读取 `mcp/config.toml` 与已绑定的原生 Hook 来源。ACM 复用经核验的同名定义。Hook 信任依然按原生注册文件、事件、组号、处理器号与定义核验。普通 Git checkout 和可证明来源完整的标准 Linux linked worktree 共用这些检查。
-- **Windows 共用契约。** 共享 env、能力 ID、`required` 与目标版本的结构可复用。Windows 的设备绑定需以实际安装版本、已验证路径与文件身份、真实 CreateProcess argv 和原生项目发现为证据。本轮所用 Linux Pi API 不能作为 Windows Pi 0.84.2 的能力凭据。缺适配的平台或引擎在必需项上给出平台、引擎及 ID 诊断。Windows 现用入口继续按自己的验收合同维护。
+- **Windows Codex 0.180.0 x64。** 设备固定的现用 `mcbeam` 配置可保留仅含审批、沙箱和通知的项目原生 TOML。程序核对项目文件摘要，并用同一 cwd 和原生装配启动参数从直连 EXE 查询 Hook 与 Skill 目录。启动前核对 Hook 来源、事件、位置和信任，以及既有用户 Skill 的路径和启用状态。原生配置、审批和通知由 Codex 原位加载。
+- **Windows Pi 0.84.2 和 Claude 2.1.357。** 设备固定的现用 `mcbeam` 配置只追加经内容摘要批准的指令。原生规则、Skill、Hook、连接器和 MCP 保留在原位。逐项必需 Hook 或 MCP 缺少 Windows 等价投递时会阻断。Linux 的会话扩展和 MCP 接入不用于此入口。
 
 MCP 首次投递限定为设备已审阅的无参数绝对 stdio 程序。外置执行参数、内联凭据、认证 transport、来源不明的程序及未审阅文件留在原生层。核对时仅使用原生发现所需的结构，文字和数值配置内容不进入装配结果。临时文件只在该引擎进程生命周期内存在。回退时移除新候选入口，或只从候选的命名层撤回对应选择。原生配置、账号、Hook 信任和官方来源保持原位。
 

@@ -128,7 +128,8 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
         if (requested.has(id)) {
           const result = results.skills.find(row => row.id === id);
           check(result.status !== 'blocked', '工作流依赖的原生显式 Skill 未通过核对');
-          return { status: result.status, via: 'native-skill' };
+          return { status: result.status, via: 'native-skill',
+            ...(result.nativePath && { nativePath: result.nativePath, placement: result.placement }) };
         }
         try { return { ...skills(id, invocation), via: 'native-skill' }; }
         catch (error) {
