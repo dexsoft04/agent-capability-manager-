@@ -8,10 +8,10 @@
 
 整包摘要见 [SHA256SUMS](SHA256SUMS)。依赖、解包、安装、更新、回退和清理命令见 [用户级安装指南](../../docs/prebuilt-install.md)。
 
-这三个包由 `main` 的同一个源码提交 `b6c55f04bbcdc440bffe55b6894f29853dbbc6b7` 构建。Win10 与 Linux 共用 Pi 和 Claude 的 env 装配和原生启动逻辑。原生项目配置在预览中标注，原生版本用于诊断。原生参数原样透传，协议启动默认静默。
+这三个包由 `main` 的同一个源码提交 `87c11a2dec25f6f99dcf0a537592491812289d2a` 构建。Win10 与 Linux 共用 Pi 和 Claude 的 env 装配和原生启动逻辑。Pi 会话扩展按运行时提供的系统提示接口追加已选内容。原生项目配置在预览中标注，原生版本用于诊断。原生参数原样透传，协议启动默认静默。
 
 ```sh
-python3 scripts/build-prebuilt.py b6c55f04bbcdc440bffe55b6894f29853dbbc6b7 /path/to/output
+python3 scripts/build-prebuilt.py 87c11a2dec25f6f99dcf0a537592491812289d2a /path/to/output
 ```
 
 在 Linux x64 上用 Python 3.14.4、zlib 1.3.1 和 Go 1.26.4 构建两次，三个包和摘要清单逐字节一致。
