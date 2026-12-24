@@ -242,8 +242,12 @@ export default function (pi) {
   for (const { id, ...server } of servers) pi.registerMcpServer?.(id, server);
   pi.on('before_agent_start', (event) => {
     const context = event.systemPromptOptions;
-    if (!context) {
-      const guidance = Object.values(documents).map(ref => ref.body).join('\\n\\n');
+    const pending = Object.entries(documents).filter(([, ref]) =>
+      !context?.contextFiles?.some(file => {
+        try { return realpathSync(file.path) === ref.canonical; } catch { return false; }
+      }));
+    if (!context?.sections) {
+      const guidance = pending.map(([, ref]) => ref.body).join('\\n\\n');
       if (guidance && typeof event.systemPrompt === 'string') {
         return { systemPrompt: event.systemPrompt + '\\n\\n' + guidance };
       }
@@ -256,10 +260,7 @@ export default function (pi) {
           !match.nativePaths.includes(skill.filePath)) return true;
       try { return realpathSync(skill.filePath) !== match.source; } catch { return true; }
     });
-    for (const [kind, ref] of Object.entries(documents)) {
-      if (context.contextFiles.some(file => {
-        try { return realpathSync(file.path) === ref.canonical; } catch { return false; }
-      })) continue;
+    for (const [kind, ref] of pending) {
       context.sections['acm_' + kind] = ref.body;
     }
   });

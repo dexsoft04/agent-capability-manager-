@@ -51,6 +51,7 @@ test('the native Linux entries preserve cwd and argv and report unmapped selecti
     put(`bindings/linux-${engine}.toml`, `version=1\nengine_version="${version.split(' ')[0]}"\n[mcp.fixture-service]\ncommand_sha256="${commandHash}"\n`);
     const stub = put(`${engine}.mjs`, `
       import fs from 'node:fs';
+      import { pathToFileURL } from 'node:url';
       const args = process.argv.slice(2);
       if (args[0] === '--version') console.log(${JSON.stringify(version)});
       else {
@@ -59,7 +60,17 @@ test('the native Linux entries preserve cwd and argv and report unmapped selecti
         const flag = options.indexOf(${JSON.stringify(engine === 'pi' ? '--extension' : '--mcp-config')});
         const staged = flag >= 0 && args[flag + 1].includes('/acm-native-')
           ? [fs.readFileSync(args[flag + 1], 'utf8')] : [];
-        console.log(JSON.stringify([process.cwd(), process.env.HOME, args, ...staged]));
+        if (args.includes('fixture-prompt-shape')) {
+          const extension = await import(pathToFileURL(args[flag + 1]));
+          let handler;
+          extension.default({ on: (_name, fn) => { handler = fn; } });
+          const legacy = { systemPrompt: 'Native instructions.', systemPromptOptions: { skills: [], contextFiles: [] } };
+          const modern = { systemPromptOptions: { skills: [], contextFiles: [], sections: {} } };
+          const legacyResult = handler(legacy);
+          handler(modern);
+          legacy.systemPromptOptions.contextFiles.push({ path: ${JSON.stringify(guide)} });
+          console.log(JSON.stringify({ legacyResult, modern: modern.systemPromptOptions.sections, deduplicated: !handler(legacy) }));
+        } else console.log(JSON.stringify([process.cwd(), process.env.HOME, args, ...staged]));
       }
     `);
     return `[engines.${engine}]\nexecutable=${JSON.stringify(process.execPath)}\nnodeEntry=${JSON.stringify(stub)}\n`;
@@ -76,6 +87,15 @@ test('the native Linux entries preserve cwd and argv and report unmapped selecti
     assert.equal(common.status, 0, common.stderr);
     assert.deepEqual(JSON.parse(common.stdout), [cwd, home, args]);
     assert.equal(common.stderr, '');
+    if (engine === 'pi') {
+      const compatibility = invoke('--env', 'guide', '--', 'pi', 'fixture-prompt-shape');
+      assert.equal(compatibility.status, 0, compatibility.stderr);
+      assert.deepEqual(JSON.parse(compatibility.stdout), {
+        legacyResult: { systemPrompt: 'Native instructions.\n\nIsolated guidance.\n' },
+        modern: { acm_rules: 'Isolated guidance.\n' },
+        deduplicated: true,
+      });
+    }
     const named = invoke('--env', 'custom', '--', engine, ...args);
     assert.equal(named.status, 0, named.stderr);
     assert.deepEqual(JSON.parse(named.stdout), [cwd, home, args]);
