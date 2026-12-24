@@ -84,7 +84,7 @@ export function launchCommand(event, node, paths, selection, { auth = false, nat
     '附带启动环境的命令未经过兼容验证');
   const engineArgs = recognized.argv ?? (codexProfile ? ['-p', codexProfile] : []);
   const args = [node, cli, '--policy', paths.policyPath, '--device', paths.devicePath,
-    ...(selection.acmProfile ? ['--profile', selection.acmProfile] : selection.project ? ['--project', selection.project] : []),
+    ...(selection.acmProfile ? ['--env', selection.acmProfile] : selection.project ? ['--project', selection.project] : []),
     '--workspace', selection.workspace, ...(selection.role ? ['--role', selection.role] : []),
     ...(auth ? ['--auth'] : []), ...(native ? ['--native'] : []), ...(expect ? ['--expect', expect] : []), '--', selection.engine, ...engineArgs];
   requireThat(args.every((item) => typeof item === 'string' && !/[\x00-\x1f\x7f]/.test(item)), '控制字符不能出现在启动参数中');

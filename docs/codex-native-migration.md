@@ -6,12 +6,12 @@
 
 | 分类 | 迁出判断 |
 | --- | --- |
-| 原生基础与身份 | 保留账号、历史、记忆、权限、审批、官方能力、系统和项目规则及原生命名文件中的非迁出字段。对继承关系分别核对工程和 Notebook；旧 Notebook 独立根的行为不能根据同一根的 ACM 名称推定。 |
+| 原生基础与身份 | 保留账号、历史、记忆、权限、审批、官方能力、系统和项目规则及原生命名文件中的非迁出字段。对继承关系分别核对工程和 demonotes；旧 demonotes 独立根的行为不能根据同一根的 ACM 名称推定。 |
 | 强制安全 Hook | 原地保留通用安全 Hook、执行门禁、管理层规则及其原生信任关系。只有已明确判为可选且能唯一定位的单处理器分组才可迁出。分组占位保持剩余 Hook 的原生编号；已声明强制阻断的处理器拒绝迁出。 |
 | 可选 Hook | 固定来源 `roots.hooks` 下的 `config.toml` 或 `hooks.json` 仍按原生格式保管。候选以唯一绝对脚本名的 basename 为 ID。一次性清单标记旧槽位及要退役的信任后缀，外置文件没有信任值。移到 SessionFlags 后由操作者重新原生审批。 |
 | 子 Agent | 可迁出已有直接子目录 `agents/*.toml` 的可选定义，外置到 `roots.subagents`，只扫描根的直接 `*.toml` 文件，以 `name` 为 ID。带运行或权限覆盖、已有显式 `agents.<id>.config_file` 登记、内置角色及同名歧义保留归原生处理。 |
 | MCP | 可迁出有唯一来源、使用绝对命令且能保留工具限制的可选 stdio 定义，固定来源 `roots.mcp/config.toml`。脱敏基线中的通用 Chrome/命名 CLS 裸 `npx` 和设备绑定的 node_repl 保留原生；实际 launcher 及权限另审。已有原生必需项也保持原样。 |
-| 明确指令 | 从已盘点的原生 `<profile>.config.toml` 精确提取 `developer_instructions`，输出到 `roots.instructions/<profile>.md`。ACM 由人工逐内容批准后投递。模型等其他原生字段保持。知识库可分别提供 `mcbeam.md`、`izhangxin.md`、`zigo2048.md`，按真实旧层名称对照。 |
+| 明确指令 | 从已盘点的原生 `<profile>.config.toml` 精确提取 `developer_instructions`，输出到 `roots.instructions/<profile>.md`。ACM 由人工逐内容批准后投递。模型等其他原生字段保持。知识库可分别提供 `demogame.md`、`demoservice.md`、`demoweb.md`，按真实旧层名称对照。 |
 | 规则原件 | 公共配置引用 `rules/AGENTS.md`，五份命名配置均继承。旧的两份生成物只作基线和回退。原生用户级 `AGENTS.override.md` 优先于同层 `AGENTS.md`；`rules.file` 可指定这两种固定文件名之一。指向已生效同一原件时只读复用；指向不同原件则阻断。项目按目录独立遵循其 override 和顺序，ACM 不写入或切换任何覆盖文件。 |
 | 已原生发现的 Skill | 保留原来的目录和链接。允许核对已发现的来源和受支持的会话禁用规则，保留原生强制禁用。裸启仍按原生规则发现这些既有资产。 |
 | 新增 Skill | 安装时可以用 `acm link-skill` 建立逐 ID 固定发现入口，切换 Profile 时保持入口不变。完成安装和选择后[重新启动 ACM 会话](configuration.md#技能发现与重启)。迁出工具不创建链接。缺少可核验入口时保留原件并报告缺口。 |

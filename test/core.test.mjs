@@ -5,7 +5,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { encodeToml, isLocalPath, readConfig, readUserConfig, resolveSelection, validatePolicy } from '../core/config.mjs';
+import { encodeToml, isLocalPath, readConfig, readUserConfig, resolveSelection, validateDevice, validatePolicy } from '../core/config.mjs';
 import { adapterInfo, engineArgs, engineEnvironment, probeVersion } from '../core/adapters.mjs';
 import { bindWorkspace, compare, doctor, prepare } from '../core/plan.mjs';
 import { SessionStore } from '../core/store.mjs';
@@ -17,7 +17,16 @@ const cli = path.join(rootDir, 'bin/acm.mjs');
 const fixtureDiscovery = new URL('./fixtures/isolated-discovery.mjs', import.meta.url).href;
 const shared = () => readUserConfig(path.join(rootDir, 'examples/config.toml'), 'policy');
 const modes = (result) => Object.fromEntries(result.items.map((x) => [x.id, x.mode]));
-function fixture(t, engine = 'pi', project = 'mcbeam') {
+
+test('an explicit Windows managed env requires a pinned v2 device policy', () => {
+  const device = { version: 1, platform: 'win32', policyRoot: 'C:\\example\\config', win32DailyEnv: 'demogame' };
+  assert.equal(validateDevice(device, { version: 2 }), device);
+  assert.throws(() => validateDevice(device, { version: 1 }), /win32DailyEnv/);
+  assert.throws(() => validateDevice({ ...device, win32DailyEnv: '../escape' }, { version: 2 }), /win32DailyEnv/);
+  assert.throws(() => validateDevice({ version: 1, platform: 'win32', win32DailyEnv: 'demogame' }, { version: 2 }), /win32DailyEnv/);
+});
+
+function fixture(t, engine = 'pi', project = 'demogame') {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'acm-tests-'));
   t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
   const example = demo(temp);
@@ -31,38 +40,38 @@ function fixture(t, engine = 'pi', project = 'mcbeam') {
   return { ...example, temp, home, ambient, policy, device, context, plan, store: new SessionStore(temp) };
 }
 
-for (const platform of ['linux', 'darwin', 'win32']) test(`${platform}: 模拟平台作用域、独立来源和 mcbeam 专属技能`, () => {
+for (const platform of ['linux', 'darwin', 'win32']) test(`${platform}: 模拟平台作用域、独立来源和 demogame 专属技能`, () => {
   const policy = shared();
   const device = readUserConfig(path.join(rootDir, `examples/devices/${platform}.toml`), 'device');
   const selection = (project) => resolveSelection(policy, device, { project, engine: 'codex' });
-  assert.equal(modes(selection('mcbeam'))['gameplay-e2e-testing'], 'explicit');
-  assert.equal(modes(selection('notebook'))['gameplay-e2e-testing'], 'disabled');
-  assert.equal(modes(selection('film'))['gameplay-e2e-testing'], 'disabled');
-  assert.equal(modes(selection('film'))['film-index'], platform === 'win32' ? 'disabled' : 'explicit');
-  assert.equal(selection('notebook').hooks[0].status, 'declared-not-executed');
+  assert.equal(modes(selection('demogame'))['fixture-game-check'], 'explicit');
+  assert.equal(modes(selection('demonotes'))['fixture-game-check'], 'disabled');
+  assert.equal(modes(selection('film'))['fixture-game-check'], 'disabled');
+  assert.equal(modes(selection('film'))['fixture-media-index'], platform === 'win32' ? 'disabled' : 'explicit');
+  assert.equal(selection('demonotes').hooks[0].status, 'declared-not-executed');
 });
 
 test('优先级和硬约束：设备 > 项目 > 平台 > 默认，硬限制不可覆盖', (t) => {
   const { policy, device, context } = fixture(t);
-  policy.platforms[device.platform] = { 'repo-practices': 'explicit' };
-  policy.projects.mcbeam['repo-practices'] = 'universal';
-  assert.equal(resolveSelection(policy, device, context).items.find((s) => s.id === 'repo-practices').origin, 'project');
-  device.overrides = { mcbeam: { 'repo-practices': 'explicit' }, notebook: { 'gameplay-e2e-testing': 'universal' } };
-  assert.equal(modes(resolveSelection(policy, device, context))['repo-practices'], 'explicit');
-  assert.equal(modes(resolveSelection(policy, device, { ...context, project: 'notebook' }))['gameplay-e2e-testing'], 'disabled');
-  assert.equal(device.overrides.notebook['gameplay-e2e-testing'], 'universal');
+  policy.platforms[device.platform] = { 'fixture-repo-review': 'explicit' };
+  policy.projects.demogame['fixture-repo-review'] = 'universal';
+  assert.equal(resolveSelection(policy, device, context).items.find((s) => s.id === 'fixture-repo-review').origin, 'project');
+  device.overrides = { demogame: { 'fixture-repo-review': 'explicit' }, demonotes: { 'fixture-game-check': 'universal' } };
+  assert.equal(modes(resolveSelection(policy, device, context))['fixture-repo-review'], 'explicit');
+  assert.equal(modes(resolveSelection(policy, device, { ...context, project: 'demonotes' }))['fixture-game-check'], 'disabled');
+  assert.equal(device.overrides.demonotes['fixture-game-check'], 'universal');
 });
 
 test('依赖缺失/模式不匹配、冲突和循环均显式阻止', (t) => {
   const { policy, device, context } = fixture(t);
   const resolve = () => resolveSelection(policy, device, context).issues;
-  policy.projects.mcbeam['repo-practices'] = 'disabled';
+  policy.projects.demogame['fixture-repo-review'] = 'disabled';
   assert.match(resolve().join(), /缺少已启用的依赖/);
-  policy.projects.mcbeam['repo-practices'] = 'explicit';
-  policy.projects.mcbeam['gameplay-e2e-testing'] = 'universal';
+  policy.projects.demogame['fixture-repo-review'] = 'explicit';
+  policy.projects.demogame['fixture-game-check'] = 'universal';
   assert.match(resolve().join(), /不是自动可用/);
-  policy.registry['repo-practices'].requires = ['gameplay-e2e-testing'];
-  policy.registry['repo-practices'].conflicts = ['gameplay-e2e-testing'];
+  policy.registry['fixture-repo-review'].requires = ['fixture-game-check'];
+  policy.registry['fixture-repo-review'].conflicts = ['fixture-game-check'];
   assert.match(resolve().join(), /依赖环/);
   assert.match(resolve().join(), /能力冲突/);
 });
@@ -72,7 +81,7 @@ test('拒绝重复 JSON 键、目录穿越、同一稳定来源多 ID 和设备�
   const duplicate = path.join(root, 'dupe.json');
   fs.writeFileSync(duplicate, '{"registry":{"abc":{},"a\\u0062c":{}}}');
   assert.throws(() => readConfig(duplicate, 'policy'), { code: 'CONFIG_DUPLICATE' });
-  policy.registry.copy = { ...policy.registry['repo-practices'] };
+  policy.registry.copy = { ...policy.registry['fixture-repo-review'] };
   assert.throws(() => validatePolicy(policy), { code: 'SOURCE_CONFLICT' });
   policy.registry.copy.source = { root: 'assets', path: '../escape' };
   assert.throws(() => validatePolicy(policy), { code: 'INVALID' });
@@ -89,11 +98,11 @@ test('Windows 不是 UNC / WSL / 相对盘符 / 重解析语法的本地路径',
 
 test('工作区错配、同一目录多个项目以及只登记父目录均拒绝', (t) => {
   const { device, root, context } = fixture(t);
-  assert.throws(() => bindWorkspace(device, 'mcbeam', root), { code: 'WORKSPACE_MISMATCH' });
+  assert.throws(() => bindWorkspace(device, 'demogame', root), { code: 'WORKSPACE_MISMATCH' });
   const nested = fs.mkdtempSync(path.join(context.workspace, 'nested-'));
-  assert.throws(() => bindWorkspace(device, 'mcbeam', nested), { code: 'WORKSPACE_MISMATCH' });
+  assert.throws(() => bindWorkspace(device, 'demogame', nested), { code: 'WORKSPACE_MISMATCH' });
   device.workspaces.film.push(context.workspace);
-  assert.throws(() => bindWorkspace(device, 'mcbeam', context.workspace), { code: 'WORKSPACE_AMBIGUOUS' });
+  assert.throws(() => bindWorkspace(device, 'demogame', context.workspace), { code: 'WORKSPACE_AMBIGUOUS' });
 });
 
 for (const engine of ['pi', 'claude', 'dsh']) test(`${engine}: 原生显式字段、禁用不装配和回滚`, (t) => {
@@ -102,46 +111,46 @@ for (const engine of ['pi', 'claude', 'dsh']) test(`${engine}: 原生显式字�
   assert.deepEqual(prepared.view.issues, []);
   assert.equal(prepared.view.explicit, adapterInfo(engine).explicit);
   const { id, directory } = store.apply(prepared, { expect: prepared.view.digest });
-  const manual = prepared.view.files.find((f) => f.name.endsWith('gameplay-e2e-testing/SKILL.md'));
+  const manual = prepared.view.files.find((f) => f.name.endsWith('fixture-game-check/SKILL.md'));
   const content = fs.readFileSync(path.join(directory, manual.name), 'utf8');
   assert.ok(content.includes('disable-model-invocation: true'));
   assert.ok(prepared.view.files.some((f) => f.name.endsWith('references/checklist.md')));
-  assert.ok(!prepared.view.files.some((f) => f.name.includes('notebook-review') || f.name.includes('film-index')));
+  assert.ok(!prepared.view.files.some((f) => f.name.includes('fixture-notes-review') || f.name.includes('fixture-media-index')));
   assert.deepEqual(store.rollback(id), { id, removed: true });
   assert.equal(fs.existsSync(directory), false);
-  assert.equal(fs.existsSync(path.join(root, 'assets/Skills/personal/gameplay-e2e-testing/SKILL.md')), true);
+  assert.equal(fs.existsSync(path.join(root, 'assets/Skills/personal/fixture-game-check/SKILL.md')), true);
 });
 
 test('第三方、旧 active 和外部路径只作为只读输入；不扫描附近其它技能', (t) => {
   const { device, policy, plan, context, root } = fixture(t);
   const foreign = path.join(root, 'foreign');
-  fs.cpSync(path.join(device.roots.assets, 'Skills/third-party/film-index'), path.join(foreign, 'package'), { recursive: true });
+  fs.cpSync(path.join(device.roots.assets, 'Skills/third-party/fixture-media-index'), path.join(foreign, 'package'), { recursive: true });
   device.roots.foreign = foreign;
   const film = { ...context, project: 'film', workspace: device.workspaces.film[0] };
-  const notebook = { ...context, project: 'notebook', workspace: device.workspaces.notebook[0] };
-  if (device.platform !== 'win32') assert.ok(plan(film).view.files.some((f) => f.name.endsWith('film-index/SKILL.md')));
-  assert.ok(plan(notebook).view.files.some((f) => f.name.endsWith('notebook-review/SKILL.md')));
-  policy.registry['repo-practices'].source = { root: 'foreign', path: 'package', kind: 'external' };
+  const demonotes = { ...context, project: 'demonotes', workspace: device.workspaces.demonotes[0] };
+  if (device.platform !== 'win32') assert.ok(plan(film).view.files.some((f) => f.name.endsWith('fixture-media-index/SKILL.md')));
+  assert.ok(plan(demonotes).view.files.some((f) => f.name.endsWith('fixture-notes-review/SKILL.md')));
+  policy.registry['fixture-repo-review'].source = { root: 'foreign', path: 'package', kind: 'external' };
   assert.deepEqual(plan().view.issues, []);
-  assert.match(fs.readFileSync(path.join(foreign, 'package/SKILL.md'), 'utf8'), /name: film-index/);
+  assert.match(fs.readFileSync(path.join(foreign, 'package/SKILL.md'), 'utf8'), /name: fixture-media-index/);
 });
 
 test('来源别名冲突；禁止符号链接、密钥路径及不完整资产', (t) => {
   const { policy, device, plan, root } = fixture(t);
   device.roots.alias = device.roots.assets;
-  policy.registry['gameplay-e2e-testing'].source = { ...policy.registry['repo-practices'].source, root: 'alias' };
+  policy.registry['fixture-game-check'].source = { ...policy.registry['fixture-repo-review'].source, root: 'alias' };
   assert.match(plan().view.issues.join(), /来源冲突/);
-  policy.registry['gameplay-e2e-testing'].source = shared().registry['gameplay-e2e-testing'].source;
-  const assetDir = path.join(device.roots.assets, 'Skills/personal/gameplay-e2e-testing');
-  policy.registry['gameplay-e2e-testing'].files = ['.env'];
+  policy.registry['fixture-game-check'].source = shared().registry['fixture-game-check'].source;
+  const assetDir = path.join(device.roots.assets, 'Skills/personal/fixture-game-check');
+  policy.registry['fixture-game-check'].files = ['.env'];
   fs.writeFileSync(path.join(assetDir, '.env'), 'test fixture only');
   assert.match(plan().view.issues.join(), /私密/);
-  policy.registry['gameplay-e2e-testing'].files = ['missing.txt'];
+  policy.registry['fixture-game-check'].files = ['missing.txt'];
   assert.match(plan().view.issues.join(), /缺失/);
   if (process.platform !== 'win32') {
     fs.writeFileSync(path.join(root, 'outside.txt'), 'external fixture');
     fs.symlinkSync(path.join(root, 'outside.txt'), path.join(assetDir, 'linked.txt'));
-    policy.registry['gameplay-e2e-testing'].files = ['linked.txt'];
+    policy.registry['fixture-game-check'].files = ['linked.txt'];
     assert.match(plan().view.issues.join(), /符号链接/);
   }
 });
@@ -190,7 +199,7 @@ test('发现缺失引擎且不启动模型，拒绝错误版本/逃逸参数；�
 
 test('声明 Hook 只读可见；缺依赖可诊断；必需 Hook 和事件顺序冲突阻断', (t) => {
   const { policy, store, plan, context, workspaces } = fixture(t);
-  const note = { ...context, project: 'notebook', workspace: workspaces.notebook[0] };
+  const note = { ...context, project: 'demonotes', workspace: workspaces.demonotes[0] };
   const original = plan(note);
   assert.equal(original.view.hooks[0].sourceStatus, 'present-unreviewed');
   assert.deepEqual(original.view.hooks[0].missingDependencies, ['external-linter']);
@@ -209,7 +218,7 @@ test('声明 Hook 只读可见；缺依赖可诊断；必需 Hook 和事件顺�
 test('预览漂移、diff、失败原子清理、锁与生成物漂移保留现场', (t) => {
   const { plan, store, device } = fixture(t);
   const before = plan();
-  fs.appendFileSync(path.join(device.roots.assets, 'Skills/personal/repo-practices/SKILL.md'), '\nAdded evidence.\n');
+  fs.appendFileSync(path.join(device.roots.assets, 'Skills/personal/fixture-repo-review/SKILL.md'), '\nAdded evidence.\n');
   const after = plan();
   assert.notEqual(before.view.digest, after.view.digest);
   assert.ok(compare(before.view, after.view).files.some((f) => f.change === 'modify'));

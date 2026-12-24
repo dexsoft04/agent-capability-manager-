@@ -68,7 +68,7 @@ export async function runWindowsDaily(policy, device, context, args, checkConfig
     requireThat(current.digest === plan.digest && current.instruction.canonical === plan.instruction.canonical,
       'The approved Windows instruction changed before launch.', 'CONFIG_DRIFT');
     const flag = engine === 'pi' ? '--append-system-prompt' : '--append-system-prompt-file';
-    console.error(`ACM Windows ${engine}: approved instruction appended; native Hook, Skill and MCP discovery retained.`);
+    if (process.stderr.isTTY) console.error(`ACM Windows ${engine}: approved instruction appended; native Hook, Skill and MCP discovery retained.`);
     return await processExit(spec, [flag, file, ...args], { cwd, env: launchEnvironment(ambient) });
   } finally {
     fs.rmSync(stage, { recursive: true, force: true });

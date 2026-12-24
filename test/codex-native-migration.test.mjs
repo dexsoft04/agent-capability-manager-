@@ -104,8 +104,8 @@ test('stage a sanitized export, rehearse six native-argument selections and rest
     mcp: { enabled: ['fixture'] }, subagents: { enabled: ['migrated_agent'] } }));
   const optIn = { hooks: { enabled: ['audit'] } };
   const profiles = {
-    devops: optIn, mcbeam: { ...optIn, instructions: { file: 'business.md' } },
-    izhangxin: {}, zigo2048: optIn, notebook: { hooks: { disabled: ['audit'] }, subagents: { disabled: ['migrated_agent'] } },
+    demodev: optIn, demogame: { ...optIn, instructions: { file: 'business.md' } },
+    demoservice: {}, demoweb: optIn, demonotes: { hooks: { disabled: ['audit'] }, subagents: { disabled: ['migrated_agent'] } },
   };
   for (const [id, value] of Object.entries(profiles)) put(`acm/profiles/${id}.toml`, encodeToml(value));
   const device = put('acm/device.toml', encodeToml({ version: 1, platform: 'linux', allowedWorkspaces: [workspace],
@@ -117,12 +117,12 @@ test('stage a sanitized export, rehearse six native-argument selections and rest
   const args = ['--policy', baseline, '--device', device];
   const options = { cwd: workspace, env, encoding: 'utf8', timeout: 8000 };
   const acm = (...argv) => spawnSync(process.execPath, [entry('bin/acm.mjs'), ...argv], options);
-  const review = acm('preview', ...args, '--engine', 'codex', '--acm-profile', 'devops');
+  const review = acm('preview', ...args, '--engine', 'codex', '--acm-profile', 'demodev');
   assert.equal(review.status, 2);
   assert.deepEqual(JSON.parse(review.stdout).native.selection.hooks.nativeReview,
     [{ event: 'SessionStart', group: 0, index: 0, status: 'native-review-required' }]);
   assert.doesNotMatch(review.stdout, /audit\.py|trusted_hash/);
-  const rejectRun = acm(...args, '--profile', 'devops', '--', 'codex');
+  const rejectRun = acm(...args, '--profile', 'demodev', '--', 'codex');
   assert.equal(rejectRun.status, 2);
   assert.equal(rejectRun.stdout, '');
 
@@ -144,15 +144,15 @@ test('stage a sanitized export, rehearse six native-argument selections and rest
   for (const [index, observed] of (await Promise.all(names.map(launch))).entries()) {
     const name = names[index];
     assert.ok(observed.argv.includes('business'));
-    assert.equal(observed.argv.some(arg => arg.startsWith('hooks.SessionStart=')), ['devops', 'mcbeam', 'zigo2048'].includes(name));
-    assert.equal(observed.argv.some(arg => arg.startsWith('agents.migrated_agent.config_file=')), name !== 'notebook');
-    assert.equal(observed.argv.some(arg => arg.startsWith('developer_instructions=')), name === 'mcbeam');
+    assert.equal(observed.argv.some(arg => arg.startsWith('hooks.SessionStart=')), ['demodev', 'demogame', 'demoweb'].includes(name));
+    assert.equal(observed.argv.some(arg => arg.startsWith('agents.migrated_agent.config_file=')), name !== 'demonotes');
+    assert.equal(observed.argv.some(arg => arg.startsWith('developer_instructions=')), name === 'demogame');
     assert.ok(observed.argv.some(arg => arg.startsWith('mcp_servers.fixture=')));
     assert.equal(observed.native, after);
     assert.equal(observed.root, abs('native'));
     assert.equal(observed.home, home);
   }
-  assert.equal(acm(...args, '--profile', 'notebook', '--', 'codex', 'fixture-engine-failure').status, 7);
+  assert.equal(acm(...args, '--profile', 'demonotes', '--', 'codex', 'fixture-engine-failure').status, 7);
   const bare = ok(spawnSync(process.execPath, [stub, '-p', 'business'], options));
   assert.equal(bare.native, after);
   assert.deepEqual(bare.argv, ['-p', 'business']);

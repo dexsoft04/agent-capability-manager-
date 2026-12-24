@@ -3,62 +3,62 @@ roles = ["developer", "reviewer"]
 
 [registry]
 
-[registry.repo-practices]
+[registry.fixture-repo-review]
 description = "Review repository conventions before changing files."
 
-[registry.repo-practices.source]
+[registry.fixture-repo-review.source]
 kind = "personal"
 root = "assets"
-path = "Skills/personal/repo-practices"
+path = "Skills/personal/fixture-repo-review"
 
-[registry.gameplay-e2e-testing]
+[registry.fixture-game-check]
 description = "Review recorded gameplay tests and collect reproducible evidence."
 files = ["references/checklist.md"]
-projects = ["mcbeam"]
-requires = ["repo-practices"]
+projects = ["demogame"]
+requires = ["fixture-repo-review"]
 
-[registry.gameplay-e2e-testing.source]
+[registry.fixture-game-check.source]
 kind = "personal"
 root = "assets"
-path = "Skills/personal/gameplay-e2e-testing"
+path = "Skills/personal/fixture-game-check"
 
-[registry.notebook-review]
-description = "Review local notebook structure and links before making edits."
-projects = ["notebook"]
+[registry.fixture-notes-review]
+description = "Review local demonotes structure and links before making edits."
+projects = ["demonotes"]
 
-[registry.notebook-review.source]
+[registry.fixture-notes-review.source]
 kind = "legacy"
 root = "assets"
-path = "Skills/active/notebook-review"
+path = "Skills/active/fixture-notes-review"
 
-[registry.film-index]
+[registry.fixture-media-index]
 description = "Index locally owned film notes without contacting external sources."
 projects = ["film"]
 platforms = ["linux", "darwin"]
 
-[registry.film-index.source]
+[registry.fixture-media-index.source]
 kind = "third-party"
 root = "assets"
-path = "Skills/third-party/film-index"
+path = "Skills/third-party/fixture-media-index"
 
 [defaults]
-repo-practices = "universal"
+fixture-repo-review = "universal"
 
 [platforms]
 
 [platforms.win32]
-notebook-review = "explicit"
+fixture-notes-review = "explicit"
 
 [projects]
 
-[projects.mcbeam]
-gameplay-e2e-testing = "explicit"
+[projects.demogame]
+fixture-game-check = "explicit"
 
-[projects.notebook]
-notebook-review = "explicit"
+[projects.demonotes]
+fixture-notes-review = "explicit"
 
 [projects.film]
-film-index = "explicit"
+fixture-media-index = "explicit"
 
 [instructions]
 
@@ -87,7 +87,7 @@ root = "assets"
 path = "Instructions/personal/project/AGENTS.md"
 
 [instructions.project.when]
-project = "mcbeam"
+project = "demogame"
 
 [instructions.workspace]
 
@@ -97,7 +97,7 @@ root = "assets"
 path = "Instructions/personal/workspace/AGENTS.md"
 
 [instructions.workspace.when]
-workspace = "mcbeam-main"
+workspace = "demogame-main"
 
 [instructions.developer]
 slot = "task-role"
@@ -149,7 +149,7 @@ surface = "orca"
 event = "agent.launch.before"
 scope = "workspace"
 order = 10
-profiles = [{ project = "mcbeam" }]
+profiles = [{ project = "demogame" }]
 approval = "manual"
 timeoutMs = 1200
 onFailure = "pass"
@@ -166,7 +166,7 @@ surface = "git"
 event = "pre-commit"
 scope = "repository"
 order = 20
-profiles = [{ project = "notebook" }]
+profiles = [{ project = "demonotes" }]
 dependencies = ["external-linter"]
 approval = "manual"
 timeoutMs = 5000

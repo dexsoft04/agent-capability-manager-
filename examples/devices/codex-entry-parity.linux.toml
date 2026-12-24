@@ -1,4 +1,4 @@
-# Example only: copy privately and replace placeholders; no real account or approval.
+# Illustration only. Paths and references point to synthetic example assets.
 version = 1
 platform = "linux"
 
@@ -7,24 +7,11 @@ skill-catalog = "/example/trusted/skill-assets"
 guidance = "/example/operator-only/platform-guidance"
 
 [workspaces]
-devops = ["/example/workspaces/engineering"]
-notebook = ["/example/workspaces/notebook"]
-mcbeam = ["/example/workspaces/mcbeam"]
-zigo2048 = ["/example/workspaces/zigo2048"]
-izhangxin = ["/example/workspaces/izhangxin"]
-
-[instructionApprovals]
-
-[orca]
-
-[orca."workspace:example-mcbeam-review"]
-workspace = "/example/workspaces/mcbeam"
-acmProfile = "mcbeam"
-engines = ["codex"]
-role = "reviewer"
+demodev = ["/example/workspaces/engineering"]
+demogame = ["/example/workspaces/game"]
+demonotes = ["/example/workspaces/notes"]
 
 [acmProfiles]
-devops = ["/example/workspaces/engineering"]
-notebook = ["/example/workspaces/notebook"]
-mcbeam = ["/example/workspaces/mcbeam"]
-zigo2048 = ["/example/workspaces/zigo2048"]
+demodev = ["/example/workspaces/engineering"]
+demogame = ["/example/workspaces/game"]
+demonotes = ["/example/workspaces/notes"]

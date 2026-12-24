@@ -19,9 +19,19 @@ test('prebuilt install switches and rolls back without touching a running releas
   const home = path.join(temp, 'user with spaces');
   const other = path.join(home, '.local/bin/acm');
   write(other, 'existing CLI', 0o700);
+  const protectedFiles = new Map([
+    [path.join(home, '.agents/acm/config.toml'), 'version = 2\n'],
+    [path.join(home, '.agents/acm/profiles/example.toml'), '[launch.env]\nFOO = "fixture"\n'],
+    [path.join(home, 'reference/07_AI-Assets/acm/config.toml'), 'version = 2\n'],
+    [path.join(home, 'downloads/import.zip'), Buffer.from([0x50, 0x4b, 0x05, 0x06, ...Array(18).fill(0)])],
+    [path.join(home, '.codex/config.toml'), 'model = "fixture"\n'],
+  ]);
+  for (const [file, content] of protectedFiles) write(file, content);
   const otherStamp = fs.statSync(other);
   const env = { HOME: home, PATH: path.dirname(process.execPath) + path.delimiter + '/usr/bin:/bin' };
-  const entry = path.join(home, '.local/share/acm-program/bin/acm');
+  const program = path.join(home, '.local/share/acm-program');
+  const entry = path.join(program, 'bin/acm');
+  const pointer = path.join(program, 'current');
   const old = 'a'.repeat(40);
   const next = 'b'.repeat(40);
   const third = 'c'.repeat(40);
@@ -30,6 +40,7 @@ test('prebuilt install switches and rolls back without touching a running releas
     const files = {
       'package.json': '{"type":"module"}',
       'core/host.mjs': "export const pythonCommand = () => '/usr/bin/python3';",
+      'core/cli-help.mjs': fs.readFileSync(new URL('../core/cli-help.mjs', import.meta.url)),
       'bin/acm.mjs': `console.log('${revision}'); if (process.argv.includes('wait')) {
         process.stdin.resume();
         process.stdin.on('end', () => { process.exitCode = 43; });
@@ -41,39 +52,83 @@ test('prebuilt install switches and rolls back without touching a running releas
       hashes[name] = createHash('sha256').update(content).digest('hex');
     }
     write(path.join(root, 'program/release.json'), JSON.stringify({ revision, platform: 'linux', arches: ['x64'], files: hashes }));
-    for (const name of ['install.mjs', 'acm']) {
+    for (const name of ['install.sh', 'install.mjs', 'acm']) {
       const bytes = fs.readFileSync(new URL('../packaging/prebuilt/' + name, import.meta.url));
-      write(path.join(root, name), bytes);
+      write(path.join(root, name), bytes, 0o700);
     }
     return root;
   };
-  const install = (root, ...args) => spawnSync(process.execPath, [path.join(root, 'install.mjs'), ...args], { env, encoding: 'utf8' });
+  const install = (root, ...args) => spawnSync(path.join(root, 'install.sh'), args, { env, encoding: 'utf8' });
   const report = (root, ...args) => {
     const result = install(root, ...args);
     assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stderr, '');
     return JSON.parse(result.stdout);
   };
   const first = makePackage(old), second = makePackage(next);
+  const help = report(first, '--help', '--json');
+  assert.equal(help.schemaVersion, 1);
+  assert.equal(help.name, 'install.sh');
+  assert.match(install(first, '--help').stdout, /Usage/);
+  for (const { name } of help.commands) {
+    const page = report(first, name, '--help', '--json');
+    assert.equal(page.name, name);
+    assert.match(install(first, name, '--help').stdout, new RegExp(`install.sh ${name}`));
+  }
+  const usageError = install(first, 'rollback', 'bad-revision');
+  assert.equal(usageError.status, 2);
+  assert.equal(usageError.stdout, '');
+  assert.equal(JSON.parse(usageError.stderr).error.code, 'USAGE');
+  assert.equal(install(first, 'update').status, 2);
+  assert.deepEqual(report(first, 'status', '--json').writtenPaths, []);
   assert.equal(report(first, 'status').active, null);
-  assert.equal(report(first).previous, null);
+  const installed = report(first);
+  assert.equal(installed.previous, null);
+  assert.deepEqual(installed.writtenPaths.filter(file => file === program || file.startsWith(program + path.sep)).sort(),
+    [program, ...fs.readdirSync(program, { recursive: true }).map(file => path.join(program, file))].sort());
+  assert.deepEqual(report(first, 'install').writtenPaths, []);
   const running = spawn(entry, ['wait'], { env, stdio: ['pipe', 'pipe', 'pipe'] });
   t.after(() => { if (running.exitCode === null && running.signalCode === null) running.kill(); });
   const closed = once(running, 'exit');
   const [output] = await once(running.stdout, 'data');
   assert.equal(output.toString().trim(), old);
-  assert.equal(report(second).previous, old);
+  const updated = report(second, 'update');
+  assert.equal(updated.previous, old);
+  assert.ok(updated.writtenPaths.includes(pointer));
+  assert.ok(updated.writtenPaths.includes(path.join(program, 'releases', next, 'release.json')));
   assert.equal(spawnSync(entry, { env, encoding: 'utf8' }).stdout.trim(), next);
+  assert.equal(running.exitCode, null);
+  const rolledBack = report(second, 'rollback', old);
+  assert.equal(rolledBack.active, old);
+  assert.deepEqual(rolledBack.writtenPaths, [pointer]);
   assert.equal(running.exitCode, null);
   running.stdin.end();
   assert.deepEqual(await closed, [43, null]);
-  assert.equal(report(second, 'rollback', old).active, old);
   assert.equal(spawnSync(entry, { env, encoding: 'utf8' }).stdout.trim(), old);
   const conflicting = makePackage(third);
   fs.appendFileSync(path.join(conflicting, 'acm'), '# Different launcher\n');
   assert.match(install(conflicting).stderr, /Existing launcher differs/);
   assert.deepEqual(report(second, 'status').releases, [old, next]);
-  assert.equal(report(second, 'deactivate').previous, old);
+  const deactivated = report(second, 'deactivate');
+  assert.equal(deactivated.previous, old);
+  assert.deepEqual(deactivated.removedPaths, [pointer]);
   assert.equal(spawnSync(entry, { env }).status, 2);
+  assert.equal(report(second, 'rollback', old).active, old);
+  const foreign = path.join(program, 'unowned.txt');
+  write(foreign, 'preserve');
+  const blocked = install(second, 'uninstall');
+  assert.equal(blocked.status, 2);
+  assert.equal(blocked.stdout, '');
+  assert.equal(JSON.parse(blocked.stderr).error.code, 'INSTALL_BLOCKED');
+  assert.equal(fs.readFileSync(foreign, 'utf8'), 'preserve');
+  fs.unlinkSync(foreign);
+  const allInstalledPaths = [program, ...fs.readdirSync(program, { recursive: true }).map(file => path.join(program, file))].sort();
+  const cleaned = report(second, 'uninstall');
+  assert.deepEqual(cleaned.removedPaths.sort(), allInstalledPaths);
+  assert.ok(cleaned.removedPaths.every(file => !fs.existsSync(file)));
+  assert.equal(fs.existsSync(entry), false);
+  assert.deepEqual(report(second, 'clean').removedPaths, []);
+  for (const [file, content] of protectedFiles) assert.deepEqual(fs.readFileSync(file), Buffer.from(content));
   assert.equal(fs.statSync(other).ino, otherStamp.ino);
   assert.equal(fs.readFileSync(other, 'utf8'), 'existing CLI');
 });

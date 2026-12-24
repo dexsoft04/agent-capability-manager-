@@ -12,7 +12,7 @@ import sys
 import tomllib
 
 
-def stage(out, source, devops, notebook):
+def stage(out, source, demodev, demonotes):
     if out.exists() or out.parent.stat().st_uid != os.getuid() or out.parent.stat().st_mode & 0o077:
         raise ValueError('fixture needs a fresh destination in a private parent')
     home = out / 'home'
@@ -51,7 +51,7 @@ def stage(out, source, devops, notebook):
                 raise ValueError('multiple installed entries share one source')
             paths[old] = new
         installed.append(alias.name)
-    for lane, file in [('devops', devops), ('notebook', notebook)]:
+    for lane, file in [('demodev', demodev), ('demonotes', demonotes)]:
         root = out / 'state' / lane
         root.mkdir(parents=True)
         (root / 'AGENTS.md').write_text('CATALOG_PROBE_NATIVE_USER_GUIDANCE\n')
@@ -74,7 +74,7 @@ def stage(out, source, devops, notebook):
 
 if __name__ == '__main__':
     if len(sys.argv) != 5:
-        sys.exit('Usage: catalog-fixture.py /private/stage /user-skill-dir /devops/config.toml /notebook/config.toml')
+        sys.exit('Usage: catalog-fixture.py /private/stage /user-skill-dir /demodev/config.toml /demonotes/config.toml')
     try:
         stage(*(Path(value).absolute() for value in sys.argv[1:]))
     except (OSError, ValueError, KeyError, TypeError) as err:

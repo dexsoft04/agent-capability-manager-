@@ -15,9 +15,9 @@ import { nativeFixture, put } from './native-fixture.mjs';
 const f = nativeFixture();
 const store = new SessionStore(f.temp);
 const oldFile = path.join(f.codex, 'baseline.config.toml');
-const zigo = path.join(f.root, 'zigo2048');
+const zigo = path.join(f.root, 'demoweb');
 put(path.join(zigo, 'AGENTS.md'), 'NATIVE_PROJECT_ZIGO\n');
-const cwdByProject = { mcbeam: f.work, zigo2048: zigo };
+const cwdByProject = { demogame: f.work, demoweb: zigo };
 const input = 'ACM_AB_MARKER';
 const socketDenial = 'connect,sendto,sendmsg,sendmmsg,io_uring_setup';
 const bytes = (text) => Buffer.byteLength(text);
@@ -45,10 +45,10 @@ try {
   const migration = readUserConfig(fileURLToPath(new URL('../policies/codex-platform-migration.toml', import.meta.url)), 'policy');
   const roots = { ...f.device.roots };
   // Use the real role/project selections with synthetic, same-ID skill metadata, not private skill bodies.
-  fs.unlinkSync(path.join(f.home, '.agents/skills/gameplay-e2e-testing/agents/openai.yaml'));
+  fs.unlinkSync(path.join(f.home, '.agents/skills/fixture-game-check/agents/openai.yaml'));
   roots['gameplay-skill'] = path.join(roots.assets, 'Skills/personal');
   for (const [id, { source, description }] of Object.entries(migration.registry)) {
-    if (id === 'gameplay-e2e-testing') continue;
+    if (id === 'fixture-game-check') continue;
     const parent = path.join(f.temp, source.root);
     put(path.join(parent, id, 'SKILL.md'), `---\nname: ${id}\ndescription: ${description}\n---\nSynthetic skill body.\n`);
     fs.symlinkSync(path.join(parent, id), path.join(f.home, '.agents/skills', id), 'dir');
@@ -62,7 +62,7 @@ try {
     const source = { root: 'assets', path: `paired-${project}.md`, kind: 'personal' };
     put(path.join(f.device.roots.assets, source.path), text);
     const policy = { ...migration, instructions: { [id]: { source, when: { project }, requiresNative: true } } };
-    const device = { ...f.device, native: {}, roots, instructionApprovals: { [id]: hash(text) }, workspaces: { mcbeam: [f.work], zigo2048: [zigo] } };
+    const device = { ...f.device, native: {}, roots, instructionApprovals: { [id]: hash(text) }, workspaces: { demogame: [f.work], demoweb: [zigo] } };
     for (const role of ['developer', 'reviewer']) {
       const selection = { project, engine: 'codex', role, workspace: cwd };
       const plan = prepare(policy, device, selection, { ambient });
@@ -86,7 +86,7 @@ try {
       assert.equal(JSON.stringify(toolsBefore) === JSON.stringify(toolsAfter), true, 'observable tool schema changed');
       const counts = (rows) => rows.reduce((n, { text }) => n + (text.match(/^\S*\s*-\s+[a-z0-9-]+: .*\(file:\s/gm) ?? []).length, 0);
       assert.equal(counts(aRest), counts(bRest));
-      assert.equal(aRest.some(({ text }) => /^- backend-plan-reviewer:/m.test(text)), role === 'reviewer', 'review skill must match role');
+      assert.equal(aRest.some(({ text }) => /^- fixture-backend-review:/m.test(text)), role === 'reviewer', 'review skill must match role');
       const nativeAgents = (rows) => rows.filter(({ text }) => /NATIVE_(?:CODEX_USER|PROJECT_)/.test(text)).reduce((n, row) => n + bytes(row.text), 0);
       console.log(JSON.stringify({ project, role, input: dir ? 'local-guidance-isolated' : 'synthetic-guidance', engine: spec.version, model, reasoning: 'medium',
         entry: 'terminal-debug-renderer', memory: 'fixture-empty-generation-and-use-off', prompt: 'same-short-new-session', schemaFixture,

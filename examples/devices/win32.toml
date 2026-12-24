@@ -7,8 +7,8 @@ id = "demo"
 assets = "C:\\Users\\demo\\AppData\\Local\\Temp\\acm-fixture-win\\assets"
 
 [workspaces]
-mcbeam = ["C:\\Users\\demo\\AppData\\Local\\Temp\\acm-fixture-win\\microbeam"]
-notebook = ["C:\\Users\\demo\\AppData\\Local\\Temp\\acm-fixture-win\\notebook"]
+demogame = ["C:\\Users\\demo\\AppData\\Local\\Temp\\acm-fixture-win\\demogame"]
+demonotes = ["C:\\Users\\demo\\AppData\\Local\\Temp\\acm-fixture-win\\demonotes"]
 film = ["C:\\Users\\demo\\AppData\\Local\\Temp\\acm-fixture-win\\film"]
 
 [engines]
@@ -16,10 +16,10 @@ film = ["C:\\Users\\demo\\AppData\\Local\\Temp\\acm-fixture-win\\film"]
 [orca]
 
 [orca.example-workspace-id]
-workspace = "C:\\Users\\demo\\AppData\\Local\\Temp\\acm-fixture-win\\microbeam"
-project = "mcbeam"
+workspace = "C:\\Users\\demo\\AppData\\Local\\Temp\\acm-fixture-win\\demogame"
+project = "demogame"
 engines = ["codex", "pi"]
 role = "reviewer"
 
 [aliases]
-mcbeam-main = "C:\\Users\\demo\\AppData\\Local\\Temp\\acm-fixture-win\\microbeam"
+demogame-main = "C:\\Users\\demo\\AppData\\Local\\Temp\\acm-fixture-win\\demogame"

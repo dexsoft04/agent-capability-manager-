@@ -4,5 +4,5 @@ project = "backend"
 roles = ["default"]
 
 [[skills.config]]
-path = "@library/repo-practices/SKILL.md"
+path = "@library/fixture-repo-review/SKILL.md"
 enabled = false

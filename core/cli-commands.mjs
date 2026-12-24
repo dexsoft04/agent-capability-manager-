@@ -1,0 +1,144 @@
+import { alias, helpOption, jsonOption, parameter } from './cli-help.mjs';
+
+const option = (name, description, settings) => parameter('--' + name, 'string', description, settings);
+const toggle = (name, description, aliases = []) =>
+  parameter('--' + name, 'boolean', description, { defaultValue: false, aliases });
+const positional = (name, description, required = true) => parameter(name, 'positional', description, { required });
+
+const env = option('env', 'Select a named ACM env. Omit it to use only the common layer.',
+  { aliases: [alias('--acm-profile', true)] });
+const launchEnv = { ...env, aliases: [...env.aliases, alias('--profile', true)] };
+const policy = option('policy', 'Select a local common TOML file.', { defaultValue: 'ACM_CONFIG_DIR/config.toml or ~/.agents/acm/config.toml' });
+const device = option('device', 'Select a local device TOML file.', { defaultValue: 'ACM_DEVICE_FILE or the resolved local device.toml' });
+const project = option('project', 'Select a legacy audit project. Mutually exclusive with --env.');
+const engine = option('engine', 'Select codex, pi, claude, or dsh.');
+const workspace = option('workspace', 'Select a workspace.', { defaultValue: 'current working directory' });
+const role = option('role', 'Select a legacy role. The configured default applies when present.');
+const codexProfile = option('profile', 'Select an independent native Codex profile for local Codex.',
+  { aliases: [alias('-p')] });
+const expect = option('expect', 'Require the previously reported 64-character SHA-256 digest.');
+const auth = toggle('auth', 'Opt into native authentication for a supported isolated engine mode.');
+const native = toggle('native', 'Opt into the bound native mode where supported.');
+const limited = toggle('allow-limited', 'Accept the adapter limitations reported by doctor.');
+const dryRun = toggle('dry-run', 'Report the proposed change without writing it.');
+const source = option('source', 'Browse a local asset directory.', { defaultValue: 'the installed ACM config root' });
+const requiredSource = description => option('source', description, { required: true });
+const locations = option('locations', 'Read explicit local asset locations from this TOML file.');
+const name = positional('NAME', 'Name of the ACM env.');
+const context = [policy, device, project, env, engine, workspace, role, codexProfile];
+const withEngine = context.map(item => item === engine ? { ...item, required: true } : item);
+const skill = [option('kind', 'Skill library kind (personal or third-party).', { required: true }),
+  option('id', 'Skill ID to look up.', { required: true }), device];
+const distribution = [option('source', 'Local asset directory. Required for initial install or when updating from a new source.'),
+  expect, option('npx', 'Absolute path to the approved local npx launcher.'), dryRun];
+const legacyField = (name, previous) => [{ name, aliases: [alias(previous, true)] }];
+const envField = legacyField('context.env', 'context.acmProfile');
+const envListField = legacyField('envs', 'profiles');
+const envCountField = legacyField('envCount', 'profiles');
+
+function command(name, summary, usage, parameters, examples, {
+  readOnly = true, requiresConfig = 'never', requiresKeyAuthorization = 'never', aliases = [], outputFields = [], json = true,
+} = {}) {
+  return {
+    name, summary, usage: usage.map(line => `acm ${name}${line ? ' ' + line : ''}`),
+    parameters: [...parameters, helpOption, ...(json ? [jsonOption] : [])], readOnly,
+    requiresConfig, requiresKeyAuthorization, aliases, outputFields, examples,
+  };
+}
+
+export const commands = Object.freeze({
+  help: command('help', 'Show general or command help.', ['[COMMAND] [--json]'],
+    [positional('COMMAND', 'The command whose help should be displayed.', false)], ['acm help preview --json']),
+  list: command('list', 'List env names and descriptions.', ['[--source LOCAL_DIR] [--names | --json]'], [source,
+    toggle('names', 'Write one bare name per line.'), toggle('long', 'Select the default table format.')],
+  ['acm list', 'acm list --names', 'acm list --json'], { outputFields: envListField }),
+  desc: command('desc', 'Describe an env and its configured capabilities.', ['NAME [--source LOCAL_DIR] [--origin ORIGIN] [--json]'],
+    [name, source, option('origin', 'Filter by verified origin: self-developed or third-party.')],
+    ['acm desc demodev --json', 'acm desc demodev --origin third-party'],
+    { requiresConfig: 'required', aliases: [alias('describe')] }),
+  check: command('check', 'Check portable dependencies and launch key approvals.', ['NAME [--locations FILE.toml] [--json]'],
+    [name, locations], ['acm check demodev --json'], { requiresConfig: 'required', requiresKeyAuthorization: 'conditional' }),
+  preview: command('preview', 'Show how ACM resolves an env and report launch blockers.', ['[--env NAME] [--engine ENGINE] [--json]'],
+    context, ['acm preview --json', 'acm preview --engine pi --env demodev --json', 'acm preview --engine claude --json'],
+    { requiresConfig: 'conditional', requiresKeyAuthorization: 'conditional', outputFields: envField }),
+  registry: command('registry', 'List configured capability registries and env names.', ['[--policy FILE.toml] [--json]'],
+    [policy], ['acm registry --json'], { requiresConfig: 'conditional', outputFields: legacyField('envs', 'acmProfiles') }),
+  resolve: command('resolve', 'Resolve selected capabilities, optionally as a static simulation.', ['[--env NAME] [--engine ENGINE] [--simulate] [--json]'],
+    [...context, toggle('simulate', 'Resolve statically without checking local execution authorization.'),
+      option('alias', 'Use this legacy workspace alias for a static simulation.')],
+    ['acm resolve --simulate --json'], { requiresConfig: 'conditional', requiresKeyAuthorization: 'conditional', outputFields: envField }),
+  doctor: command('doctor', 'Diagnose an engine against the effective configuration and local runtime.', ['--engine ENGINE [--env NAME] [--json]'],
+    withEngine, ['acm doctor --engine codex --json'],
+    { requiresConfig: 'conditional', requiresKeyAuthorization: 'conditional', outputFields: envField }),
+  diff: command('diff', 'Compare a candidate plan with an existing session or an empty plan.',
+    ['--engine ENGINE [--against SESSION_ID] [--json]'],
+    [...withEngine, option('against', 'Compare with this session ID.', { defaultValue: 'empty plan' })],
+    ['acm diff --engine codex --json'], { requiresConfig: 'conditional', requiresKeyAuthorization: 'conditional' }),
+  'asset-path': command('asset-path', 'Look up the discovery location for a trusted Skill.',
+    ['--kind KIND --id ID [--device FILE.toml] [--json]'],
+    skill, ['acm asset-path --kind personal --id acm-control-plane --json'], { requiresConfig: 'required' }),
+  apply: command('apply', 'Install an env definition or write a verified engine session.',
+    ['--source ENV.toml [--common FILE.toml] [--assets LOCAL_DIR] [--locations FILE.toml]',
+      '--engine ENGINE [--env NAME] [--expect DIGEST]'],
+    [option('source', 'Required in portable mode. Read this standalone env TOML file.'),
+      option('common', 'In portable mode, use this common TOML file.'),
+      option('assets', 'In portable mode, install missing Skill packages from this directory.'), locations,
+      ...context.map(item => item === engine ? { ...item, description: 'Required for engine session mode. ' + item.description } : item), expect],
+    ['acm apply --source ./demodev.toml --assets ./skills', 'acm apply --engine codex --env demodev'],
+    { readOnly: false, requiresConfig: 'required', requiresKeyAuthorization: 'conditional' }),
+  remove: command('remove', 'Remove a local env definition or preview which definition would be removed.',
+    ['NAME [--dry-run] [--json]'], [name, dryRun], ['acm remove demodev --dry-run --json'], { readOnly: false }),
+  export: command('export', 'Export portable configuration and referenced assets to ZIP.', ['--output ARCHIVE.zip [--locations FILE.toml]'],
+    [option('output', 'Write the archive to this path.', { required: true }), locations],
+    ['acm export --output ./envs.zip'], { readOnly: false, requiresConfig: 'required', outputFields: envListField }),
+  import: command('import', 'Validate and install a portable configuration ZIP.',
+    ['--source ARCHIVE.zip [--force] [--locations FILE.toml]'],
+    [requiredSource('Read the archive at this path.'), toggle('force', 'Replace eligible conflicts after saving originals.', [alias('-f')]), locations],
+    ['acm import --source ./envs.zip'], { readOnly: false }),
+  'undo-import': command('undo-import', 'Undo an import batch where later changes and shared references allow it.',
+    ['IMPORT_ID [--locations FILE.toml]'], [positional('IMPORT_ID', 'ID returned by import.'), locations],
+    ['acm undo-import 8bf70f02-63ff-4c52-809a-a39d8a260c26'], { readOnly: false }),
+  install: command('install', 'Install a local ACM asset tree. Use the prebuilt installer to install the ACM program.',
+    ['--source LOCAL_DIR [--expect DIGEST] [--npx FILE] [--dry-run] [--json]'],
+    [requiredSource('Read the local asset source directory.'), ...distribution.slice(1)],
+    ['acm install --source ./07_AI-Assets --dry-run --json'], { readOnly: false, requiresConfig: 'required', outputFields: envCountField }),
+  update: command('update', 'Update the local ACM asset tree from a reviewed source.',
+    ['[--source LOCAL_DIR] [--expect DIGEST] [--npx FILE] [--dry-run] [--json]'], distribution,
+    ['acm update --dry-run --json'], { readOnly: false, requiresConfig: 'required', outputFields: envCountField }),
+  'link-skill': command('link-skill', 'Link an approved Skill into the local discovery directory.',
+    ['--kind KIND --id ID [--device FILE.toml]'], skill,
+    ['acm link-skill --kind personal --id acm-control-plane'], { readOnly: false, requiresConfig: 'required' }),
+  rollback: command('rollback', 'Remove an ACM-generated session by ID.', ['--session SESSION_ID'],
+    [option('session', 'Select the ACM session ID.', { required: true })],
+    ['acm rollback --session 8bf70f02-63ff-4c52-809a-a39d8a260c26'], { readOnly: false }),
+  run: command('run', 'Run an engine through the legacy managed command.',
+    ['--engine ENGINE [--env NAME] [--expect DIGEST] [--auth] [--native] [--allow-limited] [-- PROMPT]'],
+    [...withEngine, expect, auth, native, limited, positional('PROMPT', 'A single prompt after -- in headless mode.', false)],
+    ['acm run --engine codex --env demodev'], { readOnly: false, requiresConfig: 'conditional', requiresKeyAuthorization: 'conditional', json: false }),
+});
+
+export const root = {
+  name: 'acm',
+  summary: 'Agent Capability Manager. Browse envs, check launch plans, or start a native program.',
+  usage: ['acm --help [--json]', 'acm COMMAND [OPTIONS]', 'acm [--env NAME] -- PROGRAM [ARGUMENTS...]'],
+  parameters: [helpOption, jsonOption, launchEnv, positional('PROGRAM', 'Executable or shell after --.'),
+    parameter('ARGUMENTS', 'variadic', 'Original program arguments, including the program’s own --help and --json.'),
+    ...[policy, device, workspace, project, role, expect, auth, native, limited].map(item => ({
+      ...item, description: 'For a named agent only. ' + item.description,
+    }))],
+  readOnly: false,
+  requiresConfig: 'conditional',
+  requiresKeyAuthorization: 'conditional',
+  examples: ['acm --help --json', 'acm preview --help', 'acm -- sh', 'acm -- codex', 'acm -- pi', 'acm -- claude',
+    'acm --env demodev -- git status --short', 'acm --env demodev -- codex -p native-dev'],
+};
+
+export const exitCodes = [
+  { code: 0, kind: 'success', description: 'Help, the command, or an unblocked check completed.' },
+  { code: 2, kind: 'usage', description: 'Invalid command syntax or arguments (for example USAGE or LAUNCH_SYNTAX).' },
+  { code: 2, kind: 'configuration', description: 'Missing, unreadable or invalid ACM configuration, env or device input.' },
+  { code: 2, kind: 'blocked', description: 'An operation, check, preview or launch was blocked. Inspect the report or stderr error code.' },
+  { code: 126, kind: 'program-not-executable', description: 'The program was found but could not be executed (PROGRAM_EXEC).' },
+  { code: 127, kind: 'program-not-found', description: 'The program could not be found (PROGRAM_NOT_FOUND).' },
+  { code: null, kind: 'native', description: 'After launch, the native program controls the streams and exit status.' },
+];

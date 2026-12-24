@@ -11,7 +11,7 @@ export function demo(parent = os.tmpdir()) {
   const assets = path.join(root, 'assets');
   fs.cpSync(path.join(example, 'assets'), assets, { recursive: true });
   const workspaces = {};
-  for (const [project, directory] of [['mcbeam', 'microbeam'], ['notebook', 'notebook'], ['film', 'film']]) {
+  for (const [project, directory] of [['demogame', 'demogame'], ['demonotes', 'demonotes'], ['film', 'film']]) {
     const dir = path.join(root, directory);
     fs.mkdirSync(dir);
     workspaces[project] = [dir];
@@ -24,7 +24,7 @@ export function demo(parent = os.tmpdir()) {
   const instructionApprovals = Object.fromEntries(Object.entries(known).map(([id, { source }]) =>
     [id, hash(normalizedInstruction(fs.readFileSync(path.join(assets, source.path))))]));
   const config = { version: 1, id: 'demo', platform: process.platform, roots: { assets }, workspaces, engines: {}, orca: {},
-    aliases: { 'mcbeam-main': workspaces.mcbeam[0] }, instructionApprovals };
+    aliases: { 'demogame-main': workspaces.demogame[0] }, instructionApprovals };
   fs.writeFileSync(devicePath, encodeToml(config), { mode: 0o600 });
   return { root, policyPath, devicePath, workspaces, config };
 }

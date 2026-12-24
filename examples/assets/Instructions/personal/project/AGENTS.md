@@ -1,1 +1,1 @@
-Use the microbeam fixture and preserve project-native instructions.
+Use the demogame fixture and preserve project-native instructions.

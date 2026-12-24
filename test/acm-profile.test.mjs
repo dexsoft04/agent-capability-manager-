@@ -19,7 +19,7 @@ function fixture(t) {
   t.after(() => fs.rmSync(f.temp, { recursive: true, force: true }));
   const root = path.join(f.temp, 'operator-config'), src = path.join(f.config.roots.assets, 'Skills/personal');
   const policy = { version: 1,
-    skills: { config: [{ path: '@library/repo-practices/SKILL.md', enabled: true }] } };
+    skills: { config: [{ path: '@library/fixture-repo-review/SKILL.md', enabled: true }] } };
   const device = { version: 1, platform: 'linux', roots: { library: src }, allowedWorkspaces: [f.work], engines: {} };
   fs.mkdirSync(root, { mode: 0o700 });
   fs.mkdirSync(path.join(root, 'profiles'), { mode: 0o700 });
@@ -28,7 +28,7 @@ function fixture(t) {
   const deviceFile = privateFile('device.toml', encodeToml(device));
   const file = (id, data) => privateFile('profiles/' + id + '.toml', data);
   file('coding', '# Inherit from the shared baseline.\n');
-  file('reading', '[[skills.config]]\npath="@library/repo-practices/SKILL.md"\nenabled=false\n');
+  file('reading', '[[skills.config]]\npath="@library/fixture-repo-review/SKILL.md"\nenabled=false\n');
   const env = { ...f.ambient('codex'), ACM_CONFIG_DIR: root };
   const invoke = (action, ...args) => spawnSync(process.execPath, [cli, action, ...(args.includes('--workspace') ? [] : ['--workspace', f.work]), '--engine', 'codex', ...args],
     { env, encoding: 'utf8', timeout: 6500 });
@@ -44,10 +44,10 @@ test('TOML comment, arrays, location, duplicate keys and explicit legacy diagnos
   assert.throws(() => readUserConfig(duplicate, 'device'), { code: 'CONFIG_DUPLICATE', message: /第 3 行/ });
   const broken = put(path.join(f.root, 'broken.toml'), 'x=3\nitems=[x]\n');
   assert.throws(() => readUserConfig(broken, 'policy'), { code: 'CONFIG_TOML', message: /第 2 行/ });
-  error(f.invoke('preview', '--project', 'mcbeam', '--device', path.join(f.root, 'old.json')), 'CONFIG_MIGRATION');
+  error(f.invoke('preview', '--project', 'demogame', '--device', path.join(f.root, 'old.json')), 'CONFIG_MIGRATION');
   f.file('missing-key', 'version=1\nroles=["reviewer"]\n');
   error(f.invoke('preview', '--acm-profile', 'missing-key'), 'ACM_PROFILE_SOURCE');
-  f.file('bad-id', 'version=1\nid="other"\nproject="mcbeam"\n');
+  f.file('bad-id', 'version=1\nid="other"\nproject="demogame"\n');
   error(f.invoke('preview', '--acm-profile', 'bad-id'), 'ACM_PROFILE_SOURCE');
   // Unselected malformed files cannot affect the shared-only launch.
   assert.equal(view(f.invoke('preview')).context.project, undefined);
@@ -65,13 +65,13 @@ test('same-workspace ACM switching, TOML copy without automatic permission, inde
   assert.equal(reading.native.skillConfig[0].origin, 'profiles/reading.toml');
   assert.equal(reading.native.skillConfig[0].action, 'session-disabled');
   assert.equal(view(f.invoke('preview', '--acm-profile', 'coding')).digest, coding.digest);
-  error(f.invoke('preview', '--acm-profile', 'reading', '--project', 'mcbeam'), 'ACM_PROFILE');
+  error(f.invoke('preview', '--acm-profile', 'reading', '--project', 'demogame'), 'ACM_PROFILE');
   error(f.invoke('preview', '--acm-profile', 'reading', '--role', 'developer'), 'INVALID');
   error(f.invoke('preview', '--acm-profile', 'absent'), 'ACM_PROFILE_SOURCE');
-  error(f.invoke('preview', '--acm-profile', 'reading', '--workspace', f.notebook), 'WORKSPACE_MISMATCH');
+  error(f.invoke('preview', '--acm-profile', 'reading', '--workspace', f.demonotes), 'WORKSPACE_MISMATCH');
   fs.copyFileSync(path.join(f.root, 'profiles/reading.toml'), path.join(f.root, 'profiles/copied.toml'));
   assert.equal(view(f.invoke('preview', '--acm-profile', 'copied')).native.skillConfig[0].action, 'session-disabled');
-  f.device.acmProfiles = { copied: [f.notebook] };
+  f.device.acmProfiles = { copied: [f.demonotes] };
   fs.writeFileSync(f.deviceFile, encodeToml(f.device));
   error(f.invoke('preview', '--acm-profile', 'copied'), 'ACM_PROFILE_WORKSPACE');
   put(path.join(f.codex, 'independent.config.toml'), 'model_reasoning_effort="low"\n');
@@ -93,7 +93,7 @@ test('same-workspace ACM switching, TOML copy without automatic permission, inde
 });
 
 test('native TOML path layering deduplicates canonical sources and does not relax either engine metadata', linux, t => {
-  const f = fixture(t), original = path.join(f.src, 'repo-practices', 'SKILL.md');
+  const f = fixture(t), original = path.join(f.src, 'fixture-repo-review', 'SKILL.md');
   // The same source by absolute path and ACM root-relative path is one entry across layers.
   f.file('reading', `[[skills.config]]\npath=${JSON.stringify(original)}\nenabled=false\n`);
   assert.equal(view(f.invoke('preview', '--acm-profile', 'reading')).native.skillConfig.length, 1);
@@ -107,7 +107,7 @@ test('native TOML path layering deduplicates canonical sources and does not rela
   assert.equal(view(f.invoke('preview')).native.skillConfig[0].claudeCode['user-invocable'], false);
   fs.writeFileSync(original, body.replace('---\nname:', '---\ndisable-model-invocation: true\nname:'));
   assert.match(JSON.parse(f.invoke('preview').stdout).issues.join(), /限制缺失/);
-  const sidecar = put(path.join(f.src, 'repo-practices', 'agents/openai.yaml'), 'policy:\n  allow_implicit_invocation: false\n');
+  const sidecar = put(path.join(f.src, 'fixture-repo-review', 'agents/openai.yaml'), 'policy:\n  allow_implicit_invocation: false\n');
   assert.equal(view(f.invoke('preview')).native.skillConfig[0].codex.allowImplicitInvocation, false);
   fs.writeFileSync(sidecar, 'policy:\n  allow_implicit_invocation: true\n');
   assert.match(JSON.parse(f.invoke('preview').stdout).issues.join(), /不一致/);
@@ -125,7 +125,7 @@ test('relative skills.config is anchored at the shared config, not cwd or profil
   const plan = view(f.invoke('preview', '--acm-profile', 'reading'));
   assert.deepEqual(plan.native.skillConfig.map(({ id, origin, enabled }) => [id, origin, enabled]), [['copy-fixture', 'profiles/reading.toml', false]]);
   fs.symlinkSync(f.src, path.join(f.root, 'redirect'), 'dir');
-  f.policy.skills.config = [{ path: 'redirect/repo-practices/SKILL.md', enabled: true }];
+  f.policy.skills.config = [{ path: 'redirect/fixture-repo-review/SKILL.md', enabled: true }];
   fs.writeFileSync(f.configFile, encodeToml(f.policy));
   error(f.invoke('preview'), 'SKILL_CONFIG');
 });

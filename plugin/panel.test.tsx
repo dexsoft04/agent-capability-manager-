@@ -8,10 +8,10 @@ void test('panel previews the chosen role and offers a working stop control', as
     'acm.inspect': (input: any) => {
       requests.push(input)
       const base = { launchEnabled: host.data().settings.launchEnabled, registry: [], hooks: [], instructions: [],
-        projects: ['mcbeam'], roles: ['default', 'reviewer'], workspaceId: 'fixture',
+        projects: ['demogame'], roles: ['default', 'reviewer'], workspaceId: 'fixture',
         acmProfiles: [{ id: 'review-env', roles: ['reviewer'], defaultRole: 'reviewer' }] }
       if (input.action === 'registry') return base
-      return { ...base, view: { context: input, items: [{ id: 'gameplay-e2e-testing', mode: 'explicit', origin: 'project' }],
+      return { ...base, view: { context: input, items: [{ id: 'fixture-game-check', mode: 'explicit', origin: 'project' }],
         digest: 'fixture', issues: [], limitations: [], pollution: [], hooks: [], instructions: [] } }
     },
   } })
@@ -21,7 +21,7 @@ void test('panel previews the chosen role and offers a working stop control', as
     await view.select({ label: '任务角色' }, 'reviewer')
     await view.press({ text: '预览' })
     assert.equal(requests.at(-1)?.role, 'reviewer')
-    assert.ok(view.find({ text: 'gameplay-e2e-testing · 显式 · project' }))
+    assert.ok(view.find({ text: 'fixture-game-check · 显式 · project' }))
     await view.select({ label: '引擎' }, 'codex')
     await view.select({ label: 'ACM Profile（仅新启动）' }, 'review-env')
     await view.press({ text: '预览' })

@@ -107,7 +107,7 @@ function exportSample(f) {
   a.run('apply', '--source', f.alpha, '--assets', f.assets);
   a.run('apply', '--source', f.beta);
   const result = a.run('export', '--output', f.archive);
-  assert.deepEqual(result, { status: 'exported', profiles: ['alpha', 'beta'], skills: ['shared'], files: 6 });
+  assert.deepEqual(result, { status: 'exported', envs: ['alpha', 'beta'], profiles: ['alpha', 'beta'], skills: ['shared'], files: 6 });
   return a;
 }
 

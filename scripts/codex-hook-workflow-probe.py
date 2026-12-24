@@ -340,9 +340,9 @@ def main():
             if lane == 'json':
                 # A named TOML layer does not replace root hooks.json. No trust
                 # is granted in this observation-only TUI invocation.
-                (state / 'notebook-fixture.config.toml').write_text(
+                (state / 'demonotes-fixture.config.toml').write_text(
                     f'[[hooks.SessionStart]]\n[[hooks.SessionStart.hooks]]\ntype="command"\ncommand={json.dumps(command + " extra")}\n')
-                layered = pexpect.spawn(cmd[0], [*cmd[1:], '--profile', 'notebook-fixture', '--no-daemon', '--no-alt-screen'],
+                layered = pexpect.spawn(cmd[0], [*cmd[1:], '--profile', 'demonotes-fixture', '--no-daemon', '--no-alt-screen'],
                                         cwd=str(cwd), env=env, encoding='utf-8', timeout=8, dimensions=(32, 115))
                 try:
                     layered.expect_exact('3 hooks are new or changed')

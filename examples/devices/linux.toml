@@ -7,8 +7,8 @@ id = "demo"
 assets = "/tmp/acm-fixture-linux/assets"
 
 [workspaces]
-mcbeam = ["/tmp/acm-fixture-linux/microbeam"]
-notebook = ["/tmp/acm-fixture-linux/notebook"]
+demogame = ["/tmp/acm-fixture-linux/demogame"]
+demonotes = ["/tmp/acm-fixture-linux/demonotes"]
 film = ["/tmp/acm-fixture-linux/film"]
 
 [engines]
@@ -16,10 +16,10 @@ film = ["/tmp/acm-fixture-linux/film"]
 [orca]
 
 [orca.example-workspace-id]
-workspace = "/tmp/acm-fixture-linux/microbeam"
-project = "mcbeam"
+workspace = "/tmp/acm-fixture-linux/demogame"
+project = "demogame"
 engines = ["codex", "pi"]
 role = "reviewer"
 
 [aliases]
-mcbeam-main = "/tmp/acm-fixture-linux/microbeam"
+demogame-main = "/tmp/acm-fixture-linux/demogame"

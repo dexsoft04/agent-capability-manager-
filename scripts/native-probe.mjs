@@ -78,8 +78,8 @@ try {
   const get = (rows, name) => rows.find(([n]) => n === name);
   const baseline = await listCodex(cxOptions);
   assert.equal(get(baseline, 'native-codex-disabled')[2], false);
-  assert.equal(get(baseline, 'gameplay-e2e-testing')[2], true);
-  assert.equal(get(baseline, 'notebook-review')[2], true);
+  assert.equal(get(baseline, 'fixture-game-check')[2], true);
+  assert.equal(get(baseline, 'fixture-notes-review')[2], true);
   assert.ok(baseline.some((s) => s[0].endsWith('plugin-native') && s[3].includes('/plugins/cache/')));
   assert.ok(baseline.some((s) => s[0] === 'project-native' && s[1] === 'repo'));
   assert.ok(baseline.some((s) => s[1] === 'system'));
@@ -88,7 +88,7 @@ try {
   const before = snapshot(nativeFiles);
   const review = projection('codex', 'reviewer');
   const dev = projection('codex', 'developer');
-  const note = projection('codex', 'reviewer', 'notebook');
+  const note = projection('codex', 'reviewer', 'demonotes');
   const throughAppServer = ({ args }) => {
     assert.ok(!args.includes('-p') && !args.includes('--profile'));
     return args.filter((flag) => flag !== '--no-daemon');
@@ -107,12 +107,12 @@ try {
   assert.deepEqual(originalControls, { approval: 'on-request', sandbox: 'workspace-write', hooks: true });
   assert.deepEqual(await controls(review.options, throughAppServer(review)), originalControls);
   const unchanged = (rows, except) => rows.filter(([n]) => !except.includes(n)).sort();
-  for (const [rows, hidden] of [[cvReview, ['notebook-review']], [cvDev, ['notebook-review', 'gameplay-e2e-testing']]]) {
+  for (const [rows, hidden] of [[cvReview, ['fixture-notes-review']], [cvDev, ['fixture-notes-review', 'fixture-game-check']]]) {
     assert.deepEqual(unchanged(rows, hidden), unchanged(baseline, hidden));
     for (const id of hidden) assert.equal(get(rows, id)[2], false);
   }
   const render = ({ args, options }) => command(codex, [...args.filter((a) => a !== '--no-daemon'), 'debug', 'prompt-input', 'SYNTHETIC_INPUT_ONLY'], options);
-  for (const [row, mark, roleMark] of [[review, 'MICROBEAM', 'Review role'], [dev, 'MICROBEAM', 'Development role'], [note, 'NOTEBOOK', 'Review role']]) {
+  for (const [row, mark, roleMark] of [[review, 'DEMOGAME', 'Review role'], [dev, 'DEMOGAME', 'Development role'], [note, 'DEMONOTES', 'Review role']]) {
     const text = render(row);
     assert.match(text, new RegExp(`NATIVE_PROJECT_${mark}`));
     assert.match(text, /NATIVE_CODEX_USER/);
@@ -120,8 +120,8 @@ try {
   }
   for (const p of [dev, review, note]) store.rollback(p.session.id);
   assert.deepEqual((await listCodex(cxOptions)).sort(), baseline.sort());
-  const codexCollision = put(path.join(f.work, '.agents/skills/collision/SKILL.md'), '---\nname: gameplay-e2e-testing\ndescription: Synthetic same-name source.\n---\n');
-  assert.ok((await listCodex(cxOptions)).some((x) => x[0] === 'gameplay-e2e-testing' && x[3] === codexCollision));
+  const codexCollision = put(path.join(f.work, '.agents/skills/collision/SKILL.md'), '---\nname: fixture-game-check\ndescription: Synthetic same-name source.\n---\n');
+  assert.ok((await listCodex(cxOptions)).some((x) => x[0] === 'fixture-game-check' && x[3] === codexCollision));
   assert.match(planOf('codex').view.issues.join(), /同名来源不明/);
   fs.renameSync(path.dirname(codexCollision), path.join(f.temp, 'codex-negative'));
   console.log(JSON.stringify({ engine: 'codex', version: codex.version, system: baseline.filter((s) => s[1] === 'system').length,
@@ -133,11 +133,11 @@ try {
   const getPi = async (options, args = []) => (await piCommands(options, args)).filter((x) => x.source === 'skill').map((x) => x.name).sort();
   const piBaseline = await getPi(piBase);
   assert.deepEqual(piBaseline, ['skill:native-pi-explicit', 'skill:native-pi-keep', 'skill:pi-global', 'skill:project-native']);
-  const pr = projection('pi', 'reviewer'), pd = projection('pi', 'developer'), pn = projection('pi', 'reviewer', 'notebook');
+  const pr = projection('pi', 'reviewer'), pd = projection('pi', 'developer'), pn = projection('pi', 'reviewer', 'demonotes');
   const [pReview, pDev, pNote] = await Promise.all([pr, pd, pn].map((p) => getPi(p.options, p.args)));
-  assert.deepEqual(pReview, [...piBaseline, 'skill:gameplay-e2e-testing', 'skill:repo-practices'].sort());
-  assert.deepEqual(pDev, [...piBaseline, 'skill:repo-practices'].sort());
-  assert.deepEqual(pNote, [...piBaseline.filter((name) => name !== 'skill:project-native'), 'skill:notebook-review', 'skill:repo-practices'].sort());
+  assert.deepEqual(pReview, [...piBaseline, 'skill:fixture-game-check', 'skill:fixture-repo-review'].sort());
+  assert.deepEqual(pDev, [...piBaseline, 'skill:fixture-repo-review'].sort());
+  assert.deepEqual(pNote, [...piBaseline.filter((name) => name !== 'skill:project-native'), 'skill:fixture-notes-review', 'skill:fixture-repo-review'].sort());
   const sdk = command({ file: process.execPath, prefix: [] }, ['--input-type=module', '-e', `
     const lib = await import(process.argv[1]);
     const { readFileSync } = await import('node:fs');
@@ -153,14 +153,14 @@ try {
       context:loader.getAgentsFiles().agentsFiles.map(s=>readFileSync(s.path,'utf8').trim()), append:loader.getAppendSystemPrompt() }));`,
   pathToFileURL(process.env.ACM_PI_SDK).href, JSON.stringify(pr.args)], pr.options);
   const observed = JSON.parse(sdk);
-  assert.deepEqual(observed.explicit, ['gameplay-e2e-testing', 'native-pi-explicit']);
-  assert.deepEqual(observed.context, ['NATIVE_PI_CONTEXT', 'NATIVE_PROJECT_MICROBEAM']);
+  assert.deepEqual(observed.explicit, ['fixture-game-check', 'native-pi-explicit']);
+  assert.deepEqual(observed.context, ['NATIVE_PI_CONTEXT', 'NATIVE_PROJECT_DEMOGAME']);
   assert.match(observed.append[0], /NATIVE_PI_APPEND/);
   assert.match(observed.append[1], /Review role/);
   for (const p of [pr, pd, pn]) store.rollback(p.session.id);
   assert.deepEqual(await getPi(piBase), piBaseline);
-  const piCollision = put(path.join(f.work, '.agents/skills/collision/SKILL.md'), '---\nname: gameplay-e2e-testing\ndescription: Synthetic same-name source.\n---\n');
-  assert.ok((await getPi(piBase)).includes('skill:gameplay-e2e-testing'));
+  const piCollision = put(path.join(f.work, '.agents/skills/collision/SKILL.md'), '---\nname: fixture-game-check\ndescription: Synthetic same-name source.\n---\n');
+  assert.ok((await getPi(piBase)).includes('skill:fixture-game-check'));
   assert.match(planOf('pi').view.issues.join(), /同名/);
   fs.renameSync(path.dirname(piCollision), path.join(f.temp, 'pi-negative'));
   const extSkill = put(path.join(f.temp, 'extension-resource/SKILL.md'), '---\nname: pi-extension-skill\ndescription: Synthetic dynamic skill.\n---\nMarker.\n');
@@ -172,7 +172,7 @@ try {
   assert.deepEqual(withExtension, [...piBaseline, 'skill:pi-extension-skill'].sort());
   assert.match(planOf('pi').view.issues.join(), /可能动态贡献技能/);
   const guidanceOnly = { ...f.policy, registry: {}, defaults: {}, platforms: {},
-    projects: { mcbeam: {}, notebook: {}, film: {} }, workspaceSkills: {}, roleSkills: {}, hooks: {} };
+    projects: { demogame: {}, demonotes: {}, film: {} }, workspaceSkills: {}, roleSkills: {}, hooks: {} };
   const guidance = prepare(guidanceOnly, f.device, f.context('pi'), { ambient: f.ambient('pi') });
   assert.deepEqual(guidance.view.issues, []);
   const gs = store.apply(guidance);
@@ -193,9 +193,9 @@ try {
   const named = put(path.join(f.codex, 'alternate.config.toml'), `developer_instructions = "NATIVE_OPTION_GUIDANCE"\n[[skills.config]]\npath = ${JSON.stringify(extra)}\nenabled = false\n`);
   const optionBefore = snapshot([named]);
   // Explicit-only skills need not be in the implicit prompt index; use an automatic skill for this assertion.
-  put(path.join(f.home, '.agents/skills/gameplay-e2e-testing/agents/openai.yaml'), 'policy:\n  allow_implicit_invocation: true\n');
+  put(path.join(f.home, '.agents/skills/fixture-game-check/agents/openai.yaml'), 'policy:\n  allow_implicit_invocation: true\n');
   const baselineNamed = render({ args: ['-p', 'alternate'], options: cxOptions });
-  const optionPolicy = { ...f.policy, instructions: {}, workspaceSkills: { 'mcbeam-main': { 'gameplay-e2e-testing': 'universal' } } };
+  const optionPolicy = { ...f.policy, instructions: {}, workspaceSkills: { 'demogame-main': { 'fixture-game-check': 'universal' } } };
   const optionDevice = { ...f.device, instructionApprovals: {} };
   const ctx = { ...f.context('codex', 'developer'), codexProfile: 'alternate' };
   const optionPlan = prepare(optionPolicy, optionDevice, ctx, { ambient: f.ambient('codex') });
@@ -206,12 +206,12 @@ try {
   assert.deepEqual(argv.slice(0, 3), ['--no-daemon', '--profile', 'alternate']);
   for (const text of [baselineNamed, render({ args: argv, options: cxOptions })]) {
     assert.match(text, /NATIVE_OPTION_GUIDANCE/);
-    assert.match(text, /NATIVE_PROJECT_MICROBEAM/);
+    assert.match(text, /NATIVE_PROJECT_DEMOGAME/);
     assert.doesNotMatch(text, /native-option-disabled|native-codex-disabled/);
   }
   assert.doesNotMatch(render({ args: [], options: cxOptions }), /NATIVE_OPTION_GUIDANCE/);
-  assert.match(baselineNamed, /gameplay-e2e-testing/);
-  assert.doesNotMatch(render({ args: argv, options: cxOptions }), /gameplay-e2e-testing/);
+  assert.match(baselineNamed, /fixture-game-check/);
+  assert.doesNotMatch(render({ args: argv, options: cxOptions }), /fixture-game-check/);
   store.rollback(os.id);
   assert.deepEqual(snapshot([named]), optionBefore);
   assert.equal(planOf('codex', 'developer').view.native.developerInstructions, 'acm-selected');

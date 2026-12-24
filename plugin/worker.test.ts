@@ -20,16 +20,16 @@ async function scenario(fn: (f: any) => Promise<void>, { enabled = true, hostId 
         else console.log(JSON.stringify({ argv: process.argv.slice(2), home: process.env.HOME, cwd: process.cwd() }));`)
       f.config.engines.codex = { executable: process.execPath, nodeEntry: stub }
     }
-    const workspace = f.workspaces.mcbeam[0]
-    f.config.orca.example = { workspace, project: 'mcbeam', engines: ['pi', 'dsh', 'codex'], role: 'reviewer' }
+    const workspace = f.workspaces.demogame[0]
+    f.config.orca.example = { workspace, project: 'demogame', engines: ['pi', 'dsh', 'codex'], role: 'reviewer' }
     if (native) {
       const stub = path.join(temp, 'version-stub.mjs')
       const root = path.join(temp, 'native-pi')
       fs.mkdirSync(root)
       fs.writeFileSync(stub, `console.log('1.10.0')`)
       f.config.engines.pi = { executable: process.execPath, nodeEntry: stub }
-      f.config.native = { mcbeam: { pi: { root } } }
-      fs.writeFileSync(f.policyPath, encodeToml({ version: 1, registry: {}, projects: { mcbeam: {}, notebook: {}, film: {} },
+      f.config.native = { demogame: { pi: { root } } }
+      fs.writeFileSync(f.policyPath, encodeToml({ version: 1, registry: {}, projects: { demogame: {}, demonotes: {}, film: {} },
         roles: ['reviewer'] }))
       // The narrowed synthetic policy does not register the demo's instruction approvals.
       delete f.config.instructionApprovals
@@ -104,7 +104,7 @@ void test('Orca-produced Codex argv and standalone CLI produce the same selectio
       const result = await fire({ agent: 'codex', command: profile ? `codex -p ${profile}` : 'codex' })
       assert.equal(result.kind, 'continue')
       const integrated = spawnSync('/bin/sh', ['-c', result.event.command], opts)
-      const direct = spawnSync(process.execPath, [cli, '--policy', policyPath, '--device', devicePath, '--project', 'mcbeam',
+      const direct = spawnSync(process.execPath, [cli, '--policy', policyPath, '--device', devicePath, '--project', 'demogame',
         '--workspace', work, '--role', 'reviewer', '--', 'codex', ...(profile ? ['-p', profile] : [])], opts)
       assert.equal(integrated.status, 0, integrated.stderr)
       assert.equal(direct.status, 0, direct.stderr)
@@ -115,31 +115,33 @@ void test('Orca-produced Codex argv and standalone CLI produce the same selectio
   }, { codex: true })
 })
 
-void test('Orca accepts the same authorized TOML Profile and keeps native -p separate', async () => {
+void test('Orca accepts workspace-independent v2 envs and keeps native -p separate', async () => {
   if (process.platform !== 'linux' || process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP) return
   await scenario(async ({ child, row, fire, ambient, codex, policyPath, devicePath, config, work }) => {
     const folder = path.join(path.dirname(policyPath), 'profiles')
     fs.mkdirSync(folder, { mode: 0o700 })
     fs.writeFileSync(policyPath, 'version=2\n', { mode: 0o600 })
     fs.writeFileSync(path.join(folder, 'writing.toml'), '', { mode: 0o600 })
-    fs.copyFileSync(path.join(folder, 'writing.toml'), path.join(folder, 'denied.toml'))
+    fs.copyFileSync(path.join(folder, 'writing.toml'), path.join(folder, 'secondary.toml'))
     fs.writeFileSync(path.join(folder, 'broken.toml'), '[sets]\nbad=true\n')
-    const plain = { version: 1, platform: 'linux', allowedWorkspaces: [work], acmProfiles: { writing: [work], denied: [config.workspaces.notebook[0]] }, engines: config.engines,
+    const plain = { version: 1, platform: 'linux', allowedWorkspaces: [work], acmProfiles: { writing: [work], secondary: [config.workspaces.demonotes[0]] }, engines: config.engines,
       orca: { [row.id]: { workspace: work, acmProfile: 'writing', engines: ['codex'] } } }
     fs.writeFileSync(devicePath, encodeToml(plain))
     const mapped = await fire({ agent: 'codex', command: 'codex' })
-    assert.match(mapped.event.command, /'--profile' 'writing'.*'--' 'codex'/)
+    assert.match(mapped.event.command, /'--env' 'writing'.*'--' 'codex'/)
     assert.doesNotMatch(mapped.event.command, /--bot|--project/)
-    fs.writeFileSync(devicePath, encodeToml({ ...plain, orca: { [row.id]: { workspace: work, acmProfile: 'denied', engines: ['codex'] } } }))
+    fs.writeFileSync(devicePath, encodeToml({ ...plain, orca: { [row.id]: { workspace: work, acmProfile: 'secondary', engines: ['codex'] } } }))
+    assert.match((await fire({ agent: 'codex', command: 'codex' })).event.command, /'--env' 'secondary'/)
+    fs.writeFileSync(devicePath, encodeToml({ ...plain, orca: { [row.id]: { workspace: work, acmProfile: 'missing', engines: ['codex'] } } }))
     assert.equal((await fire({ agent: 'codex', command: 'codex' })).kind, 'deny')
     fs.writeFileSync(devicePath, encodeToml(plain))
     put(path.join(codex, 'independent.config.toml'), 'model_reasoning_effort="low"\n')
     const registry = await child.request('acm.inspect', { action: 'registry' }) as any
     assert.equal(registry.workspaceId, row.id)
-    assert.deepEqual(registry.acmProfiles.map((p: any) => p.id), ['writing'])
+    assert.deepEqual(registry.acmProfiles.map((p: any) => p.id), ['secondary', 'writing'])
     assert.deepEqual(registry.profileErrors, [{ file: 'broken.toml', code: 'ASSEMBLY_CONFIG' }])
-    const denied = await child.request('acm.inspect', { action: 'preview', engine: 'codex', acmProfile: 'denied' }) as any
-    assert.match(denied.error, /未获准/)
+    const denied = await child.request('acm.inspect', { action: 'preview', engine: 'codex', acmProfile: 'missing' }) as any
+    assert.match(denied.error, /不存在/)
     const former = { HOME: process.env.HOME, CODEX_HOME: process.env.CODEX_HOME }
     const env = ambient('codex')
     const tempSpec = [policyPath, devicePath] as const
@@ -154,16 +156,16 @@ void test('Orca accepts the same authorized TOML Profile and keeps native -p sep
       for (const [key, value] of Object.entries(former)) if (value === undefined) delete process.env[key]; else process.env[key] = value
     }
     assert.ok(panel.localCommand, JSON.stringify(panel.error || panel.view?.issues))
-    assert.match(panel.localCommand, /'--profile' 'writing'.*'--' 'codex' '-p' 'independent'/)
+    assert.match(panel.localCommand, /'--env' 'writing'.*'--' 'codex' '-p' 'independent'/)
     assert.doesNotMatch(panel.localCommand, /'--project'/)
     assert.ok(shared.localCommand, JSON.stringify(shared.error || shared.view?.issues))
-    assert.doesNotMatch(shared.localCommand, /'--profile'/)
+    assert.doesNotMatch(shared.localCommand, /'--env'/)
     assert.equal(shared.view.context.acmProfile, undefined)
     assert.notEqual(shared.view.digest, panel.view.digest)
     assert.equal(mappedPanel.view.digest, panel.view.digest)
     const cli = fileURLToPath(new URL('../bin/acm.mjs', import.meta.url))
     const direct = spawnSync(process.execPath, [cli, 'preview', '--policy', tempSpec[0], '--device', tempSpec[1],
-      '--acm-profile', 'writing', '--engine', 'codex', '--workspace', work, '-p', 'independent'],
+      '--env', 'writing', '--engine', 'codex', '--workspace', work, '-p', 'independent'],
     { env, encoding: 'utf8', timeout: 6000 })
     assert.equal(direct.status, 0, direct.stderr || direct.stdout)
     assert.equal(panel.view.digest, JSON.parse(direct.stdout).digest)
@@ -177,7 +179,7 @@ void test('Codex when disabled never rewrites a user-selected profile', () => sc
 
 void test('registered ID with path drift refuses; WSL-shaped workspaces remain untouched', () => scenario(async ({ host, row, workspaces, event, fire }) => {
   if (process.platform === 'win32' || process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP) return
-  host.respond('workspace.list', { workspaces: [{ ...row, path: workspaces.notebook[0] }], truncated: false })
+  host.respond('workspace.list', { workspaces: [{ ...row, path: workspaces.demonotes[0] }], truncated: false })
   assert.equal((await fire()).kind, 'deny')
   host.respond('workspace.list', { workspaces: [{ ...row, path: '//wsl.localhost/Ubuntu/work' }], truncated: false })
   assert.deepEqual(await fire(), { kind: 'continue', event })
@@ -185,7 +187,7 @@ void test('registered ID with path drift refuses; WSL-shaped workspaces remain u
 
 void test('actual worker request returns registry, binding and role-specific preview', () => scenario(async ({ child }) => {
   const registry = await child.request('acm.inspect', { action: 'registry' }) as any
-  assert.ok(registry.registry.some((skill: any) => skill.id === 'gameplay-e2e-testing'))
+  assert.ok(registry.registry.some((skill: any) => skill.id === 'fixture-game-check'))
   assert.equal(registry.binding.role, 'reviewer')
   const plan = await child.request('acm.inspect', { action: 'preview', engine: 'pi' }) as any
   assert.equal(plan.view.context.role, 'reviewer')

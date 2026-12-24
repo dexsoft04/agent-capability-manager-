@@ -78,7 +78,10 @@ test('the native Linux entries preserve cwd and argv and report unmapped selecti
     const named = invoke('--env', 'custom', '--', engine, ...args);
     assert.equal(named.status, 0, named.stderr);
     assert.deepEqual(JSON.parse(named.stdout), [cwd, home, args]);
-    assert.match(named.stderr, /capabilities: mcp\./);
+    assert.equal(named.stderr, '');
+    const namedPreview = invoke('preview', '--engine', engine, '--env', 'custom', '--json');
+    assert.equal(namedPreview.status, 0, namedPreview.stderr);
+    assert.deepEqual(JSON.parse(namedPreview.stdout).mcp.map(({ id }) => id), ['selected-mcp']);
     const hookPreview = invoke('preview', '--engine', engine, '--env', 'native-hook');
     assert.equal(hookPreview.status, 0, hookPreview.stderr || hookPreview.stdout);
     const nativeHookView = JSON.parse(hookPreview.stdout);
@@ -141,7 +144,7 @@ test('the native Linux entries preserve cwd and argv and report unmapped selecti
       const reusedGuide = invoke('--env', 'guide', '--', engine, ...args);
       assert.equal(reusedGuide.status, 0, reusedGuide.stderr);
       assert.deepEqual(JSON.parse(reusedGuide.stdout), [cwd, home, args]);
-      assert.match(reusedGuide.stderr, /effective loading unverified/);
+      assert.equal(reusedGuide.stderr, '');
       const stub = path.join(root, 'claude.mjs');
       const oldSource = fs.readFileSync(stub, 'utf8');
       fs.writeFileSync(stub, oldSource.replace('2.1.356', '2.1.357'));

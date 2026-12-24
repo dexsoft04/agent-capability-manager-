@@ -43,7 +43,7 @@ const repoSkill = (cwd) => {
   fs.writeFileSync(path.join(local, 'SKILL.md'), '---\nname: unmanaged-fixture\ndescription: Synthetic discovery marker.\n---\n\nMarker only.\n');
   return path.join(cwd, '.agents');
 };
-const managed = ['gameplay-e2e-testing', 'repo-practices'];
+const managed = ['fixture-game-check', 'fixture-repo-review'];
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'acm-offline-suite-'));
 const store = new SessionStore(root);
 let passed = 0, failed = 0;
@@ -55,14 +55,14 @@ try {
   const ambient = { PATH: process.env.PATH, HOME: home, USERPROFILE: home };
   if (process.env.ACM_PI_ENTRY) device.engines.pi = { executable: process.execPath, nodeEntry: process.env.ACM_PI_ENTRY };
   const policy = readUserConfig(fixture.policyPath, 'policy');
-  const cwd = fixture.workspaces.mcbeam[0];
+  const cwd = fixture.workspaces.demogame[0];
   // Codex always uses its ordinary preserving entry; see native-probe.mjs for its offline contract.
   for (const engine of ['pi', 'claude', 'dsh']) {
     let session;
     try {
       const spec = probeVersion(device, engine, { ambient, temp: root });
       assert.equal(spec.compatible, true, 'engine version has no verified contract');
-      const context = { project: 'mcbeam', engine, role: 'reviewer', workspace: cwd };
+      const context = { project: 'demogame', engine, role: 'reviewer', workspace: cwd };
       const plan = prepare(policy, device, context, { home, ambient });
       session = store.apply(plan);
       const env = engineEnvironment(session.directory, engine, { ambient });
@@ -93,7 +93,7 @@ try {
                 console.log(JSON.stringify({skills:skills.map(s=>[s.name,s.disableModelInvocation ?? false]), native:agentsFiles.map(x=>x.path)}));`,
               pathToFileURL(process.env.ACM_PI_SDK).href, JSON.stringify(managed.map((s) => path.join(session.directory, 'bundle/skills', s)))], options);
               const observed = JSON.parse(fromSdk);
-              assert.deepEqual(observed.skills.sort(), [['gameplay-e2e-testing', true], ['repo-practices', false]]);
+              assert.deepEqual(observed.skills.sort(), [['fixture-game-check', true], ['fixture-repo-review', false]]);
               assert.deepEqual(observed.native, [path.join(env.PI_CODING_AGENT_DIR, 'AGENTS.md'), path.join(cwd, 'AGENTS.md')]);
               evidence.push('SDK resource loader: explicit flag true; isolated role AGENTS.md followed by native project AGENTS.md');
             } finally { fs.rmSync(path.join(cwd, 'AGENTS.md')); }
@@ -127,7 +127,7 @@ try {
             try {const r=await p.list({cwd:process.cwd()});
               console.log(JSON.stringify((r.candidates??r).map(x=>[x.name,x.invocation.modelInvocable,x.invocation.userInvocable])));
             } finally {await p.dispose();}`, pathToFileURL(dist).href], options);
-          assert.deepEqual(JSON.parse(details).sort(), [['gameplay-e2e-testing', false, true], ['repo-practices', true, true]]);
+          assert.deepEqual(JSON.parse(details).sort(), [['fixture-game-check', false, true], ['fixture-repo-review', true, true]]);
         } finally { fs.rmSync(unmanaged, { recursive: true }); }
         evidence = ['headless launcher --dump-config: isolated filesystem provider, upstream provider disabled', 'installed filesystem provider: exact names, explicit-only user visibility, unmanaged project omitted', 'native AGENTS.md target and profile row present, no model'];
       }

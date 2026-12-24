@@ -111,7 +111,7 @@ function availability(references, read, checkExecutable = true) {
 
 function checkProfile(dir, name) {
   const profile = capture(dir, 'profile', name);
-  fail(profile, `Unknown local profile: ${name}.`, 'PORTABLE_CONFIG');
+  fail(profile, `Unknown local ACM env: ${name}.`, 'PORTABLE_CONFIG');
   const common = commonSnapshot(dir, false).layer;
   const layer = profileLayer(profile, name, false).layer;
   const selection = required(common, layer);
@@ -126,7 +126,7 @@ function checkProfile(dir, name) {
 
 function describe(dir, opts) {
   const profile = capture(dir, 'profile', opts.name);
-  fail(profile, `Unknown local profile: ${opts.name}.`, 'PORTABLE_CONFIG');
+  fail(profile, `Unknown local ACM env: ${opts.name}.`, 'PORTABLE_CONFIG');
   const { layer, description } = profileLayer(profile, opts.name, false);
   const common = commonSnapshot(dir, false).layer, merged = mergeAssembly(common, layer);
   const variables = launchDeclarations({ ...common, acmProfiles: { [opts.name]: layer } }, opts.name);

@@ -4,97 +4,97 @@ roles = ["developer", "reviewer"]
 
 [registry]
 
-[registry.gameplay-e2e-testing]
-description = "Select the existing gameplay E2E evidence workflow."
-projects = ["mcbeam"]
+[registry.fixture-game-check]
+description = "Demonstrate a project-scoped test Skill."
+projects = ["demogame"]
 engines = ["codex"]
 
-[registry.gameplay-e2e-testing.source]
+[registry.fixture-game-check.source]
 root = "gameplay-skill"
-path = "gameplay-e2e-testing"
+path = "fixture-game-check"
 kind = "legacy"
 
-[registry.project-plan-tracker]
-description = "Select the existing engineering plan workflow."
-projects = ["mcbeam", "zigo2048", "izhangxin"]
+[registry.fixture-plan-review]
+description = "Demonstrate a common planning Skill."
+projects = ["demogame", "demoweb", "demoservice"]
 engines = ["codex"]
 
-[registry.project-plan-tracker.source]
+[registry.fixture-plan-review.source]
 root = "plan-skill"
-path = "project-plan-tracker"
+path = "fixture-plan-review"
 kind = "legacy"
 
-[registry.backend-plan-reviewer]
-description = "Review backend plans against repository evidence."
-projects = ["mcbeam", "zigo2048", "izhangxin"]
+[registry.fixture-backend-review]
+description = "Demonstrate a reviewer-specific Skill."
+projects = ["demogame", "demoweb", "demoservice"]
 engines = ["codex"]
 
-[registry.backend-plan-reviewer.source]
+[registry.fixture-backend-review.source]
 root = "review-skill"
-path = "backend-plan-reviewer"
+path = "fixture-backend-review"
 kind = "legacy"
 
 [projects]
 
-[projects.mcbeam]
-gameplay-e2e-testing = "universal"
-project-plan-tracker = "universal"
+[projects.demogame]
+fixture-game-check = "universal"
+fixture-plan-review = "universal"
 
-[projects.zigo2048]
-project-plan-tracker = "universal"
+[projects.demoweb]
+fixture-plan-review = "universal"
 
-[projects.izhangxin]
-project-plan-tracker = "universal"
+[projects.demoservice]
+fixture-plan-review = "universal"
 
 [roleSkills]
 
 [roleSkills.reviewer]
-backend-plan-reviewer = "universal"
+fixture-backend-review = "universal"
 
 [instructions]
 
-[instructions.mcbeam-platform]
+[instructions.demogame-platform]
 requiresNative = true
 slot = "platform-guidance"
 
-[instructions.mcbeam-platform.source]
+[instructions.demogame-platform.source]
 root = "guidance"
-path = "mcbeam.md"
+path = "demogame.md"
 kind = "personal"
 
-[instructions.mcbeam-platform.when]
-project = "mcbeam"
+[instructions.demogame-platform.when]
+project = "demogame"
 engine = "codex"
 
-[instructions.zigo2048-platform]
+[instructions.demoweb-platform]
 requiresNative = true
 slot = "platform-guidance"
 
-[instructions.zigo2048-platform.source]
+[instructions.demoweb-platform.source]
 root = "guidance"
-path = "zigo2048.md"
+path = "demoweb.md"
 kind = "personal"
 
-[instructions.zigo2048-platform.when]
-project = "zigo2048"
+[instructions.demoweb-platform.when]
+project = "demoweb"
 engine = "codex"
 
-[instructions.izhangxin-platform]
+[instructions.demoservice-platform]
 requiresNative = true
 slot = "platform-guidance"
 
-[instructions.izhangxin-platform.source]
+[instructions.demoservice-platform.source]
 root = "guidance"
-path = "izhangxin.md"
+path = "demoservice.md"
 kind = "personal"
 
-[instructions.izhangxin-platform.when]
-project = "izhangxin"
+[instructions.demoservice-platform.when]
+project = "demoservice"
 engine = "codex"
 
 [tools]
 
-[tools.cls-mcp-server]
+[tools.fixture-mcp-server]
 kind = "native-mcp"
-project = "izhangxin"
+project = "demoservice"
 required = true

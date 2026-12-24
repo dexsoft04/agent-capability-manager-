@@ -1,5 +1,5 @@
 # Copy to a different filename to declare another environment. Device approval is separate.
 version = 1
-project = "izhangxin"
+project = "demodev"
 roles = ["default", "developer", "reviewer"]
 defaultRole = "default"

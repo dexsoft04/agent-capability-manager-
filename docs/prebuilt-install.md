@@ -92,17 +92,24 @@ Win10 已有 r2/r3 入口的设备，正式验收和维护授权齐备后可从�
 
 `acm --help` 可检查入口。Agent 的版本命令只检查原生可执行文件启动，完整会话还依赖对应平台的适配能力。各平台实测范围见仓库的 [安装验收](../releases/prebuilt/README.md)。
 
-## 更新与回退
+## 安装更新回退与清理
 
-保留已审的压缩包。任何时候都可解开同平台包来运行安装器。运行新包的安装命令会将该提交存为独立目录，并原子切换后续启动指向。更新输出的 `previous` 是切换前的完整提交号。运行中的程序无需退出。安装器只使用表中的专用用户目录，用户登录、全局 PATH、原生 Agent 和 ACM 配置按原入口管理。
+在所选包的解包目录运行命令。`PROGRAM_ROOT` 是上表入口的 `bin` 目录的上一级。安装器以普通用户身份运行。回退只切换 `current`，运行中的程序可继续读取旧版。取下载包时可核对[对应源提交和平台实测范围](../releases/prebuilt/README.md)。Linux 已实测程序安装与启动；Win10 已有早期包实测，当前包待复验；macOS 仅有构建验证。以下帮助、收据字段和 `uninstall` 需要包含相应功能的新包。
 
-| 操作 | Linux / macOS，进入对应包解包目录 | Windows，在对应包解包目录的 PowerShell |
-| --- | --- | --- |
-| 查看活动版及已装提交 | `./install.sh status` | `.\install.cmd status` |
-| 切回保留的旧版 | `./install.sh rollback FULL_REVISION` | `.\install.cmd rollback FULL_REVISION` |
-| 撤销首次安装的启用状态 | `./install.sh deactivate` | `.\install.cmd deactivate` |
+| 操作 | Linux / macOS | Windows PowerShell | 持久路径变更 |
+| --- | --- | --- | --- |
+| 安装 | `./install.sh install` | `.\install.cmd install` | 创建 `PROGRAM_ROOT`、`format`、`releases/<提交号>/`、`bin/`、入口与 `current`；按需创建用户级父目录。 |
+| 更新 | 用新包运行 `./install.sh update` | 用新包运行 `.\install.cmd update` | 加入新的 `releases/<提交号>/` 并切换 `current`。 |
+| 回退 | `./install.sh rollback FULL_REVISION` | `.\install.cmd rollback FULL_REVISION` | 将 `current` 切回已保留的程序提交。 |
+| 清理 | `./install.sh uninstall` | `.\install.cmd uninstall` | 列出并移除 `PROGRAM_ROOT` 下的入口、程序版本和安装器状态，之后移除根本身。共享的用户级父目录保留。 |
+| 查状态 | `./install.sh status` | `.\install.cmd status` | 只读。 |
+| 停用 | `./install.sh deactivate` | `.\install.cmd deactivate` | 移除 `current`，保留版本与入口，供后续启用。 |
 
-把 `FULL_REVISION` 换成安装输出的完整 `previous` 值。切回后再运行同一条平台验证命令。如果首次安装的 `previous` 为 `null`，使用 `deactivate`，随后关闭为本包追加了 PATH 的终端即可。已落盘的版本保留在相同程序根，供之后恢复。若入口文件与新包冲突，安装器会保留现有入口并报错。
+把 `FULL_REVISION` 换成安装收据中完整的 `previous`。切回后再次验证对应平台的绝对路径入口。`uninstall`（兼容 `clean`、`cleanup`）按目录清点当前安装，发现非安装器拥有的文件或未知内容即报错并保留目录。Windows 如有运行中的 ACM 程序，可待退出后重试。清理后，可关闭临时加入过 PATH 的终端。
+
+`./install.sh --help --json`、`./install.sh status --help --json` 等命令返回与 ACM 相同的[帮助 schema](env-design.md#帮助输出与退出码)，Windows 以 `.\install.cmd` 调用。成功操作的 stdout 是 JSON 收据，字段 `action`、`active`、`previous`、`entry`、`releases`、`writtenPaths` 和 `removedPaths`。`previous` 在没有以前活动版本时为 `null`，状态查询省略该字段。路径数组包含该次操作写入或移除的持久文件和目录的绝对路径，状态查询和无变化操作返回空数组。`written` 和 `removed` 为兼容字段。退出 `0` 表示成功；退出 `2` 表示用法、运行时、程序文件验证或本机操作失败，stderr 的单行 JSON 提供 `error.code` 与 `error.message`，例如 `USAGE`、`INSTALL_RUNTIME`、`INSTALL_BLOCKED`。收据字段与代码在该版本内稳定，允许增补字段。
+
+ACM 配置及其引用资产、ACM 使用的原始目录（例如 `07_AI-Assets`）、可移植导入 ZIP 及校验摘要是唯一真源。程序目录、用户级程序入口、版本、状态和会话临时产物可从相应来源重建。程序目录只承载程序及其管理状态。已装配配置可从原始目录或导入包重建，由用户独立决定是否清理。安装器对程序的操作保留配置、原始目录、导入包、全局 PATH、原生 Agent 配置、登录和会话。
 
 ## 复现构建
 

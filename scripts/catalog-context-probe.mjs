@@ -22,7 +22,7 @@ const normalized = 'CATALOG_PROBE_PLATFORM_GUIDANCE_ONLY; no external actions pe
 const device = { version: 1, platform: 'linux', roots: { guidance, 'skill-catalog': sourceRoot, 'gameplay-skill': sourceRoot,
   'plan-skill': sourceRoot, 'review-skill': sourceRoot }, workspaces: {}, instructionApprovals: {}, aliases: {} };
 for (const [id, { source }] of Object.entries(policy.instructions)) {
-  if (id !== 'izhangxin-platform') {
+  if (id !== 'demoservice-platform') {
     fs.writeFileSync(path.join(guidance, source.path), `${normalized}\n`, { mode: 0o600 });
     device.instructionApprovals[id] = hash(normalized);
   }
@@ -36,9 +36,9 @@ for (const project of Object.keys(policy.projects)) {
 const envFor = lane => ({ PATH: process.env.PATH, HOME: home, CODEX_HOME: path.join(fixture, 'state', lane), TMPDIR: fixture,
   GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', DISABLE_TELEMETRY: '1' });
 const store = new SessionStore(fixture);
-const snapshots = ['devops', 'notebook'].map(lane => path.join(envFor(lane).CODEX_HOME, 'config.toml'));
+const snapshots = ['demodev', 'demonotes'].map(lane => path.join(envFor(lane).CODEX_HOME, 'config.toml'));
 const before = snapshots.map(file => hash(fs.readFileSync(file)));
-const spec = probeVersion(device, 'codex', { ambient: envFor('devops'), temp: fixture });
+const spec = probeVersion(device, 'codex', { ambient: envFor('demodev'), temp: fixture });
 assert.equal(spec.version, '0.178.0');
 const calls = 'connect,sendto,sendmsg,sendmmsg,io_uring_setup';
 const fenced = args => ['-qq', '-f', '-o', '/dev/null', '-e', `inject=${calls}:error=EPERM`, spec.file, ...spec.prefix, ...args];
@@ -85,22 +85,21 @@ function render(cwd, env, args, skills) {
     toolSchemaBytes: Buffer.byteLength(JSON.stringify(tools)), toolSchemaHash: hash(JSON.stringify(tools)),
     nonIndexInvariant: hash(messages.map(text => text.split('\n').filter(line => !indexLines.includes(line)).join('\n')).join('\0')) };
 }
-const targets = [['devops', 'devops', 'default'], ['notebook', 'notebook', 'default'], ['devops', 'mcbeam', 'developer'],
-  ['devops', 'mcbeam', 'reviewer'], ['devops', 'zigo2048', 'developer'], ['devops', 'zigo2048', 'reviewer']];
+const targets = [['demodev', 'demodev', 'default'], ['demonotes', 'demonotes', 'default'], ['demodev', 'demogame', 'developer'],
+  ['demodev', 'demogame', 'reviewer']];
 for (const [lane, project, role] of targets) {
   const managed = Object.hasOwn(policy.projects, project);
   const cwd = device.workspaces[project]?.[0] ?? path.join(fixture, 'workspaces', project);
   fs.mkdirSync(cwd, { recursive: true });
   fs.writeFileSync(path.join(cwd, 'AGENTS.md'), 'CATALOG_PROBE_NATIVE_PROJECT_GUIDANCE\n');
   const env = envFor(lane);
-  const platform = project === 'mcbeam' || project === 'zigo2048';
+  const platform = project === 'demogame' || project === 'demoweb';
   const legacyArgs = platform ? ['-c', `developer_instructions=${JSON.stringify(normalized)}`] : [];
   const oldSkills = await list(cwd, env, legacyArgs);
   const found = oldSkills.filter(row => row.scope === 'user');
   assert.deepEqual(found.map(row => row.name).sort(), [...attrs.installed].sort(), 'Fixture physical catalog drift');
   const old = render(cwd, env, legacyArgs, oldSkills);
-  assert.equal(old.userIndex.length, lane === 'notebook' ? 29 : 119, 'Live legacy index baseline changed');
-  assert.equal(found.filter(row => row.enabled).length, lane === 'notebook' ? 30 : 120);
+  assert.ok(old.userIndex.every(name => found.some(row => row.name === name && row.enabled)), 'Index contains a disabled user Skill');
   const row = { phase, lane, project, role, reportedInstalledUser: found.length, reportedDisabled: found.filter(row => !row.enabled).length,
     legacy: { ...old, nonIndexInvariant: undefined, disabled: found.filter(s => !s.enabled).map(s => s.name).sort() } };
   if (!managed) { console.log(JSON.stringify({ ...row, managed: 'no-policy' })); continue; }

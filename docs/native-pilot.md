@@ -2,7 +2,7 @@
 
 ## Codex
 
-ACM 选择业务能力，不选择账号，不按业务切换 `HOME` 或 `CODEX_HOME`。普通命令直接使用调用者正在使用的 Codex 配置/登录状态。有会话增量时才用 `--no-daemon` 避免复用其他启动的后台服务；不改变工作区、Hook 信任、权限或原生发现规则。真实独立账号边界可以由调用者原有方式选择；不要用它替代项目/角色选择。旧业务迁移见 [逐项迁移](microbeam-migration.md)。
+ACM 选择业务能力，不选择账号，不按业务切换 `HOME` 或 `CODEX_HOME`。普通命令直接使用调用者正在使用的 Codex 配置/登录状态。有会话增量时才用 `--no-daemon` 避免复用其他启动的后台服务；不改变工作区、Hook 信任、权限或原生发现规则。真实独立账号边界可以由调用者原有方式选择；不要用它替代项目/角色选择。旧业务迁移见 [逐项迁移](platform-migration.md)。
 
 已验证适配器限定 Linux 本机、Codex 0.178.0 或 0.179.0，以及 Python 3.11+。ACM 复用唯一、路径可核对、已有正确原生调用属性的个人技能；它只为 ACM 管辖且未被原生规则明确启用的条目添加会话级禁用，不写回用户配置。官方、插件、项目和未接管的个人技能留给原生发现。生效的用户/项目 AGENTS 仍由 Codex 原生加载。批准的额外 Markdown 作为开发者指令附带；不能与另一个已有开发者字段合并时停止。正文只留在本地私有投影和引擎启动参数，不进入 ACM JSON；同账户进程可以检查 argv，禁止把凭据或必须对本机进程保密的内容写成指令。项目/系统配置层不透明时宁可阻止重叠操作，也不绕过既有保护。
 
@@ -10,7 +10,7 @@ ACM 选择业务能力，不选择账号，不按业务切换 `HOME` 或 `CODEX_
 node scripts/native-fixture.mjs  # 合成非空用户环境，普通场景没有命名配置
 # F、D、P、W 取自夹具输出，HOME 只隔离演练账号，不作为业务输入。
 HOME="$F" node bin/acm.mjs preview --policy "$P" --device "$D" \
-  --project mcbeam --engine codex --role reviewer --workspace "$W"
+  --project demogame --engine codex --role reviewer --workspace "$W"
 ```
 
 将角色切换到 `developer` 或改用另一个登记项目/工作区对比。预览不运行引擎；`doctor` 另在临时隔离环境运行版本检查，`apply` 只生成私有投影。运行要另行授权：`run --expect "$DIGEST"` 不附 `--native` 或 `--auth`。只在用户确实要使用独立原生引擎选项时，预览和运行可同时指定 `-p NAME`（或 `--profile NAME`）。它与业务规则分别校验，缺文件或合并冲突不退回默认。未使用 ACM 的 Codex 命令不受影响。

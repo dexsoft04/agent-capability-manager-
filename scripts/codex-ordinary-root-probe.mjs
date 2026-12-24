@@ -18,48 +18,48 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'acm-codex-ordinary-'));
 const fence = ['-qq', '-f', '-o', '/dev/null', '-e', 'inject=connect,sendto,sendmsg,sendmmsg,io_uring_setup:error=EPERM'];
 try {
   assert.ok(!fs.existsSync('/etc/codex'), 'No machine config overlay permitted in fixture');
-  const [engineering, notebook] = [policy.codexContracts.engineering, policy.codexContracts.notebook];
-  const home = path.join(tmp, 'home'), ordinary = path.join(home, '.codex'), legacy = path.join(tmp, 'legacy-notebook');
+  const [engineering, demonotes] = [policy.codexContracts.engineering, policy.codexContracts.demonotes];
+  const home = path.join(tmp, 'home'), ordinary = path.join(home, '.codex'), legacy = path.join(tmp, 'legacy-demonotes');
   const skills = path.join(home, '.agents/skills'), workspace = path.join(tmp, 'work');
   const put = (file, text) => {
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     fs.writeFileSync(file, text, { mode: 0o600 });
   };
   const ids = c => [...c.visible, ...c.explicit, ...c.disabled].sort();
-  assert.deepEqual(ids(engineering), ids(notebook));
-  assert.deepEqual(engineering.explicit, notebook.explicit);
+  assert.deepEqual(ids(engineering), ids(demonotes));
+  assert.deepEqual(engineering.explicit, demonotes.explicit);
   for (const id of ids(engineering)) put(path.join(skills, id, 'SKILL.md'), `---\nname: ${id}\ndescription: Synthetic catalog fixture.\n---\n`);
   for (const id of engineering.explicit) put(path.join(skills, id, 'agents/openai.yaml'), 'policy:\n  allow_implicit_invocation: false\n');
   const skillRows = (ids, disabled) => ({ config: ids.map(id => ({ path: path.join(skills, id, 'SKILL.md'), enabled: !disabled.includes(id) })) });
-  const from = new Set(engineering.disabled), to = new Set(notebook.disabled);
+  const from = new Set(engineering.disabled), to = new Set(demonotes.disabled);
   const changed = ids(engineering).filter(id => from.has(id) !== to.has(id));
   fs.mkdirSync(workspace);
   put(path.join(ordinary, 'AGENTS.md'), 'ENGINEERING_FIXTURE\n');
-  put(path.join(legacy, 'AGENTS.md'), 'NOTEBOOK_FIXTURE\n');
+  put(path.join(legacy, 'AGENTS.md'), 'DEMONOTES_FIXTURE\n');
   const config = { model: 'gpt-5.6-sol', features: { hooks: true, multi_agent: true, code_mode: true } };
   put(path.join(ordinary, 'config.toml'), encodeToml({ ...config, skills: skillRows(engineering.disabled, engineering.disabled) }));
-  put(path.join(legacy, 'config.toml'), encodeToml({ ...config, skills: skillRows(notebook.disabled, notebook.disabled),
-    hooks: { SessionStart: [{ hooks: [{ type: 'command', command: '/bin/echo NOTEBOOK_FIXTURE' }] }] } }));
+  put(path.join(legacy, 'config.toml'), encodeToml({ ...config, skills: skillRows(demonotes.disabled, demonotes.disabled),
+    hooks: { SessionStart: [{ hooks: [{ type: 'command', command: '/bin/echo DEMONOTES_FIXTURE' }] }] } }));
   // The overlay is generated only in this fixture. It deliberately uses native `-p`,
   // not an ACM profile's path toggle (which cannot re-enable a native-disabled skill).
-  put(path.join(ordinary, 'notebook-fixture.config.toml'), encodeToml({ skills: skillRows(changed, notebook.disabled),
-    hooks: { SessionStart: [{ hooks: [{ type: 'command', command: '/bin/echo NOTEBOOK_FIXTURE' }] }] } }));
+  put(path.join(ordinary, 'demonotes-fixture.config.toml'), encodeToml({ skills: skillRows(changed, demonotes.disabled),
+    hooks: { SessionStart: [{ hooks: [{ type: 'command', command: '/bin/echo DEMONOTES_FIXTURE' }] }] } }));
   put(path.join(ordinary, 'hooks.json'), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command: '/bin/echo ENGINEERING_FIXTURE' }] }] } }));
   put(path.join(ordinary, 'agents/engineering.toml'), 'name="engineering"\ndescription="Engineering participant fixture"\ndeveloper_instructions="Synthetic engineer."\n');
-  put(path.join(legacy, 'agents/notebook.toml'), 'name="notebook"\ndescription="Notebook participant fixture"\ndeveloper_instructions="Synthetic notebook participant."\n');
+  put(path.join(legacy, 'agents/demonotes.toml'), 'name="demonotes"\ndescription="demonotes participant fixture"\ndeveloper_instructions="Synthetic demonotes participant."\n');
   const environment = root => ({ HOME: home, CODEX_HOME: root, PATH: process.env.PATH, TMPDIR: tmp, DISABLE_TELEMETRY: '1',
     GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' });
-  const device = { version: 1, platform: 'linux', roots: { 'skill-catalog': skills }, workspaces: { notebook: [workspace] },
-    acmProfiles: { notebook: [workspace] } };
+  const device = { version: 1, platform: 'linux', roots: { 'skill-catalog': skills }, workspaces: { demonotes: [workspace] },
+    acmProfiles: { demonotes: [workspace] } };
   const spec = probeVersion(device, 'codex', { ambient: environment(ordinary), temp: tmp });
   assert.equal(spec.version, '0.178.0');
   const env = environment(ordinary);
   const snapshotFiles = [path.join(ordinary, 'config.toml'), path.join(legacy, 'config.toml'), path.join(ordinary, 'hooks.json')];
   const digest = () => snapshotFiles.map(file => hash(fs.readFileSync(file)));
   const before = digest();
-  const ctx = { engine: 'codex', workspace, acmProfile: 'notebook' };
+  const ctx = { engine: 'codex', workspace, acmProfile: 'demonotes' };
   const plain = prepare(policy, device, ctx, { ambient: env });
-  const named = prepare(policy, device, { ...ctx, codexProfile: 'notebook-fixture' }, { ambient: env });
+  const named = prepare(policy, device, { ...ctx, codexProfile: 'demonotes-fixture' }, { ambient: env });
   const old = prepare(policy, device, ctx, { ambient: environment(legacy) });
   assert.equal(plain.view.native.contract.skillIssues.length, changed.length);
   assert.equal(named.view.native.contract.skillsStatus, 'matched-static');
@@ -102,18 +102,18 @@ try {
   const baseline = await inspect(env, []), expected = await inspect(environment(legacy), []);
   const oldIndex = render(environment(legacy), []), namedIndex = render(env, nativeLaunchArgs(tmp, named));
   const baseIndex = render(env, []);
-  assert.equal(baseline.skills.filter(([, enabled]) => enabled).length, 120);
-  assert.equal(expected.skills.filter(([, enabled]) => enabled).length, 30);
-  assert.equal(baseIndex.index.length, 119);
-  assert.equal(namedIndex.index.length, 29);
+  assert.equal(baseline.skills.filter(([, enabled]) => enabled).length, engineering.visible.length + engineering.explicit.length);
+  assert.equal(expected.skills.filter(([, enabled]) => enabled).length, demonotes.visible.length + demonotes.explicit.length);
+  assert.equal(baseIndex.index.length, engineering.visible.length);
+  assert.equal(namedIndex.index.length, demonotes.visible.length);
   assert.deepEqual(namedIndex.index, oldIndex.index);
-  assert.ok(namedIndex.text.includes('ENGINEERING_FIXTURE') && !namedIndex.text.includes('NOTEBOOK_FIXTURE'));
+  assert.ok(namedIndex.text.includes('ENGINEERING_FIXTURE') && !namedIndex.text.includes('DEMONOTES_FIXTURE'));
   const participantArgs = ['--model', 'gpt-6-sol', '-c', 'features.code_mode=false'];
   const ordinaryAgents = render(env, [...nativeLaunchArgs(tmp, named), ...participantArgs]).text;
-  const notebookAgents = render(environment(legacy), participantArgs).text;
-  assert.ok(ordinaryAgents.includes('Engineering participant fixture') && !ordinaryAgents.includes('Notebook participant fixture'));
-  assert.ok(oldIndex.text.includes('NOTEBOOK_FIXTURE') && notebookAgents.includes('Notebook participant fixture'));
-  assert.ok(expected.hooks.length === 1 && expected.hooks[0].command.endsWith('NOTEBOOK_FIXTURE'));
+  const demonotesAgents = render(environment(legacy), participantArgs).text;
+  assert.ok(ordinaryAgents.includes('Engineering participant fixture') && !ordinaryAgents.includes('demonotes participant fixture'));
+  assert.ok(oldIndex.text.includes('DEMONOTES_FIXTURE') && demonotesAgents.includes('demonotes participant fixture'));
+  assert.ok(expected.hooks.length === 1 && expected.hooks[0].command.endsWith('DEMONOTES_FIXTURE'));
   assert.ok(baseline.hooks.length === 1 && baseline.hooks[0].command.endsWith('ENGINEERING_FIXTURE'));
   // Run the shipped standard CLI against the real local binary using only a
   // generic config + explicit workspace authorization; --version is model-free.
@@ -141,8 +141,8 @@ try {
     sameOrigin: fs.realpathSync(discovered) === path.join(skills, explicitId, 'SKILL.md') }));
   assert.deepEqual(aliasRows, [{ scope: 'user', enabled: true, sameOrigin: true }]);
   assert.deepEqual(render(env, []).index, baseIndex.index);
-  const engineeringDevice = { ...device, workspaces: { devops: [workspace] }, acmProfiles: { devops: [workspace] } };
-  const aliasPlan = prepare(policy, engineeringDevice, { ...ctx, acmProfile: 'devops' }, { ambient: env });
+  const engineeringDevice = { ...device, workspaces: { demodev: [workspace] }, acmProfiles: { demodev: [workspace] } };
+  const aliasPlan = prepare(policy, engineeringDevice, { ...ctx, acmProfile: 'demodev' }, { ambient: env });
   assert.deepEqual(aliasPlan.view.native.contract.sameOriginProjectAliases, [explicitId]);
   assert.equal(aliasPlan.view.native.contract.skillsStatus, 'matched-static');
   assert.throws(() => store.apply(aliasPlan), { code: 'PLAN_BLOCKED' });

@@ -1,6 +1,6 @@
 # Dedicated Codex migration selector, not a generic Profile template.
 # `project` resolves the shared audit contract; the file does not load Codex configuration.
 version = 1
-project = "mcbeam"
+project = "demogame"
 roles = ["default", "developer", "reviewer"]
 defaultRole = "default"

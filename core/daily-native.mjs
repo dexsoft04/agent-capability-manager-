@@ -202,6 +202,7 @@ export function dailyPlan(policy, device, context, ambient = process.env, versio
 }
 
 function warn(view) {
+  if (!process.stderr.isTTY) return;
   const unresolved = view.skills.filter(row => row.status === 'unverified').length;
   const excluded = view.skills.filter(row => row.status === 'excluded').length;
   const filtered = view.skills.filter(row => row.status === 'prompt-filtered').length;
@@ -348,7 +349,7 @@ export async function runDaily(policy, device, context, argv, checkConfiguration
   if (native) {
     requireThat(utility || !required.length,
       'The selected native mode cannot guarantee the required ACM Hook or MCP bindings.', 'SESSION_BINDING_REQUIRED');
-    console.error(`ACM ${engine}: native command or mode selected; ACM session projection is unverified in this mode.`);
+    if (process.stderr.isTTY) console.error(`ACM ${engine}: native command or mode selected; ACM session projection is unverified in this mode.`);
     checkConfiguration();
     return processExit(spec, argv, { cwd: workspace, env: launchEnvironment(callerEnv) });
   }
@@ -359,7 +360,7 @@ export async function runDaily(policy, device, context, argv, checkConfiguration
   requireThat(!conflictingOptions || !required.length,
     'Caller-supplied native source options prevent verification of required bindings.', 'SESSION_BINDING_REQUIRED');
   const servers = conflictingOptions ? [] : plan.bindings.servers;
-  if (conflictingOptions && (plan.bindings.servers.length || plan.view.hooks.some(row => row.status === 'native-hook-matched'))) {
+  if (process.stderr.isTTY && conflictingOptions && (plan.bindings.servers.length || plan.view.hooks.some(row => row.status === 'native-hook-matched'))) {
     console.error(`ACM ${engine}: caller-supplied native source options take precedence over optional ACM bindings.`);
   }
   // Caller-supplied Pi resource options can override the collision checks for an additive Skill.

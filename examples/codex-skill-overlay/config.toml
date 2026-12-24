@@ -8,5 +8,5 @@ engines = ["codex"]
 # ACM portable external path: @library selects the trusted `library` root in device.toml.
 # An absolute installed SKILL.md path is also valid. This neither installs nor enables it.
 [[skills.config]]
-path = "@library/repo-practices/SKILL.md"
+path = "@library/fixture-repo-review/SKILL.md"
 enabled = true

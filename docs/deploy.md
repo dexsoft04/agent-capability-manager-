@@ -9,21 +9,21 @@
 最小新设备示例：
 
 ```toml
-# devops.toml
+# demodev.toml
 description = "A small development environment."
 [skills]
 explicit = ["release-notes"]
 ```
 
 ```sh
-acm apply --source ./devops.toml --assets ./skills
+acm apply --source ./demodev.toml --assets ./skills
 acm list
-acm desc devops
-acm check devops
-acm remove devops --dry-run
+acm desc demodev
+acm check demodev
+acm remove demodev --dry-run
 ```
 
-`./skills/release-notes/SKILL.md` 声明同名 Skill。已有同一份定义及包内资料便复用；只有缺少且用户提供 `--assets` 时才从该来源安装。首次可用 `--common ./config.toml` 提供公共 TOML；省略则建最小 `version = 2`。已有不同环境文件或公共文件时，`apply` 拒绝覆盖。`remove devops` 只移除本机同名 TOML。
+`./skills/release-notes/SKILL.md` 声明同名 Skill。已有同一份定义及包内资料便复用；只有缺少且用户提供 `--assets` 时才从该来源安装。首次可用 `--common ./config.toml` 提供公共 TOML；省略则建最小 `version = 2`。已有不同环境文件或公共文件时，`apply` 拒绝覆盖。`remove demodev` 只移除本机同名 TOML。
 
 ```sh
 acm export --output ./environments.zip
@@ -179,7 +179,7 @@ acm preview
 "$HOME/.local/bin/acm" preview
 ```
 
-工具安装与设备授权分开。默认设备文件为 `~/.config/acm/device.toml`。在已经获准的项目目录运行 `acm doctor --engine codex --workspace "$(pwd -P)"`，检查 `issues`。命名 Profile 要有本机对应授权，例如 `acm doctor --engine codex --acm-profile devops`。`native.status = candidate` 表示适配器已核对原生配置。包含未验证会话投影的请求仍会在启动前拒绝。裸 `codex` 仍是原生入口。
+工具安装与设备授权分开。默认设备文件为 `~/.config/acm/device.toml`。在已经获准的项目目录运行 `acm doctor --engine codex --workspace "$(pwd -P)"`，检查 `issues`。命名 Profile 要有本机对应授权，例如 `acm doctor --engine codex --acm-profile demodev`。`native.status = candidate` 表示适配器已核对原生配置。包含未验证会话投影的请求仍会在启动前拒绝。裸 `codex` 仍是原生入口。
 
 需要撤回资产升级时，使用更新输出的 `backup` 和 `previous` 执行下文的[更新与恢复](#更新与恢复)。回退后的首次更新再次显式传入知识库的 `--source "$src"`。
 
@@ -205,7 +205,7 @@ node .\bin\acm.mjs install --source "$HOME\note-gen\07_AI-Assets"
 acm update --dry-run
 acm update
 acm preview
-acm preview --acm-profile mcbeam
+acm preview --acm-profile demogame
 ```
 
 更新默认复用首次安装或上次显式提供的本地目录。换路径时加 `--source`。旧版来源记录为文件或网址时，首次更新须显式指定本地目录。可用 `--expect` 固定本次预览返回的 `sha256`，该摘要对应受管相对路径、文件内容和链接目标，不含设备生成的绑定。更新前检查来源和权限，避免与运行中会话或并发启动交叠。

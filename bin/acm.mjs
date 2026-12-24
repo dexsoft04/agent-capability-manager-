@@ -14,135 +14,78 @@ import { assembleCodex } from '../core/codex-assembly.mjs';
 import { hasAssemblyRequests, mergeAssembly } from '../core/assembly.mjs';
 import { applyLaunchKeys, launchDeclarations, launchKeyHelper, launchVariableView, managedLaunchVariables,
   overlayLaunchVariables, readLaunchDevice, readLaunchPolicy, runProgram } from '../core/program-launch.mjs';
+import { helpRequest, printHelp } from '../core/cli-help.mjs';
+import { commands, exitCodes, root } from '../core/cli-commands.mjs';
 
-const usage = `Agent Capability Manager
-
-Browse (read-only)
-  acm list [--source LOCAL_DIR] [--names | --json]
-  acm desc NAME [--source LOCAL_DIR] [--origin self-developed|third-party] [--json]
-  acm list
-  acm list --names
-  acm desc devops
-  acm desc devops --origin self-developed
-  acm desc devops --origin third-party
-
-List shows names and descriptions. Use --names for one bare name per line
-or --json for structured data. Describe is an alias for desc.
-SOURCE identifies the common or named env layer. ORIGIN uses verified asset
-classification. LAST MODIFIED is the local definition's UTC date when
-available from a source, as opposed to an ACM copy. VISIBLE is a configured
-Skill value (1 default-visible; 0 explicit or disabled). A dash means unknown
-or inapplicable. Inventory browsing does not verify native availability.
-
-Check portable assets and launch declarations (read-only)
-  acm check devops [--locations FILE.toml]
-
-Install or remove one environment
-  acm apply --source ./devops.toml [--common ./config.toml] [--assets ./skills]
-  acm remove devops
-
-Apply validates the common and named TOML, then installs missing Skill
-packages from ./skills/NAME only when --assets explicitly names the source.
-Remove deletes only the local environment TOML. Use --locations FILE.toml
-for explicitly bound documents, definitions and Hook material. [roots] declares
-this device’s destinations; optional [sources] supplies apply originals.
-
-Move the whole control plane
-  acm export --output ./environments.zip [--locations FILE.toml]
-  acm import --source ./environments.zip [--locations FILE.toml]
-  acm import --source ./environments.zip -f
-  acm undo-import IMPORT_ID [--locations FILE.toml]
-
-Import reports conflicts and incomplete environments. -f can replace
-eligible content after saving the original. Use the returned import ID to
-undo the batch where later changes and shared references permit it.
-
-Start a program with the common config or a selected ACM env
-  acm [--env NAME] -- PROGRAM [native arguments...]
-  acm -- zsh
-  acm -- sh
-  acm -- bash
-  acm --env devops -- git status --short
-  acm preview --engine pi|claude [--env NAME]
-  acm -- codex
-  acm --env devops -- codex
-  acm --env devops -- codex -p NATIVE_PROFILE
-
-Pi and Claude receive the current directory and original arguments.
-ACM reports selections that lack a verified session mapping.
-The current directory is passed to native Codex on Linux.
-Ordinary programs receive the configured launch variables and original arguments.
-An unconfigured launch uses the caller's native process environment.
-Named engines keep their native adapters. On Linux with
-Codex 0.179.0 or 0.180.0, a session can reuse a matching, already-discovered standard
-user Skill. Installation grants no launcher permissions. Unverified Workflow,
-library-only Skill and environment rule projections remain blocked.
-`;
-const contextFlags = ['policy', 'device', 'project', 'acm-profile', 'engine', 'workspace', 'role'];
-const flags = Object.freeze({ registry: ['policy'], resolve: [...contextFlags, 'simulate', 'alias'], doctor: contextFlags, preview: contextFlags,
-  diff: [...contextFlags, 'against'], apply: [...contextFlags, 'expect'], run: [...contextFlags, 'expect', 'auth', 'native', 'allow-limited'], rollback: ['session'],
-  install: ['source', 'expect', 'npx', 'dry-run'], update: ['source', 'expect', 'npx', 'dry-run'],
-  'link-skill': ['kind', 'id', 'device'], 'asset-path': ['kind', 'id', 'device'] });
-const booleans = new Set(['dry-run', 'simulate', 'auth', 'native', 'allow-limited']);
+const contextFlags = ['policy', 'device', 'project', 'env', 'engine', 'workspace', 'role', 'json'];
+const flags = Object.freeze({ registry: ['policy', 'json'], resolve: [...contextFlags, 'simulate', 'alias'],
+  doctor: contextFlags, preview: contextFlags, diff: [...contextFlags, 'against'], apply: [...contextFlags, 'expect'],
+  run: [...contextFlags.filter(key => key !== 'json'), 'expect', 'auth', 'native', 'allow-limited'],
+  rollback: ['session', 'json'], install: ['source', 'expect', 'npx', 'dry-run', 'json'],
+  update: ['source', 'expect', 'npx', 'dry-run', 'json'], 'link-skill': ['kind', 'id', 'device', 'json'],
+  'asset-path': ['kind', 'id', 'device', 'json'] });
+const booleans = new Set(['dry-run', 'simulate', 'auth', 'native', 'allow-limited', 'json']);
+const requiredFlags = { apply: ['engine'], doctor: ['engine'], diff: ['engine'], run: ['engine'], rollback: ['session'],
+  'asset-path': ['kind', 'id'], 'link-skill': ['kind', 'id'], install: ['source'] };
 function parse([action, ...args]) {
-  if (!action || action === '--help' || action === 'help' || action === '-h') return { action: 'help' };
-  requireThat(Object.hasOwn(flags, action), '未知命令，请运行 acm --help');
+  requireThat(Object.hasOwn(flags, action), 'Unknown command. Run acm --help.', 'USAGE');
   const opts = {};
   let prompt;
   while (args.length) {
     const token = args.shift();
     if (token === '--') {
-      requireThat(action === 'run' && args.length === 1, '-- 后只接受一个 prompt');
+      requireThat(action === 'run' && args.length === 1, '-- 后只接受一个 prompt', 'USAGE');
       [prompt] = args;
       break;
     }
     const profile = codexProfileOption(token);
     if (profile) {
-      requireThat(flags[action].includes('engine') && !Object.hasOwn(opts, 'codexProfile'), '仅 Codex 选择命令接受一次引擎 profile 选项');
+      requireThat(flags[action].includes('engine') && !Object.hasOwn(opts, 'codexProfile'), '仅 Codex 选择命令接受一次引擎 profile 选项', 'USAGE');
       opts.codexProfile = profile[1] ?? profile[2] ?? args.shift();
-      requireThat(isCodexProfile(opts.codexProfile), '引擎 profile 名须为安全的单段文件名，不能传路径');
+      requireThat(isCodexProfile(opts.codexProfile), '引擎 profile 名须为安全的单段文件名，不能传路径', 'USAGE');
       continue;
     }
-    const key = token === '--env' ? 'acm-profile' : token.slice(2);
+    const key = token === '--acm-profile' ? 'env' : token.slice(2);
     requireThat(!/^--bot(?:=|$)/.test(token), '不再接受 --bot；请审阅旧 Bot 覆盖/限制后改选 --env 或 --project。见 docs/configuration.md', 'BOT_MIGRATION');
-    requireThat(token.startsWith('--') && flags[action].includes(key) && !Object.hasOwn(opts, key), '不支持或重复的命令参数');
+    requireThat(token.startsWith('--') && flags[action].includes(key) && !Object.hasOwn(opts, key), '不支持或重复的命令参数', 'USAGE');
     if (booleans.has(key)) opts[key] = true;
     else {
-      requireThat(args.length && !args[0].startsWith('--') && args[0].length > 0, `--${key} 缺少参数`);
+      requireThat(args.length && !args[0].startsWith('--') && args[0].length > 0, `--${key} 缺少参数`, 'USAGE');
       opts[key] = args.shift();
     }
   }
+  for (const key of requiredFlags[action] ?? []) requireThat(opts[key], `${action} requires --${key}`, 'USAGE');
   return { action, opts, prompt };
 }
 function parseDeviceEntry([action, ...args]) {
   if (action === 'desc') action = 'describe';
   const allowed = {
-    list: ['source', 'names', 'long', 'json'], describe: ['source', 'origin', 'json'], check: ['locations'],
-    apply: ['source', 'common', 'assets', 'locations'], remove: ['dry-run'], export: ['output', 'locations'],
-    import: ['source', 'force', 'locations'], 'undo-import': ['locations'],
+    list: ['source', 'names', 'long', 'json'], describe: ['source', 'origin', 'json'], check: ['locations', 'json'],
+    apply: ['source', 'common', 'assets', 'locations', 'json'], remove: ['dry-run', 'json'], export: ['output', 'locations', 'json'],
+    import: ['source', 'force', 'locations', 'json'], 'undo-import': ['locations', 'json'],
   }[action];
   const opts = {};
   if (['describe', 'remove', 'check', 'undo-import'].includes(action)) {
     const name = args.shift();
-    requireThat(action === 'undo-import' ? Boolean(name) : isId(name), `${action} requires a valid name`);
+    requireThat(action === 'undo-import' ? Boolean(name) : isId(name), `${action} requires a valid name`, 'USAGE');
     opts.name = name;
   }
   while (args.length) {
     const token = args.shift();
     const key = token === '-f' ? 'force' : token.slice(2);
     requireThat((token.startsWith('--') || token === '-f') && allowed.includes(key) && !Object.hasOwn(opts, key),
-      'Unsupported or repeated option');
+      'Unsupported or repeated option', 'USAGE');
     if (['json', 'names', 'long', 'force', 'dry-run'].includes(key)) opts[key] = true;
     else {
-      requireThat(args.length && args[0] && !args[0].startsWith('-'), `--${key} requires an argument`);
+      requireThat(args.length && args[0] && !args[0].startsWith('-'), `--${key} requires an argument`, 'USAGE');
       opts[key] = args.shift();
     }
   }
-  requireThat(['json', 'names', 'long'].filter(key => opts[key]).length <= 1, '--names, --long and --json cannot be used together');
+  requireThat(['json', 'names', 'long'].filter(key => opts[key]).length <= 1, '--names, --long and --json cannot be used together', 'USAGE');
   requireThat(opts.origin === undefined || ['self-developed', 'third-party'].includes(opts.origin),
-    '--origin must be self-developed or third-party');
-  if (['apply', 'import'].includes(action)) requireThat(opts.source, `${action} requires --source`);
-  if (action === 'export') requireThat(opts.output, 'export requires --output');
+    '--origin must be self-developed or third-party', 'USAGE');
+  if (['apply', 'import'].includes(action)) requireThat(opts.source, `${action} requires --source`, 'USAGE');
+  if (action === 'export') requireThat(opts.output, 'export requires --output', 'USAGE');
   return { action, opts: { ...opts, dryRun: opts['dry-run'] }, deviceAction: true };
 }
 
@@ -152,7 +95,7 @@ function parseEntry(args) {
       (action === 'apply' && (!rest.length || rest.includes('--source') || rest.includes('--assets') || rest.includes('--common') || rest.includes('--locations')))) {
     return parseDeviceEntry(args);
   }
-  if (!args.length || Object.hasOwn(flags, args[0]) || ['help', '--help', '-h'].includes(args[0])) return parse(args);
+  if (Object.hasOwn(flags, action)) return parse(args);
   const boundary = args.indexOf('--');
   const program = args[boundary + 1];
   requireThat(boundary >= 0 && program && !program.startsWith('-'),
@@ -165,11 +108,11 @@ function parseEntry(args) {
   }
   const engine = program;
   const prefix = args.slice(0, boundary), normalized = [];
-  const options = new Set(['--policy', '--device', '--workspace', '--env', '--profile', '--project', '--role', '--expect', '--auth', '--native', '--allow-limited']);
+  const options = new Set(['--policy', '--device', '--workspace', '--env', '--acm-profile', '--profile', '--project', '--role', '--expect', '--auth', '--native', '--allow-limited']);
   while (prefix.length) {
     const flag = prefix.shift();
     requireThat(options.has(flag), '首个 -- 之前只能使用 ACM 启动选项；原生参数请放在 AGENT 之后', 'LAUNCH_SYNTAX');
-    normalized.push(flag === '--profile' ? '--acm-profile' : flag);
+    normalized.push(flag === '--profile' ? '--env' : flag);
     if (!booleans.has(flag.slice(2))) {
       requireThat(prefix.length && !prefix[0].startsWith('-'), `${flag} 缺少 ACM 参数`, 'LAUNCH_SYNTAX');
       normalized.push(prefix.shift());
@@ -177,7 +120,12 @@ function parseEntry(args) {
   }
   return { ...parse(['run', ...normalized, '--engine', engine]), agentArgv: args.slice(boundary + 2) };
 }
-const output = (data) => console.log(JSON.stringify(data, null, 2));
+function output(data) {
+  const context = data.context;
+  // Keep the plan digest and persisted contexts independent of CLI field aliases.
+  const result = context?.acmProfile ? { ...data, context: { ...context, env: context.acmProfile } } : data;
+  console.log(JSON.stringify(result, null, 2));
+}
 function engineView(view, engine, variableView) {
   const issue = engine === 'codex' && codexProjectionIssue(view.assembly, view.native?.selection, view.engine?.version);
   return { ...view, ...variableView, ...(issue && { launchBlocked: issue }),
@@ -256,6 +204,9 @@ function capabilityTable(result, terminalWidth) {
 function outputDevice(action, opts) {
   const result = portable(action, opts);
   if (result.status === 'incomplete' || result.status === 'interrupted') process.exitCode = 2;
+  if (['list', 'export'].includes(action) && result.profiles && (opts.json || action === 'export')) {
+    return output({ ...result, envs: result.profiles });
+  }
   if (opts.json) return output(result);
   if (action === 'list') {
     const profiles = result.profiles.filter(row => !row.issue);
@@ -283,8 +234,10 @@ function outputDevice(action, opts) {
 
 async function main() {
   requireThat(Number(process.versions.node.split('.')[0]) >= 22, '需要 Node.js 22 或更新版本');
-  const { action, opts, prompt, agentArgv, deviceAction, program, envName, programArgs } = parseEntry(process.argv.slice(2));
-  if (action === 'help') return console.log(usage.trimEnd());
+  const args = process.argv.slice(2);
+  const help = helpRequest(args, root, commands, requireThat, { defaultHelp: true, helpCommand: true });
+  if (help) return printHelp(help, { root, commands, exitCodes });
+  const { action, opts, prompt, agentArgv, deviceAction, program, envName, programArgs } = parseEntry(args);
   if (action === 'program') {
     process.exitCode = await runProgram(program, programArgs, envName);
     return;
@@ -295,12 +248,16 @@ async function main() {
   const dailyPreview = process.platform === 'linux' && dailyEngine && ['preview', 'doctor'].includes(action) &&
     !opts.simulate && !opts.project;
 
-  if (['install', 'update'].includes(action)) return output(distribute(action, opts));
+  if (['install', 'update'].includes(action)) {
+    const result = distribute(action, opts);
+    return output({ ...result, envCount: result.profiles });
+  }
   if (action === 'rollback') return output(new SessionStore().rollback(opts.session));
   const policyPath = opts.policy ? path.resolve(opts.policy) : defaultPolicyPath();
-  const profile = opts['acm-profile'];
-  const standardEntry = agentArgv !== undefined && ['codex', 'pi', 'claude'].includes(opts.engine) &&
-    Object.keys(opts).every(key => ['engine', 'acm-profile'].includes(key));
+  const profile = opts.env;
+  const engineSelectionOnly = ['codex', 'pi', 'claude'].includes(opts.engine) &&
+    Object.keys(opts).every(key => ['engine', 'env', 'json'].includes(key));
+  const standardEntry = agentArgv !== undefined && engineSelectionOnly;
   if (standardEntry && profile === undefined && !hasCommonPolicy(policyPath)) {
     process.exitCode = await runProgram(opts.engine, agentArgv, undefined, { unmanagedEngine: true });
     return;
@@ -319,8 +276,7 @@ async function main() {
   const deviceInput = opts.device ? readLaunchDevice(devicePath, 'DEVICE_REQUIRED') : undefined;
   let engineDevice;
   const nativeOnly = policy.version === 2 && !hasAssemblyRequests(mergeAssembly(policy, policy.acmProfiles?.[profile]));
-  const nativeInspect = action === 'preview' && ['codex', 'pi', 'claude'].includes(opts.engine) &&
-    Object.keys(opts).every(key => ['engine', 'acm-profile'].includes(key));
+  const nativeInspect = action === 'preview' && engineSelectionOnly;
   if (nativeOnly && (standardEntry || nativeInspect)) {
     engineDevice = hasDevice && (commonPresent || profile !== undefined) ? readLaunchDevice(devicePath, 'DEVICE_REQUIRED') : undefined;
     const configured = engineDevice?.engines?.[opts.engine]?.executable;
@@ -339,18 +295,19 @@ async function main() {
     }
   }
   if (action === 'registry') {
+    const envs = Object.keys(policy.acmProfiles ?? {});
     output({ registry: policy.registry ?? {}, hooks: policy.hooks ?? {}, tools: policy.tools ?? {}, instructions: policy.instructions ?? {},
       projects: Object.keys(policy.projects ?? {}), roles: policy.roles ?? [],
       ...(policy.version === 2 ? { version: 2, assembly: resolveSelection(policy, undefined, {}).assembly } : {}),
-      ...(policy.codexContracts ? { codexContracts: Object.keys(policy.codexContracts) } : {}), acmProfiles: Object.keys(policy.acmProfiles ?? {}) });
+      ...(policy.codexContracts ? { codexContracts: Object.keys(policy.codexContracts) } : {}), envs, acmProfiles: envs });
     return;
   }
-  requireThat(!opts.project || !opts['acm-profile'], '--project 和 --env 不能并用', 'ACM_PROFILE');
+  requireThat(!opts.project || !opts.env, '--project 和 --env 不能并用', 'ACM_PROFILE');
   if (opts.expect) requireThat(/^[a-f0-9]{64}$/.test(opts.expect), '--expect 需要预览中的 64 位 SHA-256');
   const staticOnly = opts.simulate || (['resolve', 'preview'].includes(action) && (!opts.engine || !hasDevice && policy.version !== 2));
   requireThat(staticOnly || !opts.alias, '--alias 仅用于静态模拟；本机真实工作区按规范路径匹配');
   requireThat(!opts.codexProfile || (opts.engine === 'codex' && !staticOnly), '引擎 profile 仅用于本机 Codex，不参与静态预览');
-  const context = { project: opts.project, acmProfile: opts['acm-profile'], engine: opts.engine, role: opts.role,
+  const context = { project: opts.project, acmProfile: opts.env, engine: opts.engine, role: opts.role,
     workspace: path.resolve(opts.workspace ?? process.cwd()), codexProfile: opts.codexProfile };
   const variables = launchDeclarations(policy, profile);
   const variableView = variables.length ? { launchVariables: launchVariableView(variables) } : {};
@@ -366,12 +323,11 @@ async function main() {
   const trustDevice = input => policy.version === 2 ? withWorkspaceTrust(input, context) : input;
   const localDevice = deviceInput ?? engineDevice ?? (hasDevice ? readLaunchDevice(devicePath, 'DEVICE_REQUIRED') : undefined);
   const win32Daily = process.platform === 'win32' && process.arch === 'x64' &&
-    policy.version === 2 && profile === 'mcbeam' && localDevice?.policyRoot &&
+    policy.version === 2 && profile !== undefined && profile === localDevice?.win32DailyEnv && localDevice.policyRoot &&
     path.relative(localDevice.policyRoot, path.dirname(resolvedPolicy)) === '' &&
     path.relative(policyPath, resolvedPolicy) !== '' &&
     !process.env.ACM_CONFIG_DIR && !process.env.ACM_DEVICE_FILE && !process.env.XDG_CONFIG_HOME &&
-    (standardEntry || (['preview', 'doctor'].includes(action) &&
-      Object.keys(opts).every(key => ['engine', 'acm-profile'].includes(key))));
+    (standardEntry || (['preview', 'doctor'].includes(action) && engineSelectionOnly));
   const scopedDevice = trustDevice(validateDevice(localDevice ?? { version: 1, platform: process.platform }, policy, { platform: process.platform }));
   const device = win32Daily ? withWin32DailyScope(scopedDevice) : scopedDevice;
   const configRoot = path.dirname(resolvedPolicy);

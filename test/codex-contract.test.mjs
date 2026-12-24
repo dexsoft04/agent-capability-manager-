@@ -14,12 +14,12 @@ const linux = { skip: process.platform !== 'linux' };
 function setup(t) {
   const f = nativeFixture(fs.mkdtempSync(path.join(os.tmpdir(), 'acm-parity-test-')));
   t.after(() => fs.rmSync(f.temp, { recursive: true, force: true }));
-  const business = { projects: ['mcbeam'], sourceRoot: 'skill-catalog', selected: ['repo-practices', 'gameplay-e2e-testing'],
-    visible: ['repo-practices', 'native-codex-keep'], explicit: ['gameplay-e2e-testing', 'notebook-review'], disabled: ['native-codex-disabled'],
+  const business = { projects: ['demogame'], sourceRoot: 'skill-catalog', selected: ['fixture-repo-review', 'fixture-game-check'],
+    visible: ['fixture-repo-review', 'native-codex-keep'], explicit: ['fixture-game-check', 'fixture-notes-review'], disabled: ['native-codex-disabled'],
     nativeHooks: [], agents: [], workflows: [], mcp: [] };
-  const policy = { version: 1, registry: {}, projects: { mcbeam: {} }, roles: ['reviewer'], engines: ['codex'], codexContracts: { business } };
+  const policy = { version: 1, registry: {}, projects: { demogame: {} }, roles: ['reviewer'], engines: ['codex'], codexContracts: { business } };
   const device = { version: 1, platform: 'linux', roots: { 'skill-catalog': path.join(f.device.roots.assets, 'Skills/personal') },
-    workspaces: { mcbeam: [f.work] } };
+    workspaces: { demogame: [f.work] } };
   const ctx = f.context('codex');
   const ambient = f.ambient('codex');
   return { ...f, business, policy, device, ctx, ambient, plan: () => prepare(policy, device, ctx, { ambient }), store: new SessionStore(f.temp) };
@@ -45,7 +45,7 @@ test('Codex parity sees protected-state/source/drift but will not cut extras or 
   assert.equal(f.plan().view.native.status, 'blocked');
   assert.ok(fs.existsSync(extra));
   fs.renameSync(path.dirname(extra), path.join(f.temp, 'extra-user'));
-  const repoCopy = put(path.join(f.work, 'Skills/personal/repo-practices/SKILL.md'), '---\nname: repo-practices\ndescription: Wrong origin.\n---\n');
+  const repoCopy = put(path.join(f.work, 'Skills/personal/fixture-repo-review/SKILL.md'), '---\nname: fixture-repo-review\ndescription: Wrong origin.\n---\n');
   f.device.roots['skill-catalog'] = path.dirname(path.dirname(repoCopy));
   assert.match(f.plan().view.issues.join(), /不能来自受管项目/);
   f.device.roots['skill-catalog'] = path.join(f.config.roots.assets, 'Skills/personal');
@@ -61,7 +61,7 @@ test('Codex parity sees protected-state/source/drift but will not cut extras or 
 
 test('explicit audit policy cannot fall back to a generic profile or workspace grant', linux, t => {
   const f = setup(t);
-  f.policy.acmProfiles = { audit: { project: 'mcbeam', roles: ['reviewer'], defaultRole: 'reviewer' }, vague: {} };
+  f.policy.acmProfiles = { audit: { project: 'demogame', roles: ['reviewer'], defaultRole: 'reviewer' }, vague: {} };
   assert.throws(() => resolveSelection(f.policy, undefined, { engine: 'codex', acmProfile: 'vague' }), /迁移 Profile 需要绑定/);
   delete f.policy.acmProfiles.vague;
   assert.throws(() => resolveSelection(f.policy, undefined, { engine: 'codex' }), { code: 'CODEX_AUDIT_SCOPE' });
@@ -83,7 +83,7 @@ test('explicit audit policy cannot fall back to a generic profile or workspace g
 
 test('Codex audit counts explicit directory aliases once and rejects independent project sources or alias rules', linux, t => {
   const f = setup(t);
-  const id = 'gameplay-e2e-testing';
+  const id = 'fixture-game-check';
   const original = path.join(f.device.roots['skill-catalog'], id);
   const projectSkills = path.join(f.work, '.agents/skills');
   const alias = path.join(projectSkills, id);
@@ -114,7 +114,7 @@ test('Hooks, MCP and workflow state are explicit evidence, not a route around ru
   f.business.nativeHooks = [{ event: 'PreToolUse', path: 'hooks/unsafe_fixture.py', count: 1 }];
   f.business.workflows = ['shared/example/README.md'];
   f.business.agents = ['agents/example.toml'];
-  f.business.projectMcp = { mcbeam: ['sample_mcp'] };
+  f.business.projectMcp = { demogame: ['sample_mcp'] };
   put(path.join(f.codex, 'shared/example/README.md'), 'Mock workflow only.\n');
   const view = f.plan().view;
   const evidence = view.native.contract;

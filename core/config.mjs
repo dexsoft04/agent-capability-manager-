@@ -161,10 +161,12 @@ export function validatePolicy(policy) {
   return policy;
 }
 export function validateDevice(device, policy, { platform = device?.platform } = {}) {
-  object(device, 'device', ['version', 'id', 'platform', 'roots', 'workspaces', 'aliases', 'engines', 'overrides', 'orca', 'hookDependencies', 'instructionApprovals', 'native', 'acmProfiles', 'allowedWorkspaces', 'policyRoot', 'launchAgentKeys']);
+  object(device, 'device', ['version', 'id', 'platform', 'roots', 'workspaces', 'aliases', 'engines', 'overrides', 'orca', 'hookDependencies', 'instructionApprovals', 'native', 'acmProfiles', 'allowedWorkspaces', 'policyRoot', 'launchAgentKeys', 'win32DailyEnv']);
   schema(device.version === 1 && platforms.includes(device.platform) && device.platform === platform, 'device.version/platform 与当前设备不符');
   const localPath = (p) => isLocalPath(p, platform);
   if (own(device, 'policyRoot')) schema(localPath(device.policyRoot), 'policyRoot 需要预先核对的本机实体目录');
+  if (own(device, 'win32DailyEnv')) schema(platform === 'win32' && policy.version === 2 &&
+    own(device, 'policyRoot') && isId(device.win32DailyEnv), 'win32DailyEnv requires one named env and a pinned Windows v2 policy root');
   if (own(device, 'launchAgentKeys')) validateLaunchVariables(device.launchAgentKeys, 'device.launchAgentKeys', true);
   if (own(device, 'id')) schema(isId(device.id), 'device.id');
   indexed(values(device.aliases), 'aliases', isId, (p) => schema(localPath(p), 'aliases 需要本机绝对路径'));
@@ -190,7 +192,7 @@ export function validateDevice(device, policy, { platform = device?.platform } =
   });
   // Pi retains its explicit pilot. Codex always uses the caller's ordinary state root.
   indexed(values(device.native), 'native', (project) => own(device.workspaces, project), (bindings) => {
-    requireThat(!own(bindings, 'codex'), '旧 device.native.<项目>.codex 已停用。先把旧平台指令登记、审阅并批准为 ACM 必需指令，再移除旧绑定；普通 Codex 使用当前账号的默认配置。见 docs/microbeam-migration.md', 'CODEX_MIGRATION');
+    requireThat(!own(bindings, 'codex'), '旧 device.native.<项目>.codex 已停用。先把旧平台指令登记、审阅并批准为 ACM 必需指令，再移除旧绑定；普通 Codex 使用当前账号的默认配置。见 docs/platform-migration.md', 'CODEX_MIGRATION');
     object(bindings, 'native engines', ['pi']);
     for (const binding of Object.values(bindings)) {
       object(binding, 'native binding', ['root']);

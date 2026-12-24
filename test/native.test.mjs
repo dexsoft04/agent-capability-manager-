@@ -32,7 +32,7 @@ test('Codex 无命名文件：共用原生根，只添加业务指令和个人�
   const base = path.join(f.codex, 'config.toml');
   fs.appendFileSync(base, '\n[mcp_servers.never-copy]\ncommand = "/bin/true"\n[mcp_servers.never-copy.env]\nPASSWORD = "PASSWORD_MUST_NOT_LEAVE_NATIVE_CONFIG"\n');
   const original = fs.readFileSync(base, 'utf8');
-  const plans = [f.plan('codex'), f.plan('codex', 'developer'), f.plan('codex', 'reviewer', 'notebook')];
+  const plans = [f.plan('codex'), f.plan('codex', 'developer'), f.plan('codex', 'reviewer', 'demonotes')];
   assert.ok(plans.every((p) => p.view.native.root === f.codex && !Object.keys(p.native.envOverrides).length));
   assert.equal(fs.readdirSync(f.codex).some((n) => n.endsWith('.config.toml')), false);
   const sessions = plans.map((plan) => f.store.apply(plan, { expect: plan.view.digest }));
@@ -43,8 +43,8 @@ test('Codex 无命名文件：共用原生根，只添加业务指令和个人�
     assert.ok(!argv.includes('--profile') && !argv.includes('-p'));
     assert.doesNotMatch(argv.join('\n'), /NEVER|PASSWORD|mcp_servers|sandbox_mode|approval_policy|hooks/);
   }
-  assert.doesNotMatch(args[0].find((arg) => arg.startsWith('skills.config=')), /gameplay-e2e-testing/);
-  assert.match(args[1].find((arg) => arg.startsWith('skills.config=')), /gameplay-e2e-testing/);
+  assert.doesNotMatch(args[0].find((arg) => arg.startsWith('skills.config=')), /fixture-game-check/);
+  assert.match(args[1].find((arg) => arg.startsWith('skills.config=')), /fixture-game-check/);
   assert.ok(plans.every((p) => p.view.files.every((x) => !x.name.endsWith('SKILL.md') && !x.name.endsWith('config.toml'))));
   for (const { id } of sessions) assert.equal(f.store.rollback(id).removed, true);
   assert.equal(fs.readFileSync(base, 'utf8'), original);
@@ -52,10 +52,10 @@ test('Codex 无命名文件：共用原生根，只添加业务指令和个人�
 
 test('Codex HOME 下认得同一默认层；可选原生选项保持原指令，叠加冲突才拒绝', linux, (t) => {
   const f = fixture(t);
-  const workspace = path.join(f.home, 'worktrees', 'microbeam');
+  const workspace = path.join(f.home, 'worktrees', 'demogame');
   fs.mkdirSync(workspace, { recursive: true });
-  f.device.workspaces.mcbeam = [workspace];
-  f.device.aliases['mcbeam-main'] = workspace;
+  f.device.workspaces.demogame = [workspace];
+  f.device.aliases['demogame-main'] = workspace;
   put(path.join(f.codex, 'alternate.config.toml'), 'developer_instructions="NATIVE_VALUE_MUST_NOT_BE_EXPORTED"\n');
   const ctx = { ...f.context('codex'), workspace, codexProfile: 'alternate' };
   f.policy.instructions.reviewer.requiresNative = true;
@@ -81,7 +81,7 @@ test('Codex 拒绝失效的显式选项、旧业务绑定、默认指令冲突�
   const args = { ambient: f.ambient('codex') };
   const ctx = f.context('codex');
   assert.match(prepare(f.policy, f.device, { ...ctx, codexProfile: 'missing' }, args).view.issues.join(), /不退回默认/);
-  assert.throws(() => prepare(f.policy, { ...f.device, native: { mcbeam: { codex: { root: f.codex, profile: 'old' } } } }, ctx, args), { code: 'CODEX_MIGRATION' });
+  assert.throws(() => prepare(f.policy, { ...f.device, native: { demogame: { codex: { root: f.codex, profile: 'old' } } } }, ctx, args), { code: 'CODEX_MIGRATION' });
   const errors = () => f.plan('codex').view.issues.join('；');
   const base = path.join(f.codex, 'config.toml');
   const original = fs.readFileSync(base, 'utf8');
@@ -90,11 +90,11 @@ test('Codex 拒绝失效的显式选项、旧业务绑定、默认指令冲突�
   put(base, 'developer_instructions = "NATIVE_PLATFORM_MARKER"\n' + original);
   assert.match(errors(), /已有 developer_instructions/);
   put(base, original);
-  const nativePath = path.join(f.home, '.agents/skills/gameplay-e2e-testing/SKILL.md');
+  const nativePath = path.join(f.home, '.agents/skills/fixture-game-check/SKILL.md');
   fs.appendFileSync(base, `\n[[skills.config]]\npath=${JSON.stringify(nativePath)}\nenabled=false\n`);
   assert.match(errors(), /原生禁用/);
   fs.writeFileSync(base, original);
-  put(path.join(f.work, '.agents/skills/other-id/SKILL.md'), '---\nname: gameplay-e2e-testing\ndescription: collision\n---\n');
+  put(path.join(f.work, '.agents/skills/other-id/SKILL.md'), '---\nname: fixture-game-check\ndescription: collision\n---\n');
   assert.match(errors(), /同名来源不明/);
   put(path.join(f.work, '.codex/config.toml'), 'approval_policy="never"');
   const blocked = f.plan('codex');
@@ -111,14 +111,14 @@ test('Codex CLI 保持 HOME、认证环境及默认入口；可选 -p 和迁移�
   f.device.engines.codex = { executable: process.execPath, nodeEntry: stub };
   fs.writeFileSync(f.devicePath, encodeToml(f.device));
   const invoke = (action, extra = [], policyPath = f.policyPath) => spawnSync(process.execPath, [cli, action, '--policy', policyPath, '--device', f.devicePath,
-    '--project', 'mcbeam', '--engine', 'codex', '--role', 'reviewer', '--workspace', f.work, ...extra],
+    '--project', 'demogame', '--engine', 'codex', '--role', 'reviewer', '--workspace', f.work, ...extra],
   { env: { ...f.ambient('codex'), ACM_TEST_ID: 'inherit-me' }, encoding: 'utf8', timeout: 4000 });
   const defaultRun = invoke('run', ['--expect', f.plan('codex').view.digest]);
   assert.equal(defaultRun.status, 0, defaultRun.stderr);
   const { argv, root, home, cwd, inherited } = JSON.parse(defaultRun.stdout);
   assert.deepEqual([root, home, cwd, inherited], [null, f.home, f.work, 'inherit-me']);
   assert.ok(!argv.includes('--profile') && !argv.includes('-p'));
-  const passthrough = { version: 1, registry: {}, projects: { mcbeam: {}, notebook: {}, film: {} }, roles: ['reviewer'] };
+  const passthrough = { version: 1, registry: {}, projects: { demogame: {}, demonotes: {}, film: {} }, roles: ['reviewer'] };
   const bare = prepare(passthrough, { ...f.device, instructionApprovals: {} }, f.context('codex'), { ambient: f.ambient('codex') });
   assert.deepEqual(bare.view.issues, []);
   assert.deepEqual(nativeLaunchArgs(f.temp, bare), []);
@@ -166,24 +166,24 @@ test('一次性平台指令迁移不暴露正文、不登记批准、不覆盖�
 test('Codex 要求不可验证的业务 MCP 时阻塞；不将原生发现等同于 ACM 已装配', linux, (t) => {
   const f = fixture(t);
   f.policy.engines = ['codex'];
-  f.policy.tools = { 'required-example': { kind: 'native-mcp', project: 'mcbeam', required: true } };
+  f.policy.tools = { 'required-example': { kind: 'native-mcp', project: 'demogame', required: true } };
   assert.throws(() => f.plan('pi'), { code: 'POLICY_ENGINE' });
   const blocked = f.plan('codex');
   assert.equal(blocked.view.tools[0].status, 'declared-not-verified');
   assert.match(blocked.view.issues.join(), /必需工具/);
   assert.throws(() => f.store.apply(blocked), { code: 'PLAN_BLOCKED' });
-  assert.deepEqual(f.plan('codex', 'reviewer', 'notebook').view.tools, []);
+  assert.deepEqual(f.plan('codex', 'reviewer', 'demonotes').view.tools, []);
 });
 
 test('Pi 保留现有设置和路径，仅附加批准的指令与分角色私有技能', linux, (t) => {
   const f = fixture(t);
   const reviewer = f.plan('pi');
   const dev = f.plan('pi', 'developer');
-  const note = f.plan('pi', 'reviewer', 'notebook');
+  const note = f.plan('pi', 'reviewer', 'demonotes');
   for (const plan of [reviewer, dev, note]) assert.deepEqual(plan.view.issues, []);
   assert.notEqual(reviewer.view.digest, dev.view.digest);
-  assert.equal(reviewer.view.items.find((s) => s.id === 'gameplay-e2e-testing').origin, 'workspace');
-  assert.equal(dev.view.items.find((s) => s.id === 'gameplay-e2e-testing').origin, 'role');
+  assert.equal(reviewer.view.items.find((s) => s.id === 'fixture-game-check').origin, 'workspace');
+  assert.equal(dev.view.items.find((s) => s.id === 'fixture-game-check').origin, 'role');
   const r = f.store.apply(reviewer);
   const args = nativeLaunchArgs(r.directory, reviewer, 'literal $(not a shell)');
   assert.equal(args.filter((a) => a === '--append-system-prompt').length, 2);
@@ -195,8 +195,8 @@ test('Pi 保留现有设置和路径，仅附加批准的指令与分角色私�
   assert.equal(reviewer.native.envOverrides.PI_CODING_AGENT_DIR, f.pi);
   const privateAmbient = { ...f.ambient('pi'), OPENAI_API_KEY: 'CREDENTIAL_MUST_NOT_ENTER_A_PLAN' };
   assert.doesNotMatch(JSON.stringify(prepare(f.policy, f.device, f.context('pi'), { ambient: privateAmbient })), /CREDENTIAL_MUST_NOT_ENTER_A_PLAN/);
-  assert.ok(!dev.view.files.some((x) => x.name.includes('/gameplay-e2e-testing/')));
-  assert.ok(note.view.files.some((x) => x.name.includes('/notebook-review/')));
+  assert.ok(!dev.view.files.some((x) => x.name.includes('/fixture-game-check/')));
+  assert.ok(note.view.files.some((x) => x.name.includes('/fixture-notes-review/')));
   assert.ok(f.store.rollback(r.id).removed);
 });
 
@@ -207,19 +207,19 @@ test('Pi 拒绝无法盘点的扩展和包、被禁用同名及原生指令覆�
   const original = fs.readFileSync(settings);
   put(settings, '{"packages":["npm:uninspected-package"]}');
   assert.match(issues(), /已配置包/);
-  const local = put(path.join(f.pi, 'skills', 'other-id', 'SKILL.md'), '---\nname: gameplay-e2e-testing\ndescription: disabled collision\n---\n');
+  const local = put(path.join(f.pi, 'skills', 'other-id', 'SKILL.md'), '---\nname: fixture-game-check\ndescription: disabled collision\n---\n');
   put(settings, JSON.stringify({ skills: [`-${local}`] }));
   assert.match(issues(), /已禁用.*同名/);
   fs.renameSync(path.dirname(local), path.join(f.temp, 'disabled-source'));
   fs.writeFileSync(settings, original);
   const ext = put(path.join(f.pi, 'extensions', 'fixture.js'), 'throw new Error("metadata must not execute extensions");');
   assert.match(issues(), /自定义扩展/);
-  const installed = path.join(f.piHome, '.agents/skills/gameplay-e2e-testing');
-  fs.symlinkSync(path.join(f.device.roots.assets, f.policy.registry['gameplay-e2e-testing'].source.path), installed, 'dir');
+  const installed = path.join(f.piHome, '.agents/skills/fixture-game-check');
+  fs.symlinkSync(path.join(f.device.roots.assets, f.policy.registry['fixture-game-check'].source.path), installed, 'dir');
   const blocked = f.plan('pi').view;
   assert.equal(blocked.native.status, 'blocked');
   assert.equal(blocked.native.reuse.status, 'not-certified');
-  assert.deepEqual(blocked.native.reuse.requests.find((item) => item.id === 'gameplay-e2e-testing'), { id: 'gameplay-e2e-testing',
+  assert.deepEqual(blocked.native.reuse.requests.find((item) => item.id === 'fixture-game-check'), { id: 'fixture-game-check',
     requested: 'explicit', literalPaths: 1, distinctResolvedSources: 1, registeredPathSeen: true, enabled: 'unknown', effectiveInvocation: 'unknown' });
   fs.renameSync(installed, path.join(f.temp, 'observed-skill'));
   const originalPath = path.join(f.temp, 'pi-settings-target');
@@ -242,7 +242,7 @@ test('独立 CLI 显式原生 opt-in、预览漂移、原生 argv/env 与自动�
   f.device.engines.pi = { executable: process.execPath, nodeEntry: stub };
   fs.writeFileSync(f.devicePath, encodeToml(f.device));
   const invoke = (...extra) => spawnSync(process.execPath, [cli, 'run', '--policy', f.policyPath, '--device', f.devicePath,
-    '--project', 'mcbeam', '--engine', 'pi', '--role', 'reviewer', '--workspace', f.work, ...extra],
+    '--project', 'demogame', '--engine', 'pi', '--role', 'reviewer', '--workspace', f.work, ...extra],
   { env: f.ambient('pi'), encoding: 'utf8', timeout: 4000 });
   assert.equal(JSON.parse(invoke().stderr).error.code, 'NATIVE_OPT_IN');
   assert.equal(JSON.parse(invoke('--native', '--auth').stderr).error.code, 'NATIVE_AUTH');

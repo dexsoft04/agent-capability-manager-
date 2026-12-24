@@ -86,7 +86,7 @@ export async function verifyWin32CodexCatalog(spec, plan, args, ambient) {
         path.win32.relative(response.data[0].cwd, cwds[0]) === '', 'The native catalog workspace differs.');
     }
     const evidence = validateWin32Catalog(plan.view.native.selection, hooks.data[0], skills.data[0]);
-    console.error(JSON.stringify({ stage: 'codex-180-native-catalog-verified', ...evidence }));
+    if (process.stderr.isTTY) console.error(JSON.stringify({ stage: 'codex-180-native-catalog-verified', ...evidence }));
   } catch (error) {
     check(false, error?.code === 'CODEX_WIN32_CATALOG' ? error.message : 'The native Codex catalog could not be verified.');
   } finally {

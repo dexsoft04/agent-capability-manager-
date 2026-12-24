@@ -1,8 +1,8 @@
 ---
-name: repo-practices
+name: fixture-repo-review
 description: Demonstration fixture, not an installed asset.
 ---
 
-# repo-practices
+# fixture-repo-review
 
 Read the repository conventions. In your report separate observed behavior from assumptions.

@@ -1,5 +1,0 @@
-# Copy to a different filename to declare another environment. Device approval is separate.
-version = 1
-project = "zigo2048"
-roles = ["default", "developer", "reviewer"]
-defaultRole = "default"

@@ -5,10 +5,10 @@
 ```sh
 acm -- pi
 acm -- claude
-acm --env devops -- pi --no-session
-acm --env zigo2048 -- claude --model sonnet
-acm preview --engine pi --env devops
-acm doctor --engine claude --env zigo2048
+acm --env demodev -- pi --no-session
+acm --env demoweb -- claude --model sonnet
+acm preview --engine pi --env demodev
+acm doctor --engine claude --env demoweb
 ```
 
 `preview` 检查配置和本地资产，`verifiedVersions` 列出受支持版本。`doctor` 还用隔离环境核对已安装版本，并像启动一样要求设备绑定的 `engine_version` 与实装版本精确匹配。正常启动继承调用者的原生登录、配置、权限和发现机制。Pi 的受管安装可从版本标记解析发行入口，避免用带设置链接修复逻辑的 shell 包装器启动。设备中明确配置的引擎入口优先。原生管理命令或改变加载链的参数仍交给原生引擎，同时提示本次会话投递不在验证范围内。
