@@ -249,3 +249,47 @@ test('Win32 runs the installed native executable and both explicitly selected sh
   assert.equal(result.status, 126);
   assert.equal(JSON.parse(result.stderr).error.code, 'PROGRAM_EXEC');
 });
+
+test('Win32 bare ACM engine names use npm package executables without invoking shims', {
+  skip: process.platform !== 'win32' || process.arch !== 'x64',
+}, t => {
+  const f = fixture(t);
+  const appData = path.join(f.folder, 'fixture app data');
+  const npm = path.join(appData, 'npm');
+  const env = {
+    ...f.env, APPDATA: appData,
+    PATH: npm + path.delimiter + f.env.PATH,
+  };
+  delete env.ACM_CONFIG_DIR;
+  delete env.ACM_DEVICE_FILE;
+  const probe = `
+    console.log(JSON.stringify({ args: process.argv.slice(2), mode: process.env.ACM_MODE }));
+    process.exitCode = 43;
+  `;
+  const script = f.put('verify launch.cjs', probe);
+  const installed = {
+    codex: f.put('fixture app data/npm/node_modules/@openai/codex/node_modules/@openai/' +
+      'codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe', ''),
+    claude: f.put('fixture app data/npm/node_modules/@anthropic-ai/claude-code/bin/claude.exe', ''),
+  };
+  for (const target of Object.values(installed)) fs.copyFileSync(process.execPath, target);
+  f.put('fixture app data/npm/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js', probe);
+  for (const engine of ['codex', 'pi', 'claude']) {
+    f.put(`fixture app data/npm/${engine}.cmd`, '@echo OFF\r\nexit /b 99\r\n');
+    f.put(`fixture app data/npm/${engine}.ps1`, 'exit 99\n');
+  }
+  for (const withConfig of [false, true]) {
+    if (withConfig) {
+      const policy = f.put('npm-launch-config/config.toml', 'version = 2\n');
+      f.put('npm-launch-config/profiles/named.toml', '[launch.env]\nACM_MODE = "selected"\n');
+      env.ACM_CONFIG_DIR = path.dirname(policy);
+    }
+    for (const engine of ['codex', 'pi', 'claude']) {
+      const flags = withConfig ? ['--env', 'named'] : [];
+      const args = engine === 'pi' ? argvFixture : [script, ...argvFixture];
+      const result = f.invoke([...flags, '--', engine, ...args], { env });
+      assert.equal(result.status, 43, result.stderr);
+      assert.deepEqual(JSON.parse(result.stdout), { args: argvFixture, mode: withConfig ? 'selected' : 'parent' });
+    }
+  }
+});

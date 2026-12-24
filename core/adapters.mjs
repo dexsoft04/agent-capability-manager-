@@ -129,19 +129,47 @@ export function inspectAgentArgs(context, args) {
   return { context: { ...context, codexProfile: profile }, argv: args };
 }
 
+function windowsNpmEntries(engine, roots) {
+  return roots.flatMap(root => {
+    const modules = path.join(root, 'node_modules');
+    if (engine === 'codex' && process.arch === 'x64') {
+      const native = 'codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe';
+      return [
+        { file: path.join(modules, '@openai/codex/node_modules/@openai', native), prefix: [] },
+        { file: path.join(modules, '@openai', native), prefix: [] },
+      ];
+    }
+    if (engine === 'pi') {
+      return [{ file: process.execPath, prefix: [path.join(modules, '@earendil-works/pi-coding-agent/dist/bundle/cli.js')] }];
+    }
+    if (engine === 'claude') {
+      return [{ file: path.join(modules, '@anthropic-ai/claude-code/bin/claude.exe'), prefix: [] }];
+    }
+    return [];
+  });
+}
+
 export function executable(device, engine, ambient = process.env) {
   const options = device.engines?.[engine] ?? {};
-  const prefix = options.nodeEntry ? [options.nodeEntry] : [];
   const windows = process.platform === 'win32';
-  const directories = (ambient.PATH ?? ambient.Path ?? '').split(path.delimiter).filter((d) => path.isAbsolute(d));
-  const paths = options.executable ? [options.executable] : directories.map((p) => path.join(p, windows ? `${engine}.exe` : engine));
-  if (!options.executable && windows && engine === 'codex' && process.arch === 'x64' && isLocalPath(ambient.APPDATA, 'win32')) {
-    // npm's .cmd wrapper would reinterpret arguments. Resolve its native package directly.
-    paths.push(path.join(ambient.APPDATA, 'npm/node_modules/@openai/codex/node_modules/@openai',
-      'codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe'));
+  const pathKey = windows ? Object.keys(ambient).find(key => key.toUpperCase() === 'PATH') : 'PATH';
+  const searchPath = windows ? (pathKey ? ambient[pathKey] : '') : (ambient.PATH ?? ambient.Path ?? '');
+  const directories = searchPath.split(path.delimiter)
+    .map(folder => windows ? folder.replace(/^"(.*)"$/, '$1') : folder)
+    .filter(folder => path.isAbsolute(folder));
+  const candidates = options.executable
+    ? [{ file: options.executable, prefix: options.nodeEntry ? [options.nodeEntry] : [] }]
+    : directories.map(dir => ({ file: path.join(dir, windows ? `${engine}.exe` : engine), prefix: [] }));
+  if (!options.executable && windows) {
+    // npm shims reinterpret argv. Only select the packaged native binary or Node entry.
+    const appDataKey = Object.keys(ambient).find(key => key.toUpperCase() === 'APPDATA');
+    const appData = appDataKey ? ambient[appDataKey] : undefined;
+    const roots = directories.filter(dir => isLocalPath(dir, 'win32'));
+    if (isLocalPath(appData, 'win32')) roots.push(path.join(appData, 'npm'));
+    candidates.push(...windowsNpmEntries(engine, [...new Set(roots)]));
   }
   let refusedWrapper = false;
-  for (const file of paths) {
+  for (const { file, prefix } of candidates) {
     try {
       if (windows && !/\.exe$/i.test(file)) continue;
       fs.accessSync(file, windows ? fs.constants.R_OK : fs.constants.X_OK);

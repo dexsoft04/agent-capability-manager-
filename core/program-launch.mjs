@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { executable } from './adapters.mjs';
 import { hasAssemblyRequests, mergeAssembly, mergeLaunchVariables, validateLaunchVariables } from './assembly.mjs';
 import { AcmError, defaultDevicePath, defaultPolicyPath, hasCommonPolicy, isId, loadPolicy, readUserConfig, requireThat } from './config.mjs';
 import { pythonCommand } from './host.mjs';
@@ -125,6 +126,10 @@ export async function runProgram(program, args, name, { unmanagedEngine = false 
     if (typeof value === 'string') env[name] = value;
   }
   const launchPath = Object.keys(env).find(key => windows ? key.toUpperCase() === 'PATH' : key === 'PATH');
+  if (windows && unmanagedEngine) {
+    const { file, prefix } = executable({}, program, env);
+    return runWindowsProgram(file, [...prefix, ...args], env);
+  }
   const target = findProgram(program, launchPath ? env[launchPath] : windows ? '' : '/usr/bin:/bin');
   if (windows) return runWindowsProgram(target, args, env);
   // Node 22 aborts on execve failures. Replace it with the same trusted Python

@@ -25,6 +25,8 @@ acm --env network-diagnostics -- codex -p dev
 
 通用启动契约覆盖 Linux、macOS 和 Windows 10。Linux 与 macOS 走 POSIX 原生进程替换，Windows 走原生可执行文件与控制台，内建命令由显式指定的 shell 解释。该契约独立于各平台已验的引擎适配。当前 Linux 有实机 PTY 证据，macOS 未有实机结果，Win10 239 的现装短入口对通用 shell 返回 `LAUNCH_SYNTAX`。
 
+Windows 候选对 `codex`、`pi` 和 `claude` 裸名复用各引擎入口解析器。PATH 无同名 EXE 时，可定位 npm 包内的 Codex/Claude EXE 和由 Node 执行的 Pi 入口；参数由原生进程接收。该候选需要单独通过 Win32 夹具和短入口实测。
+
 公共层放共用选择，命名层只写差异。引擎能力按类型和 ID 覆盖公共层，省略项继承，空列表不清除公共项。原生未被声明的内容仍循原生发现。Skill、规则和 MCP 定义等继续维护各自原件，TOML 引用文件或 ID。
 
 ## 分发与撤回
@@ -82,7 +84,7 @@ Linux 从 `~/.local/bin/agent-key` 解析已安装的取值程序，并核验真
 
 2026-12-24 本机 Linux 用户级发行已更新到 `3d47106d9ed5`。更新前，`f2265d045ad6` 上的 `acm -- zsh` 返回 `LAUNCH_SYNTAX`。更新后，从默认入口验证了 zsh、sh、bash 和 `acm --env devops -- git --version`。发行包另通过 PTY、子进程继承、父 Shell 恢复、退出与 SIGINT、隔离取钥和三引擎回归。真实变量映射和 Win10 通用启动仍待各自验收。
 
-零配置启动与命名层独立存在已在 Linux 候选验证。空 HOME 和缺少配置根的场景均已对照原生 shell、Git 和三引擎的启动及退出，未创建 ACM 文件。已装 `3d47106d9ed5` 的零配置退出码仍为 2。
+Linux 用户级入口已更新至 `f641642aeec3`，保留 `3d47106d9ed5` 供回退。通过现用入口核对空 HOME、空配置目录和缺少配置根时三种 Shell 与 `printenv` 的退出行为，均未创建 ACM 文件。四个 ACM env 的三引擎预览与发布前一致。三引擎版本、独立 `codex-notebook` 入口和一组交互 PTY 对照已复验。
 
 - Linux 在普通终端和 PTY 中分别启动 zsh、sh、bash，检查 cwd、标准输入输出、引号和空参数、TTY、SIGINT 与退出码。用代表性外部 CLI 验证公共和命名覆盖、子进程继承以及退出后父 Shell 原值。
 - 用隔离假值核对显式取值、覆盖后只取有效引用、缺失授权或取值失败阻止启动及日志无值。并行复核 Codex、Pi、Claude Code 的原生适配和 Codex linked worktree 信任，独立核对 `codex-notebook` 入口。
