@@ -8,17 +8,17 @@
 
 整包摘要见 [SHA256SUMS](SHA256SUMS)。依赖、解包、安装、更新、回退和清理命令见 [用户级安装指南](../../docs/prebuilt-install.md)。
 
-这三个包由 `main` 的同一个源码提交 `9f7b4277719e25f1bc26d602ddb101bac88ec5c9` 构建。支持读取项目 `.env`，通过 `ACM_ENVS` 或 `--env` 按顺序合并多个 env，并用 `--porcelain=v1` 固定机器输出格式。
+这三个包由 `main` 的同一个源码提交 `e7630d5b5354e77eab83dbdc64514912f476ef61` 构建。包含 Linux Codex stdio App Server、Pi RPC、Claude Code 2.1.358 及 dsh 原生透传的启动更新。交互启动向 stderr 显示 ACM env 选择，协议启动默认静默。
 
 ```sh
-python3 scripts/build-prebuilt.py 9f7b4277719e25f1bc26d602ddb101bac88ec5c9 /path/to/output
+python3 scripts/build-prebuilt.py e7630d5b5354e77eab83dbdc64514912f476ef61 /path/to/output
 ```
 
 在 Linux x64 上用 Python 3.14.4、zlib 1.3.1 和 Go 1.26.4 构建两次，三个包和摘要清单逐字节一致。三个包内的程序清单均与上述源码逐文件比对。包内容通过个人账号路径、邮箱和凭据特征检查。
 
 ## 验收
 
-**Linux x64。** 本次源码的 `npm test` 共 125 项，120 项通过，5 项跳过。解包后在临时用户目录验证了版本化 JSON 帮助和通过项目 `.env` 启动外部程序。
+**Linux x64。** 本次源码的 `npm test` 共 127 项，122 项通过，5 项跳过。已通过用户级安装器更新现用入口并验证项目及子项目的 dotenv 选择、命令行覆盖、Codex stdio 握手和临时线程、Pi RPC 握手。两种结构化进程的 stderr 都为空，stdout 为各自原生协议记录。
 
 历史验收在隔离用户根从 `8e91cb2` 更新到 `5c9fe57`，经用户级入口验证全局帮助、20 个子命令、零配置和错误流。执行了 sh、bash、zsh 和 Codex 0.180.0、Pi 1.11.0、Claude Code 2.1.357 的版本探针。15 组现有 env 的只读预览与基线一致。回退只改版本指针，清理移除全部 84 个程序路径，配置、资产真源、导入 ZIP 和原生配置的样本逐字节一致。
 
