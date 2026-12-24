@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { encodeToml, loadPolicy, resolveSelection } from '../core/config.mjs';
+import { nativePlan } from '../core/native.mjs';
 
 const cli = fileURLToPath(new URL('../bin/acm.mjs', import.meta.url));
 const installer = fileURLToPath(new URL('../scripts/install-acm.mjs', import.meta.url));
@@ -156,6 +157,25 @@ test('a verified prefixed entry checks the wrapper’s Codex home and preserves 
   assert.equal(freshRun.root, f.abs('home/fresh'));
   assert.equal(fs.existsSync(f.abs('home/fresh')), false);
   assert.equal(ok(f.invoke('--', 'codex-mode')), 'mode');
+});
+
+test('a verified entry owns a missing native profile without relaxing explicit profile checks', unix, t => {
+  const temp = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'acm-entry-profile-'));
+  t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
+  const home = path.join(temp, 'home'), work = path.join(temp, 'work'), root = path.join(home, 'notebook');
+  fs.mkdirSync(home), fs.mkdirSync(work);
+  const ambient = { HOME: home, CODEX_HOME: root, PATH: process.env.PATH, TMPDIR: temp };
+  const plan = (entryProfile, entryRoot = true) => nativePlan('codex', null, work, [], () => null, false,
+    ambient, home, () => false, 'doc', undefined, undefined, [], undefined, entryProfile, entryRoot);
+  const wrapped = plan(true);
+  assert.deepEqual(wrapped.issues, []);
+  assert.equal(wrapped.view.root, root);
+  assert.equal(wrapped.args.includes('--profile'), false);
+  fs.mkdirSync(root);
+  const explicit = plan(false, false);
+  assert.match(explicit.issues.join('\n'), /找不到主动选择的 Codex 引擎配置文件/);
+  fs.mkdirSync(path.join(root, 'doc.config.toml'));
+  assert.match(plan(true).issues.join('\n'), /找不到主动选择的 Codex 引擎配置文件/);
 });
 
 test('the shared loader ignores sibling profiles and a named layer needs no native engine', unix, t => {

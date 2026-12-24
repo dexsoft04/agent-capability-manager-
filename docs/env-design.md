@@ -33,7 +33,7 @@ acm --env network-diagnostics -- codex-notebook --version
 
 ACM 按 `codex-`、`pi-`、`claude-` 匹配命令前缀，并核对目标是否为相应引擎的会话入口。可核对的入口沿用裸引擎的 `--env`、`.env` 和 `ACM_ENVS` 选择及装配，随后启动原入口并保留原生参数。前缀相同的管理工具，例如 `codex-mode`，继续使用普通程序路径。`acm preview --entry codex-notebook -- --version` 标记实际入口和引擎，并针对入口所选的根核对配置。已核对的格式包括同一原生可执行文件的别名、末尾以 `exec ENGINE "$@"` 透传的受支持 POSIX 脚本，以及 Windows Codex 的已知配置入口。ACM 不试运行任意包装脚本来推断其账号目录。
 
-`codex-notebook` 继续由 wrapper 选择独立的 `CODEX_HOME`。首次使用时该目录可以尚不存在，ACM 不代为创建，由原生入口按自身行为初始化；已存在的目录仍须是无重定向的本机实体目录。ACM 使用实际目录核对规则、指令、Skills、Hooks 和信任，账号及凭据保持由原生入口处理。启动变量在 ACM 中先按 `.env`、`[launch.env]`、调用进程的顺序选取，同名 `.env` 值优先于 ACM 取钥项。入口随后自行 `export` 的变量以入口为准，例如 `CODEX_HOME` 或 `ANTHROPIC_AUTH_TOKEN`。ACM 在装配时不会执行入口的取钥步骤，也不读取或输出账号凭据。
+`codex-notebook` 继续由 wrapper 选择独立的 `CODEX_HOME`。首次使用时该目录可以尚不存在，ACM 不代为创建，由原生入口按自身行为初始化；已存在的目录仍须是无重定向的本机实体目录。wrapper 自行选择的原生 profile 采用相同规则，ACM 不重复注入该参数；其配置文件可以尚不存在，但已存在的非普通文件或重定向仍会被拒绝。ACM 使用实际目录核对规则、指令、Skills、Hooks 和信任，账号及凭据保持由原生入口处理。启动变量在 ACM 中先按 `.env`、`[launch.env]`、调用进程的顺序选取，同名 `.env` 值优先于 ACM 取钥项。入口随后自行 `export` 的变量以入口为准，例如 `CODEX_HOME` 或 `ANTHROPIC_AUTH_TOKEN`。ACM 在装配时不会执行入口的取钥步骤，也不读取或输出账号凭据。
 
 Windows 10 与 Linux 使用相同的 env 选择和 Pi、Claude 装配入口。公共层和命名层均可在没有设备文件时选择。旧设备文件中的 `win32DailyEnv` 可保留，启动选择忽略这个字段。设备文件仍可为实际引用的资产和独立指令提供来源及内容批准。Pi、Claude 和 Codex 均从已解析的原生入口启动，版本探针仅用于诊断，不影响启动。
 

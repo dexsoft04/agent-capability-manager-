@@ -170,7 +170,7 @@ export function codexOriginSkills(root, rules = [], plugins = {}, list) {
   return [...rows.values()];
 }
 
-function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, contract, contractSourceOf, skillRows = [], assemblyOptions, ambient) {
+function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, contract, contractSourceOf, skillRows = [], assemblyOptions, ambient, entrySetsProfile = false) {
   // Codex on Windows uses the account profile even with a process-local USERPROFILE.
   const account = windows ? os.userInfo().homedir : home;
   stop(absolute(account), 'Invalid account profile');
@@ -178,9 +178,13 @@ function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, c
   const base = codexConfig(config, contract);
   addStamp(config);
   const named = profile ? path.join(root, `${profile}.config.toml`) : null;
-  stop(!named || stat(named, false)?.isFile(), '找不到主动选择的 Codex 引擎配置文件；不退回默认入口');
-  const overlay = named ? codexConfig(named, contract) : emptyToml;
-  if (named) addStamp(named);
+  const namedStat = named ? stat(named, false) : null;
+  // A verified wrapper supplies this profile itself. Its native engine may
+  // initialize the file, but an existing non-file or redirect is never ignored.
+  stop(!named || namedStat?.isFile() || !namedStat && entrySetsProfile,
+    '找不到主动选择的 Codex 引擎配置文件；不退回默认入口');
+  const overlay = namedStat ? codexConfig(named, contract) : emptyToml;
+  if (namedStat) addStamp(named);
   const assembly = assemblyOptions?.assembly;
   if (hasAssemblyRequests(assembly)) {
     const repositories = dirs.flatMap(dir => {
@@ -448,11 +452,13 @@ export function nativePlan(engine, binding, workspace, items, sourceOf, guidance
     };
     const dirs = parentDirs(workspace);
     if (engine === 'pi' && items.some(({ mode }) => mode !== 'disabled')) view.reuse = piReuseDiagnostic(root, home, dirs, items, sourceOf);
-    const compiled = isCodex ? codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, contract, contractSourceOf, skillRows, assemblyOptions, ambient) : pi(root, home, dirs, items, guidance, addStamp);
+    const compiled = isCodex ? codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, contract, contractSourceOf,
+      skillRows, assemblyOptions, ambient, entrySetsProfile) : pi(root, home, dirs, items, guidance, addStamp);
     const envOverrides = isCodex ? {} : { [variable]: root };
     const fingerprint = createHash('sha256').update(JSON.stringify([root, home, workspace, stamps, compiled])).digest('hex');
     const { args, selectionIssues, sourceDigests, ...inventory } = compiled;
-    if (entrySetsProfile && args[1] === '--profile') args.splice(1, 2);
+    const profileArg = args[0] === '--no-daemon' ? 1 : 0;
+    if (entrySetsProfile && args[profileArg] === '--profile') args.splice(profileArg, 2);
     return { view: { ...view, ...inventory, root, fingerprint, status: 'candidate' }, args, home, envOverrides,
       issues: selectionIssues ?? inventory.contract?.issues ?? [] };
   } catch (error) {
