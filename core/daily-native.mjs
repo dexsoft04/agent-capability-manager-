@@ -142,6 +142,14 @@ function checkGuide(readReference, kind, file) {
   return ref;
 }
 
+function claudeHasNativeGuide(root, workspace, file) {
+  if (real(path.join(root, 'CLAUDE.md')) === file) return true;
+  for (let dir = workspace; ; dir = path.dirname(dir)) {
+    if (['CLAUDE.md', '.claude/CLAUDE.md', 'CLAUDE.local.md'].some(name => real(path.join(dir, name)) === file)) return true;
+    if (dir === path.dirname(dir)) return false;
+  }
+}
+
 const outcome = (fn, keys) => {
   try { return { ...keys, ...fn() }; } catch (error) {
     return { ...keys, status: 'unverified', reason: error instanceof AcmError ? error.message : 'Source is unreadable.' };
@@ -163,7 +171,7 @@ export function dailyPlan(policy, device, context, ambient = process.env, versio
     if (!file) continue;
     guidance[kind] = outcome(() => {
       const ref = checkGuide(readReference, kind, file);
-      if (engine === 'claude' && kind === 'rules' && real(path.join(root, 'CLAUDE.md')) === ref.canonical) {
+      if (engine === 'claude' && claudeHasNativeGuide(root, workspace, ref.canonical)) {
         return { status: 'native-candidate' };
       }
       documents[kind] = ref;
@@ -179,11 +187,17 @@ export function dailyPlan(policy, device, context, ambient = process.env, versio
   for (const kind of ['subagents', 'workflows']) {
     if (assembly[kind].length) unsupported[kind] = assembly[kind];
   }
-  if (assembly.hooks.require_native || bindings.hooks.some(row => row.status === 'unverified')) unsupported.hooks = assembly.hooks;
+  if (bindings.hooks.some(row => row.status === 'unverified') ||
+      assembly.hooks.require_native && !bindings.hooks.some(row => row.status === 'native-hook-matched')) unsupported.hooks = assembly.hooks;
+  const issues = [...bindings.problems];
+  if (assembly.hooks.require_native && (!bindings.hooks.some(row => row.status === 'native-hook-matched') ||
+      bindings.hooks.some(row => row.mode !== 'disabled' && row.status !== 'native-hook-matched'))) {
+    issues.push('The env requires native Hooks; select and verify the native bindings before launching.');
+  }
   const view = {
     engine, ...(context.acmProfile && { env: context.acmProfile }), workspace, verifiedVersions,
     ...guidance, skills: skills.map(({ source, manualBody, filter, ...row }) => row),
-    mcp: bindings.mcp, hooks: bindings.hooks, issues: bindings.problems, unsupported,
+    mcp: bindings.mcp, hooks: bindings.hooks, nativeHooksRequired: assembly.hooks.require_native, issues, unsupported,
   };
   return { view, additions: skills.filter(row => row.source), filters: skills.flatMap(row => row.filter ? [row.filter] : []), documents, bindings };
 }
@@ -193,6 +207,7 @@ function warn(view) {
   const excluded = view.skills.filter(row => row.status === 'excluded').length;
   const filtered = view.skills.filter(row => row.status === 'prompt-filtered').length;
   const pending = view.skills.filter(row => row.status === 'native-candidate').length;
+  const nativeGuides = ['rules', 'instructions'].filter(kind => view[kind]?.status === 'native-candidate');
   const groups = [...Object.keys(view.unsupported),
     ...['rules', 'instructions'].filter(kind => view[kind]?.status === 'unverified')];
   const messages = [];
@@ -203,6 +218,7 @@ function warn(view) {
   if (excluded) messages.push(`${excluded} Skills omitted by ACM; native discovery remains`);
   if (filtered) messages.push(`${filtered} Pi user Skill copies configured for exact-source prompt filtering; native commands remain`);
   if (pending) messages.push(`${pending} Skill selections use native discovery; effective catalog unverified`);
+  if (nativeGuides.length) messages.push(`matching native guidance retained: ${nativeGuides.join(', ')}; effective loading unverified`);
   if (messages.length) console.error(`ACM ${view.engine}: ${messages.join('. ')}. See acm preview --engine ${view.engine}${view.env ? ` --env ${view.env}` : ''}.`);
 }
 
@@ -310,7 +326,7 @@ export function probeDaily(device, engine, ambient = process.env) {
   return { version, file, prefix, compatible: nativeEngines[engine].versions.includes(version), installRoot: target.installRoot };
 }
 
-export async function runDaily(policy, device, context, argv, checkConfiguration, ambient = process.env) {
+export async function runDaily(policy, device, context, argv, checkConfiguration, ambient = process.env, launchEnvironment = env => env) {
   const { engine, workspace } = context;
   const profile = nativeEngines[engine];
   const spec = probeDaily(device, engine, ambient);
@@ -325,15 +341,18 @@ export async function runDaily(policy, device, context, argv, checkConfiguration
     engine === 'claude' && Boolean(ambient.CLAUDE_CODE_SAFE_MODE || ambient.CLAUDE_CODE_RESTRICTED);
   const required = [...plan.view.mcp, ...plan.view.hooks].filter(row => row.required);
   if (native) {
-    requireThat(utility || !required.length, 'The selected native mode cannot guarantee the required ACM Hook or MCP bindings.', 'SESSION_BINDING_REQUIRED');
+    requireThat(utility || !required.length && !plan.view.nativeHooksRequired,
+      'The selected native mode cannot guarantee the required ACM Hook or MCP bindings.', 'SESSION_BINDING_REQUIRED');
     console.error(`ACM ${engine}: native command or mode selected; ACM session projection is unverified in this mode.`);
-    return processExit(spec, argv, { cwd: workspace, env: callerEnv });
+    checkConfiguration();
+    return processExit(spec, argv, { cwd: workspace, env: launchEnvironment(callerEnv) });
   }
   requireThat(!plan.view.issues.length, plan.view.issues.join(' '), 'SESSION_BINDING_REQUIRED');
   const stopsBinding = engine === 'pi' ? /^(?:--no-mcp(?:=|$)|--extension(?:=|$)|-e)/ :
     /^(?:--settings|--setting-sources|--mcp-config|--strict-mcp-config|--add-dir)(?:=|$)/;
   const conflictingOptions = options.some(arg => stopsBinding.test(arg));
-  requireThat(!conflictingOptions || !required.length, 'Caller-supplied native source options prevent verification of required bindings.', 'SESSION_BINDING_REQUIRED');
+  requireThat(!conflictingOptions || !required.length && !plan.view.nativeHooksRequired,
+    'Caller-supplied native source options prevent verification of required bindings.', 'SESSION_BINDING_REQUIRED');
   const servers = conflictingOptions ? [] : plan.bindings.servers;
   if (conflictingOptions && (plan.bindings.servers.length || plan.view.hooks.some(row => row.status === 'native-hook-matched'))) {
     console.error(`ACM ${engine}: caller-supplied native source options take precedence over optional ACM bindings.`);
@@ -348,8 +367,9 @@ export async function runDaily(policy, device, context, argv, checkConfiguration
   const staged = plan.additions.length || plan.filters.length || Object.keys(plan.documents).length || servers.length;
   warn(plan.view);
   if (!staged) {
+    checkConfiguration();
     plan.bindings.verify();
-    return processExit(spec, argv, { cwd: workspace, env: callerEnv });
+    return processExit(spec, argv, { cwd: workspace, env: launchEnvironment(callerEnv) });
   }
   const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'acm-native-'));
   try {
@@ -357,7 +377,7 @@ export async function runDaily(policy, device, context, argv, checkConfiguration
       : assembleClaude(stage, plan, callerEnv, servers, argv);
     checkConfiguration();
     plan.bindings.verify();
-    return await processExit(spec, args, { cwd: workspace, env });
+    return await processExit(spec, args, { cwd: workspace, env: launchEnvironment(env) });
   } finally {
     fs.rmSync(stage, { recursive: true, force: true });
   }

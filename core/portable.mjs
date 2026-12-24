@@ -3,7 +3,8 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
-import { validateAssemblyLayer, mergeAssembly } from './assembly.mjs';
+import { validateAssemblyLayer, mergeAssembly, mergeLaunchVariables } from './assembly.mjs';
+import { launchDeclarations, launchKeyHelper, launchVariableView } from './program-launch.mjs';
 import { defaultPolicyPath, isId, isLocalPath, parseUserToml } from './config.mjs';
 import { pythonCommand } from './host.mjs';
 import { publishImport, replace, undoImport, withDeviceLock } from './portable-batch.mjs';
@@ -41,22 +42,23 @@ function browseSource(source) {
   return { control, profiles: physicalDirectory(path.join(control, 'profiles')), assets };
 }
 
-function commonLayer(files) {
+function commonLayer(files, forTransfer = true) {
   const data = parseUserToml(bytesOf(files['']), 'Common config');
   validateAssemblyLayer(data, 'Common config', true);
-  fail(!data.rules || path.posix.basename(data.rules.file) === 'AGENTS.md',
+  fail(!forTransfer || !data.rules || path.posix.basename(data.rules.file) === 'AGENTS.md',
     'Common rules must reference a complete AGENTS.md file.', 'PORTABLE_CONFIG');
   return data;
 }
 
-function profileLayer(files, name) {
+function profileLayer(files, name, forTransfer = true) {
   const { description, ...layer } = parseUserToml(bytesOf(files['']), 'Profile ' + name);
-  fail(description === undefined || typeof description === 'string' && /^[ -~]{1,160}$/.test(description) && description.trim(),
+  const validDescription = typeof description === 'string' && /^[ -~]{1,160}$/.test(description) && description.trim();
+  fail(!forTransfer || description === undefined || validDescription,
     'Profile description must be a short line of printable text.', 'PORTABLE_CONFIG');
   validateAssemblyLayer(layer, name);
   const rule = layer.rules?.file && path.posix.basename(layer.rules.file);
-  fail(!rule || rule === `AGENTS.${name}.md`, `Profile rules must reference the complete AGENTS.${name}.md file.`, 'PORTABLE_CONFIG');
-  return { layer, description };
+  fail(!forTransfer || !rule || rule === `AGENTS.${name}.md`, `Env rules must reference the complete AGENTS.${name}.md file for transfer.`, 'PORTABLE_CONFIG');
+  return { layer, description: validDescription ? description.trim() : undefined };
 }
 
 function entries(assembly) {
@@ -65,25 +67,33 @@ function entries(assembly) {
 }
 
 function required(common, profile) {
+  mergeLaunchVariables(common, profile);
   return Object.entries(entries(mergeAssembly(common, profile))).flatMap(([kind, rows]) => rows
     .filter(row => row.mode !== 'disabled').map(row => ({ kind, name: row.id ?? row.file })));
 }
 
-function activeProfiles(dir) {
+function activeProfiles(dir, browseCommon) {
   if (!stat(dir.profiles)) return [];
   const names = fs.readdirSync(dir.profiles).filter(file => file.endsWith('.toml') && isId(file.slice(0, -5)));
   fail(names.length <= 64, 'Too many local profiles.');
   return names.sort().map(file => {
     const name = file.slice(0, -5);
     const snapshot = resourceSnapshot(dir, 'profile', name);
-    try { return { name, files: snapshot.files, ...profileLayer(snapshot.files, name) }; }
+    try {
+      const selected = profileLayer(snapshot.files, name, !browseCommon);
+      if (browseCommon) {
+        mergeAssembly(browseCommon, selected.layer);
+        launchDeclarations({ ...browseCommon, acmProfiles: { [name]: selected.layer } }, name);
+      }
+      return { name, files: snapshot.files, ...selected };
+    }
     catch { return { name, invalid: true }; }
   });
 }
 
-function commonSnapshot(dir) {
+function commonSnapshot(dir, forTransfer = true) {
   const files = capture(dir, 'common', 'common');
-  return { files, layer: commonLayer(files ?? minimalCommon) };
+  return { files, layer: commonLayer(files ?? minimalCommon, forTransfer) };
 }
 
 const readPlan = (dir, offered = new Map()) => boundedReader(({ kind, name }) =>
@@ -102,17 +112,24 @@ function availability(references, read, checkExecutable = true) {
 function checkProfile(dir, name) {
   const profile = capture(dir, 'profile', name);
   fail(profile, `Unknown local profile: ${name}.`, 'PORTABLE_CONFIG');
-  const selection = required(commonSnapshot(dir).layer, profileLayer(profile, name).layer);
+  const common = commonSnapshot(dir, false).layer;
+  const layer = profileLayer(profile, name, false).layer;
+  const selection = required(common, layer);
   const { missing } = availability(selection, readPlan(dir));
+  const variables = launchDeclarations({ ...common, acmProfiles: { [name]: layer } }, name);
+  launchKeyHelper(variables, defaultPolicyPath());
   return { name, status: missing.length ? 'incomplete' : 'ready', missing,
-    ...(selection.some(({ kind }) => kind === 'hooks') && { nativeHookRegistration: 'not-checked' }) };
+    ...(variables.length && { launchVariables: launchVariableView(variables) }),
+    ...((common.hooks?.require_native || layer.hooks?.require_native || selection.some(({ kind }) => kind === 'hooks')) &&
+      { nativeHookRegistration: 'not-checked' }) };
 }
 
 function describe(dir, opts) {
   const profile = capture(dir, 'profile', opts.name);
   fail(profile, `Unknown local profile: ${opts.name}.`, 'PORTABLE_CONFIG');
-  const { layer, description } = profileLayer(profile, opts.name);
-  const common = commonSnapshot(dir).layer, merged = mergeAssembly(common, layer);
+  const { layer, description } = profileLayer(profile, opts.name, false);
+  const common = commonSnapshot(dir, false).layer, merged = mergeAssembly(common, layer);
+  const variables = launchDeclarations({ ...common, acmProfiles: { [opts.name]: layer } }, opts.name);
   const selected = entries(merged);
   for (const [kind, rows] of Object.entries(selected)) {
     selected[kind] = rows.flatMap(row => {
@@ -124,7 +141,9 @@ function describe(dir, opts) {
     });
     if (opts.origin && !selected[kind].length) delete selected[kind];
   }
-  return { name: opts.name, ...(description && { description }), entries: selected, requireNativeHooks: {
+  return { name: opts.name, ...(description && { description }),
+    ...(!opts.origin && variables.length && { launchVariables: launchVariableView(variables) }),
+    entries: selected, requireNativeHooks: {
     value: !opts.origin && merged.hooks.require_native,
     sources: opts.origin ? [] : [...(common.hooks?.require_native ? ['common'] : []), ...(layer.hooks?.require_native ? ['profile'] : [])],
   } };
@@ -396,7 +415,7 @@ function importPackage(dir, incoming, force) {
 }
 
 function fingerprintAssembly(common, profile) {
-  return JSON.stringify(mergeAssembly(common, profile));
+  return JSON.stringify([mergeAssembly(common, profile), mergeLaunchVariables(common, profile).sort(([a], [b]) => a.localeCompare(b, 'en'))]);
 }
 
 function neededElsewhere(dir, kind, name) {
@@ -418,7 +437,7 @@ export function portable(action, opts) {
   if (opts.locations) Object.assign(dir, loadLocations(opts.locations, dir));
   else { dir.roots = {}; dir.sources = {}; }
   dir.writeLocations = ['apply', 'import', 'undo-import'].includes(action);
-  if (action === 'list') return { profiles: activeProfiles(dir).filter(row => !row.invalid)
+  if (action === 'list') return { profiles: activeProfiles(dir, commonSnapshot(dir, false).layer).filter(row => !row.invalid)
     .map(({ name, description }) => ({ name, ...(description && { description }) })) };
   if (action === 'describe') return describe(dir, opts);
   if (action === 'check') return checkProfile(dir, opts.name);

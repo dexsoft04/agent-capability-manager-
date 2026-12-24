@@ -1,17 +1,18 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
-import { AcmError, defaultDevicePath, defaultPolicyPath, engines, hasCommonPolicy, isId, loadPolicy, readUserConfig, requireThat, resolveSelection, validateDevice } from '../core/config.mjs';
+import { AcmError, defaultDevicePath, defaultPolicyPath, engines, hasCommonPolicy, isId, readUserConfig, requireThat, resolveSelection, validateDevice } from '../core/config.mjs';
 import { codexProfileOption, isCodexProfile } from '../core/adapters.mjs';
-import { compare, doctor, linkSkill, prepare, requireTrustedConfiguration, skillDestination, verifyPolicyRoot, withWorkspaceTrust } from '../core/plan.mjs';
+import { compare, doctor, linkSkill, prepare, requireTrustedConfiguration, skillDestination, withWorkspaceTrust } from '../core/plan.mjs';
 import { distribute } from '../core/distribution.mjs';
 import { portable } from '../core/portable.mjs';
-import { run } from '../core/run.mjs';
+import { codexProjectionIssue, run } from '../core/run.mjs';
 import { dailyPlan, probeDaily, runDaily } from '../core/daily-native.mjs';
 import { SessionStore } from '../core/store.mjs';
 import { assembleCodex } from '../core/codex-assembly.mjs';
 import { hasAssemblyRequests, mergeAssembly } from '../core/assembly.mjs';
-import { runProgram } from '../core/program-launch.mjs';
+import { applyLaunchKeys, launchDeclarations, launchKeyHelper, launchVariableView, managedLaunchVariables,
+  overlayLaunchVariables, readLaunchDevice, readLaunchPolicy, runProgram } from '../core/program-launch.mjs';
 
 const usage = `Agent Capability Manager
 
@@ -26,13 +27,13 @@ Browse (read-only)
 
 List shows names and descriptions. Use --names for one bare name per line
 or --json for structured data. Describe is an alias for desc.
-SOURCE identifies the common/profile layer. ORIGIN uses verified asset
+SOURCE identifies the common or named env layer. ORIGIN uses verified asset
 classification. LAST MODIFIED is the local definition's UTC date when
 available from a source, as opposed to an ACM copy. VISIBLE is a configured
 Skill value (1 default-visible; 0 explicit or disabled). A dash means unknown
 or inapplicable. Inventory browsing does not verify native availability.
 
-Check assets (read-only)
+Check portable assets and launch declarations (read-only)
   acm check devops [--locations FILE.toml]
 
 Install or remove one environment
@@ -176,6 +177,11 @@ function parseEntry(args) {
   return { ...parse(['run', ...normalized, '--engine', engine]), agentArgv: args.slice(boundary + 2) };
 }
 const output = (data) => console.log(JSON.stringify(data, null, 2));
+function engineView(view, engine, variableView) {
+  const issue = engine === 'codex' && codexProjectionIssue(view.assembly, view.native?.selection, view.engine?.version);
+  return { ...view, ...variableView, ...(issue && { launchBlocked: issue }),
+    ...(view.native && issue && { native: { ...view.native, status: 'blocked' } }) };
+}
 const capabilityLabels = {
   rules: 'Rules', instructions: 'Instructions', skills: 'Skills', workflows: 'Workflows',
   subagents: 'Roles', mcp: 'MCP', hooks: 'Hooks',
@@ -265,7 +271,10 @@ function outputDevice(action, opts) {
   if (result.description) lines.push(`Description: ${result.description}`);
   const capabilities = capabilityTable(result, process.stdout.columns || 120);
   lines.push(...capabilities);
-  if (!capabilities.length) {
+  if (result.launchVariables?.length) {
+    lines.push('Launch variables', ...table(['NAME', 'SOURCE'], result.launchVariables.map(({ name, source }) => [name, source])));
+  }
+  if (!capabilities.length && !result.launchVariables?.length) {
     lines.push(opts.origin ? `No capabilities match origin: ${opts.origin}.` : 'No capability declarations.');
   }
   console.log(lines.join('\n'));
@@ -289,15 +298,12 @@ async function main() {
   if (action === 'rollback') return output(new SessionStore().rollback(opts.session));
   const policyPath = opts.policy ? path.resolve(opts.policy) : defaultPolicyPath();
   const profile = opts['acm-profile'];
-  const unmanagedEntry = agentArgv !== undefined && ['codex', 'pi', 'claude'].includes(opts.engine) &&
+  const standardEntry = agentArgv !== undefined && ['codex', 'pi', 'claude'].includes(opts.engine) &&
     Object.keys(opts).every(key => ['engine', 'acm-profile'].includes(key));
-  const allowMissingCommon = unmanagedEntry && !hasCommonPolicy(policyPath);
-  if (allowMissingCommon && profile === undefined) {
+  if (standardEntry && profile === undefined && !hasCommonPolicy(policyPath)) {
     process.exitCode = await runProgram(opts.engine, agentArgv, undefined, { unmanagedEngine: true });
     return;
   }
-  if (allowMissingCommon) requireThat(isId(profile) && fs.lstatSync(path.dirname(policyPath), { throwIfNoEntry: false }),
-    'The selected ACM env does not exist or has an invalid name.', 'ACM_PROFILE_SOURCE');
   const devicePath = opts.device ? path.resolve(opts.device) : defaultDevicePath(policyPath, { explicit: Boolean(opts.policy) });
   const hasDevice = Boolean(fs.lstatSync(devicePath, { throwIfNoEntry: false }));
   if (action === 'asset-path' || action === 'link-skill') {
@@ -307,90 +313,108 @@ async function main() {
     requireTrustedConfiguration(device, devicePath);
     return output((action === 'asset-path' ? skillDestination : linkSkill)(device, opts.kind, opts.id));
   }
-  const linked = fs.realpathSync(path.dirname(policyPath)) !== path.dirname(policyPath);
-  const deviceInput = (linked && hasDevice) || opts.device ? readUserConfig(devicePath, 'device') : undefined;
-  const loadOptions = { profile, allProfiles: action === 'registry', allowMissingCommon };
-  const resolvedPolicy = verifyPolicyRoot(policyPath, devicePath, deviceInput, loadOptions);
-  const { policy, profileFiles } = loadPolicy(resolvedPolicy, loadOptions);
-  if (linked) requireTrustedConfiguration(deviceInput, ...profileFiles);
-  // Keep explicit device bindings on the managed route, even for an empty layer.
-  if (unmanagedEntry && !hasDevice && policy.version === 2 && !hasAssemblyRequests(mergeAssembly(policy, policy.acmProfiles?.[profile]))) {
-    process.exitCode = await runProgram(opts.engine, agentArgv, profile, { unmanagedEngine: true });
+  const loadOptions = { devicePath, explicitPolicy: Boolean(opts.policy), allProfiles: action === 'registry' };
+  const { policy, profileFiles, resolvedPolicy, commonPresent } = readLaunchPolicy(profile, policyPath, loadOptions);
+  const deviceInput = opts.device ? readLaunchDevice(devicePath, 'DEVICE_REQUIRED') : undefined;
+  let engineDevice;
+  const nativeOnly = policy.version === 2 && !hasAssemblyRequests(mergeAssembly(policy, policy.acmProfiles?.[profile]));
+  const nativeInspect = action === 'preview' && ['codex', 'pi', 'claude'].includes(opts.engine) &&
+    Object.keys(opts).every(key => ['engine', 'acm-profile'].includes(key));
+  if (nativeOnly && (standardEntry || nativeInspect)) {
+    engineDevice = hasDevice && (commonPresent || profile !== undefined) ? readLaunchDevice(devicePath, 'DEVICE_REQUIRED') : undefined;
+    const configured = engineDevice?.engines?.[opts.engine]?.executable;
+    if (!configured || dailyEngine && process.platform !== 'linux') {
+      if (standardEntry) {
+        if (configured) validateDevice(engineDevice, policy, { platform: process.platform });
+        process.exitCode = await runProgram(opts.engine, agentArgv, profile,
+          { unmanagedEngine: true, policyPath, policy, device: configured ? engineDevice : undefined });
+      } else {
+        const variables = launchDeclarations(policy, profile);
+        launchKeyHelper(variables, policyPath, devicePath);
+        output({ engine: opts.engine, ...(profile && { env: profile }), mode: 'native-launch',
+          launchVariables: launchVariableView(variables), executionAllowed: false });
+      }
+      return;
+    }
+  }
+  if (action === 'registry') {
+    output({ registry: policy.registry ?? {}, hooks: policy.hooks ?? {}, tools: policy.tools ?? {}, instructions: policy.instructions ?? {},
+      projects: Object.keys(policy.projects ?? {}), roles: policy.roles ?? [],
+      ...(policy.version === 2 ? { version: 2, assembly: resolveSelection(policy, undefined, {}).assembly } : {}),
+      ...(policy.codexContracts ? { codexContracts: Object.keys(policy.codexContracts) } : {}), acmProfiles: Object.keys(policy.acmProfiles ?? {}) });
     return;
   }
-  if (action === 'registry') return output({ registry: policy.registry ?? {}, hooks: policy.hooks ?? {}, tools: policy.tools ?? {}, instructions: policy.instructions ?? {},
-    projects: Object.keys(policy.projects ?? {}), roles: policy.roles ?? [],
-    ...(policy.version === 2 ? { version: 2, assembly: resolveSelection(policy, undefined, {}).assembly } : {}),
-    ...(policy.codexContracts ? { codexContracts: Object.keys(policy.codexContracts) } : {}), acmProfiles: Object.keys(policy.acmProfiles ?? {}) });
   requireThat(!opts.project || !opts['acm-profile'], '--project 和 --env 不能并用', 'ACM_PROFILE');
   if (opts.expect) requireThat(/^[a-f0-9]{64}$/.test(opts.expect), '--expect 需要预览中的 64 位 SHA-256');
-  const staticOnly = opts.simulate || (['resolve', 'preview'].includes(action) && (!hasDevice || !opts.engine));
+  const staticOnly = opts.simulate || (['resolve', 'preview'].includes(action) && (!opts.engine || !hasDevice && policy.version !== 2));
   requireThat(staticOnly || !opts.alias, '--alias 仅用于静态模拟；本机真实工作区按规范路径匹配');
   requireThat(!opts.codexProfile || (opts.engine === 'codex' && !staticOnly), '引擎 profile 仅用于本机 Codex，不参与静态预览');
   const context = { project: opts.project, acmProfile: opts['acm-profile'], engine: opts.engine, role: opts.role,
     workspace: path.resolve(opts.workspace ?? process.cwd()), codexProfile: opts.codexProfile };
+  const variables = launchDeclarations(policy, profile);
+  const variableView = variables.length ? { launchVariables: launchVariableView(variables) } : {};
   if (staticOnly) {
     const device = opts.device ? deviceInput : undefined;
     const selection = resolveSelection(policy, device, { ...context, alias: opts.alias ?? null });
     if (selection.codex) selection.codexAssembly = assembleCodex(selection.codex).summary;
-    output({ ...selection, simulation: true, authorization: 'not-checked', executionAllowed: false });
+    output({ ...selection, ...variableView, simulation: true, authorization: 'not-checked', executionAllowed: false });
     if (selection.issues.length) process.exitCode = 2;
     return;
   }
-  requireThat(hasDevice && opts.engine, '装配/运行需要 --engine 和可信设备 TOML', 'DEVICE_REQUIRED');
-  // The managed Linux Codex launcher uses the pinned, linked ACM configuration.
-  // Keep workspace grants on legacy and standalone Codex configurations.
-  const currentDirectoryEntry = policy.version === 2 && (dailyLaunch || dailyPreview ||
-    context.engine === 'codex' && linked && !opts.policy && !opts.device && !opts.workspace);
-  const trustDevice = input => currentDirectoryEntry ? withWorkspaceTrust(input, context) : input;
-  const device = trustDevice(validateDevice(deviceInput ?? readUserConfig(devicePath, 'device'), policy, { platform: process.platform }));
+  requireThat(opts.engine && (hasDevice || policy.version === 2), '装配/运行需要 --engine 和可信设备 TOML', 'DEVICE_REQUIRED');
+  const trustDevice = input => policy.version === 2 ? withWorkspaceTrust(input, context) : input;
+  const localDevice = deviceInput ?? engineDevice ?? (hasDevice ? readLaunchDevice(devicePath, 'DEVICE_REQUIRED') : undefined);
+  const device = trustDevice(validateDevice(localDevice ?? { version: 1, platform: process.platform }, policy, { platform: process.platform }));
   const configRoot = path.dirname(resolvedPolicy);
-  const configurationSources = [...(allowMissingCommon ? [] : [policyPath]), devicePath, ...profileFiles];
+  const configurationSources = [...(commonPresent ? [policyPath] : []), ...(localDevice ? [devicePath] : []), ...profileFiles];
   requireTrustedConfiguration(device, ...configurationSources);
+  managedLaunchVariables(variables);
+  launchKeyHelper(variables, policyPath, devicePath);
+  const ambient = overlayLaunchVariables(process.env, variables);
+  const launchEnvironment = env => applyLaunchKeys(env, variables, launchKeyHelper(variables, policyPath, devicePath));
   if (dailyLaunch && policy.version === 2) {
     requireThat(!opts.workspace && !opts.role && !opts.expect && !opts['allow-limited'],
       'The native Pi and Claude entry uses the current directory and accepts --env.', 'LAUNCH_SYNTAX');
   }
   if (dailyPreview && policy.version === 2) {
-    const installed = action === 'doctor' ? probeDaily(device, context.engine) : undefined;
-    const { view } = dailyPlan(policy, device, context, process.env, installed?.version);
+    const installed = action === 'doctor' ? probeDaily(device, context.engine, ambient) : undefined;
+    const { view } = dailyPlan(policy, device, context, ambient, installed?.version);
     if (installed) {
       view.installed = { version: installed.version, compatible: installed.compatible };
       if (!installed.compatible) process.exitCode = 2;
     }
     if (view.issues?.length) process.exitCode = 2;
-    return output(view);
+    return output({ ...view, ...variableView });
   }
   if (action === 'run') {
     const checkConfiguration = () => {
-      const nextDevice = readUserConfig(devicePath, 'device');
-      const nextPath = verifyPolicyRoot(policyPath, devicePath, nextDevice, loadOptions);
-      requireThat(nextPath === resolvedPolicy && JSON.stringify(nextDevice) === JSON.stringify(device),
+      const next = readLaunchPolicy(profile, policyPath, loadOptions);
+      const nextDevice = fs.lstatSync(devicePath, { throwIfNoEntry: false }) ? readLaunchDevice(devicePath, 'DEVICE_REQUIRED') : undefined;
+      requireThat(next.resolvedPolicy === resolvedPolicy && next.commonPresent === commonPresent &&
+        JSON.stringify(nextDevice) === JSON.stringify(localDevice),
         '启动前配置根或设备授权已改变', 'CONFIG_DRIFT');
-      const next = loadPolicy(nextPath, loadOptions);
-      requireTrustedConfiguration(trustDevice(nextDevice), ...(allowMissingCommon && !fs.lstatSync(nextPath, { throwIfNoEntry: false }) ? [] : [policyPath]),
-        devicePath, ...next.profileFiles);
+      requireTrustedConfiguration(device, ...configurationSources);
       requireThat(JSON.stringify(next.policy) === JSON.stringify(policy), '启动前公共或命名配置已改变', 'CONFIG_DRIFT');
     };
     if (dailyLaunch && policy.version === 2) {
-      process.exitCode = await runDaily(policy, device, context, agentArgv, checkConfiguration);
+      process.exitCode = await runDaily(policy, device, context, agentArgv, checkConfiguration, ambient, launchEnvironment);
       return;
     }
     process.exitCode = await run(policy, device, context, { auth: opts.auth, native: opts.native, expect: opts.expect, allowLimited: opts['allow-limited'],
-      prompt, agentArgv, configRoot, configurationSources, checkConfiguration });
+      prompt, agentArgv, configRoot, configurationSources, checkConfiguration, ambient, launchEnvironment });
     return;
   }
   if (action === 'doctor') {
-    const info = doctor(policy, device, context, { configRoot, configurationSources });
+    const info = engineView(doctor(policy, device, context, { configRoot, configurationSources, ambient }), opts.engine, variableView);
     output(info);
-    if (info.issues.length) process.exitCode = 2;
+    if (info.issues.length || info.launchBlocked) process.exitCode = 2;
     return;
   }
-  const plan = prepare(policy, device, context, { configRoot, configurationSources });
+  const plan = prepare(policy, device, context, { configRoot, configurationSources, ambient });
   const store = ['apply', 'diff'].includes(action) ? new SessionStore() : null;
   if (action === 'apply') return output(store.apply(plan, { expect: opts.expect }));
   if (action === 'diff') output(compare(opts.against ? store.verify(opts.against) : null, plan.view));
-  else output(plan.view);
+  else output(engineView(plan.view, opts.engine, variableView));
   if (plan.view.issues.length) process.exitCode = 2;
 }
 

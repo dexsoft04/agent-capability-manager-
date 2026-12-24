@@ -85,6 +85,23 @@ test('explicit ACM_CONFIG_DIR separates device configuration while keeping stand
   d.nativeUnchanged();
 });
 
+test('portable import compares inherited launch variables before publishing an env', supported, t => {
+  const f = fixture(t);
+  const source = f.device('launch-source'), receiver = f.device('launch-receiver');
+  f.put(source.config, 'version = 2\n[launch.env]\nACM_MODE = "source-value"\n');
+  f.put(receiver.config, 'version = 2\n[launch.env]\nACM_MODE = "receiver-value"\n');
+  f.put(path.join(source.control, 'profiles/inherit.toml'), '# inherit the exported launch variables\n');
+  f.put(path.join(source.control, 'profiles/override.toml'), '[launch.env]\nACM_MODE = "named-value"\n');
+  source.run('export', '--output', f.archive);
+  const report = receiver.run('import', '--source', f.archive);
+  assert.equal(report.status, 'imported');
+  assert.deepEqual(report.incomplete.map(row => row.name), ['inherit']);
+  assert.equal(receiver.text('list', '--names'), 'override\n');
+  const view = receiver.run('desc', 'override', '--json');
+  assert.deepEqual(view.launchVariables, [{ name: 'ACM_MODE', source: 'literal' }]);
+  assert.doesNotMatch(JSON.stringify(view), /named-value|receiver-value/);
+});
+
 function exportSample(f) {
   const a = f.device('source-device');
   a.run('apply', '--source', f.alpha, '--assets', f.assets);

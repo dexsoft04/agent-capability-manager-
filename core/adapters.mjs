@@ -130,7 +130,7 @@ export function inspectAgentArgs(context, args) {
   return { context: { ...context, codexProfile: profile }, argv: args };
 }
 
-export function executable(device, engine, ambient = process.env, { nativeNpmEntrypoint = false } = {}) {
+export function executable(device, engine, ambient = process.env) {
   const options = device.engines?.[engine] ?? {};
   const windows = process.platform === 'win32';
   const pathKey = windows ? Object.keys(ambient).find(key => key.toUpperCase() === 'PATH') : 'PATH';
@@ -150,11 +150,6 @@ export function executable(device, engine, ambient = process.env, { nativeNpmEnt
     const roots = directories.filter(dir => isLocalPath(dir, 'win32'));
     if (isLocalPath(appData, 'win32')) roots.push(path.join(appData, 'npm'));
     for (const root of new Set(roots)) {
-      if (!nativeNpmEntrypoint && engine === 'codex' && process.arch === 'x64') {
-        const native = 'codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe';
-        yield { file: path.join(root, 'node_modules/@openai/codex/node_modules/@openai', native), prefix: [] };
-        yield { file: path.join(root, 'node_modules/@openai', native), prefix: [] };
-      }
       const { candidate, issue } = windowsNpmEntry(root, engine);
       if (candidate) yield candidate;
       npmIssue ??= issue;

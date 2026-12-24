@@ -11,6 +11,7 @@
 ## 安装前检查
 
 - 必须有系统支持的 Node.js 22.15 或以上，架构与目标机匹配，且 `node` 或 `node.exe` 可从 PATH 找到。
+- 安装目录的本机文件系统需要支持硬链接。首次安装用同目录硬链接发布校验过的入口文件，避免抢占已存在的入口。
 - 必须有 Python 3.11 或以上。Linux 使用 `/usr/bin/python3`。macOS 依次检测对应架构的 Homebrew 路径（arm64 为 `/opt/homebrew/bin/python3`，x64 为 `/usr/local/bin/python3`）、`/Library/Frameworks/Python.framework/Versions/Current/bin/python3`、`/usr/local/bin/python3`、`/usr/bin/python3`，首个已存在者须满足版本要求。Windows 使用 PATH 中的 `python.exe`。
 - 普通 Shell 与 CLI 只要求相应程序已安装。若使用 Codex、Pi 或 Claude Code，还须另有相应原生程序与所需登录。浏览帮助和启动普通 Shell 无需安装 Agent。
 
@@ -94,11 +95,11 @@ $acm = Join-Path $acmDir 'acm.exe'
 
 ## 复现构建
 
-构建者在 ACM 仓库使用 Git、Python 3.14.4 和 Go 1.26.4。Go 只用标准库，Windows 可执行文件作为 x64 预构建制品分发。将 [安装验收](../releases/prebuilt/README.md) 中的完整核心提交号用于构建。
+构建者在 ACM 仓库使用 Git、Python 3.14.4（zlib 1.3.1）和 Go 1.26.4。Go 只用标准库，Windows 可执行文件作为 x64 预构建制品分发。将 [安装验收](../releases/prebuilt/README.md) 中的完整源提交号用于构建。
 
 ```sh
 python3 scripts/build-prebuilt.py FULL_REVISION /path/to/output
 (cd /path/to/output && sha256sum -c SHA256SUMS)
 ```
 
-同一包装工作树、核心提交和工具链生成相同的三个安装包。构建仅从指定提交读取程序文件清单。安装包中的 `program/release.json` 记录核心提交、目标架构和程序文件摘要，`SHA256SUMS` 用于核验整个包。
+同一源提交与工具链生成相同的三个安装包。复现时使用该源提交中的构建脚本。构建从该提交读取程序、入口源码、安装器和包内指南。`program/release.json` 记录源提交、目标架构和程序文件摘要，`SHA256SUMS` 用于核验整个包。

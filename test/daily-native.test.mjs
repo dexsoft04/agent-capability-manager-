@@ -31,14 +31,17 @@ test('the native Linux entries preserve cwd and argv and report unmapped selecti
     return file;
   };
   const home = path.join(root, 'home'), cwd = path.join(root, 'unregistered');
-  fs.mkdirSync(home);
+  fs.mkdirSync(home, { mode: 0o700 });
   fs.mkdirSync(cwd);
   fs.mkdirSync(path.join(cwd, '.git'));
-  put('acm/config.toml', 'version=2\n[hooks]\nrequire_native=true\n');
+  put('acm/config.toml', 'version=2\n');
   put('acm/profiles/custom.toml', '[mcp]\nenabled=["selected-mcp"]\n');
   put('acm/profiles/required.toml', '[mcp]\nrequired=["selected-mcp"]\n[hooks]\nrequired=["session-audit"]\n');
   put('acm/profiles/projected.toml', '[mcp]\nrequired=["fixture-service"]\n');
+  put('acm/profiles/native-hook.toml', '[hooks]\nrequire_native=true\n');
+  put('acm/profiles/guide.toml', '[rules]\nfile="AGENTS.md"\n');
   put('acm/profiles/unrelated.toml', 'invalid=true\n');
+  const guide = put('guidance/AGENTS.md', 'Isolated guidance.\n');
   const command = put('fixture-service', '#!/bin/sh\nexit 0\n');
   fs.chmodSync(command, 0o700);
   put('mcp/config.toml', `[mcp_servers.fixture-service]\ncommand=${JSON.stringify(command)}\n`);
@@ -59,7 +62,8 @@ test('the native Linux entries preserve cwd and argv and report unmapped selecti
     return `[engines.${engine}]\nexecutable=${JSON.stringify(process.execPath)}\nnodeEntry=${JSON.stringify(stub)}\n`;
   });
   put('acm/device.toml', 'version=1\nplatform="linux"\n[roots]\n' +
-    `mcp=${JSON.stringify(path.join(root, 'mcp'))}\nsession-bindings=${JSON.stringify(path.join(root, 'bindings'))}\n` + entries.join('\n'));
+    `mcp=${JSON.stringify(path.join(root, 'mcp'))}\nsession-bindings=${JSON.stringify(path.join(root, 'bindings'))}\n` +
+    `rules=${JSON.stringify(path.dirname(guide))}\n` + entries.join('\n'));
   const env = { HOME: home, TMPDIR: root, ACM_CONFIG_DIR: path.join(root, 'acm'), PATH: process.env.PATH,
     ENABLE_CLAUDEAI_MCP_SERVERS: 'false' };
   const invoke = (...argv) => spawnSync(process.execPath, [cli, ...argv], { cwd, env, encoding: 'utf8' });
@@ -68,11 +72,19 @@ test('the native Linux entries preserve cwd and argv and report unmapped selecti
     const common = invoke('--', engine, ...args);
     assert.equal(common.status, 0, common.stderr);
     assert.deepEqual(JSON.parse(common.stdout), [cwd, home, args]);
-    assert.match(common.stderr, /capabilities: hooks\./);
+    assert.equal(common.stderr, '');
     const named = invoke('--env', 'custom', '--', engine, ...args);
     assert.equal(named.status, 0, named.stderr);
     assert.deepEqual(JSON.parse(named.stdout), [cwd, home, args]);
-    assert.match(named.stderr, /capabilities: mcp, hooks\./);
+    assert.match(named.stderr, /capabilities: mcp\./);
+    const hookUnverified = invoke('preview', '--engine', engine, '--env', 'native-hook');
+    assert.equal(hookUnverified.status, 2);
+    assert.match(JSON.parse(hookUnverified.stdout).issues[0], /requires native Hooks/);
+    const hookBlocked = invoke('--env', 'native-hook', '--', engine, ...args);
+    assert.equal(hookBlocked.status, 2);
+    assert.equal(hookBlocked.stdout, '');
+    assert.match(hookBlocked.stderr, /SESSION_BINDING_REQUIRED/);
+    assert.equal(invoke('--env', 'native-hook', '--', engine, '--version').status, 0);
     const preview = invoke('preview', '--engine', engine, '--env', 'required');
     assert.equal(preview.status, 2);
     const required = JSON.parse(preview.stdout);
@@ -99,6 +111,14 @@ test('the native Linux entries preserve cwd and argv and report unmapped selecti
     assert.deepEqual(JSON.parse(conflict.stdout).mcp[0].nativeScopes, ['project']);
     fs.unlinkSync(projectMcp);
     if (engine === 'claude') {
+      fs.symlinkSync(guide, path.join(cwd, 'CLAUDE.md'));
+      const matchingGuide = invoke('preview', '--engine', engine, '--env', 'guide');
+      assert.equal(matchingGuide.status, 0, matchingGuide.stderr);
+      assert.equal(JSON.parse(matchingGuide.stdout).rules.status, 'native-candidate');
+      const reusedGuide = invoke('--env', 'guide', '--', engine, ...args);
+      assert.equal(reusedGuide.status, 0, reusedGuide.stderr);
+      assert.deepEqual(JSON.parse(reusedGuide.stdout), [cwd, home, args]);
+      assert.match(reusedGuide.stderr, /effective loading unverified/);
       const stub = path.join(root, 'claude.mjs');
       const oldSource = fs.readFileSync(stub, 'utf8');
       fs.writeFileSync(stub, oldSource.replace('2.1.356', '2.1.357'));
@@ -120,6 +140,24 @@ test('the native Linux entries preserve cwd and argv and report unmapped selecti
       assert.match(JSON.parse(unverified.stdout).mcp[0].reason, /native Claude connector catalog/);
       fs.unlinkSync(unreadableState);
     }
+    const binding = path.join(root, `bindings/linux-${engine}.toml`);
+    const hook = engine === 'pi'
+      ? put('home/.pi/agent/extensions/native-audit.mjs', 'export default function () {}\n')
+      : put('home/.claude/settings.json', JSON.stringify({ hooks: { SessionStart: [{
+        hooks: [{ type: 'command', command: '/usr/bin/true' }],
+      }] } }));
+    const hookTarget = engine === 'pi' ? 'extension="native-audit.mjs"' : 'event="SessionStart"\ngroup=0\nhandler=0';
+    fs.appendFileSync(binding, `\n[hooks.audit]\n${hookTarget}\nsha256="${createHash('sha256').update(fs.readFileSync(hook)).digest('hex')}"\n`);
+    put('acm/profiles/native-hook.toml', '[hooks]\nrequire_native=true\nenabled=["audit"]\n');
+    const verifiedHook = invoke('preview', '--engine', engine, '--env', 'native-hook');
+    assert.equal(verifiedHook.status, 0, verifiedHook.stderr || verifiedHook.stdout);
+    assert.equal(JSON.parse(verifiedHook.stdout).hooks[0].status, 'native-hook-matched');
+    assert.equal(invoke('--env', 'native-hook', '--', engine, ...args).status, 0);
+    const redirected = invoke('--env', 'native-hook', '--', engine,
+      engine === 'pi' ? '--extension' : '--settings', 'another-native-source', ...args);
+    assert.equal(redirected.status, 2);
+    assert.match(redirected.stderr, /SESSION_BINDING_REQUIRED/);
+    put('acm/profiles/native-hook.toml', '[hooks]\nrequire_native=true\n');
     assert.equal(invoke('--env', 'missing', '--', engine).status, 2);
   }
 });

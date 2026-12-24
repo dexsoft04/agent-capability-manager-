@@ -7,6 +7,7 @@ import { once } from 'node:events';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { windowsNpmEntry } from '../core/windows-npm.mjs';
+import { encodeToml } from '../core/config.mjs';
 
 const cli = process.env.ACM_PROGRAM_TEST_CLI ?? fileURLToPath(new URL('../bin/acm.mjs', import.meta.url));
 const linux = { skip: process.platform !== 'linux' };
@@ -153,7 +154,9 @@ test('bare engines without ACM assembly use the native executable without probes
   assert.equal(selected.stdout.trim(), 'solo');
   f.put('no-common/profiles/managed.toml', '[skills]\nvisible = ["fixture"]\n');
   const managed = f.invoke(['--env', 'managed', '--', 'codex', probe, 'fixture', ''], { env });
-  assert.equal(JSON.parse(managed.stderr).error.code, 'DEVICE_REQUIRED');
+  if (['linux', 'darwin', 'win32'].includes(process.platform)) {
+    assert.equal(JSON.parse(managed.stderr).error.code, 'PLAN_BLOCKED');
+  }
   f.put('no-common/config.toml', 'version = 2\n');
   const empty = f.invoke(['--', 'pi', probe, 'fixture', ''], { env });
   assert.equal(empty.status, 29, empty.stderr);
@@ -228,6 +231,68 @@ esac
   assert.equal(JSON.parse(result.stderr).error.code, 'LAUNCH_SECRET');
   assert.doesNotMatch(result.stdout + result.stderr, /fake-only/);
   assert.equal(fs.readFileSync(calls, 'utf8'), 'env/stub-named\nenv/not-approved\n');
+});
+
+test('managed Codex, Pi and Claude share the launch env and keep credentials out of read-only checks and probes', linux, t => {
+  const f = fixture(t);
+  f.put('config/config.toml', 'version = 2\n[launch.env]\nACM_MODE = "common"\nACM_COMMON = "retained"\n' +
+    'ACM_TEST_SECRET = { agent_key = "env/unapproved" }\n');
+  f.put('config/profiles/named.toml', '[launch.env]\nACM_MODE = "named"\nACM_TEST_SECRET = { agent_key = "env/approved" }\n');
+  const calls = path.join(f.folder, 'helper-calls');
+  f.put('home/.local/bin/agent-key', `#!/bin/sh
+printf '%s\n' "$2" >> "${calls}"
+[ "$1" = "--strict" ] && [ "$2" = "env/approved" ] || exit 6
+printf 'helper-internal-text' >&2
+printf 'fixture-credential-value'
+`, 0o700);
+  const versions = { codex: 'codex-cli 0.180.0', pi: '1.11.0', claude: '2.1.357 (Claude Code)' };
+  const engines = {};
+  for (const [engine, version] of Object.entries(versions)) {
+    const stub = f.put(`${engine}.mjs`, `
+      import { spawnSync } from 'node:child_process';
+      const args = process.argv.slice(2);
+      if (args[0] === '--version') {
+        if (process.env.ACM_TEST_SECRET) process.exit(80);
+        console.log(${JSON.stringify(version)});
+      } else {
+        const nested = spawnSync(process.execPath, ['-e', 'process.exitCode = +(process.env.ACM_TEST_SECRET !== "fixture-credential-value")']);
+        console.log(JSON.stringify({ cwd: process.cwd(), mode: process.env.ACM_MODE, common: process.env.ACM_COMMON,
+          keyMatches: process.env.ACM_TEST_SECRET === 'fixture-credential-value', nested: nested.status, args }));
+      }
+    `);
+    engines[engine] = { executable: process.execPath, nodeEntry: stub };
+  }
+  const device = { version: 1, platform: 'linux', engines, launchAgentKeys: { ACM_TEST_SECRET: 'env/approved' } };
+  f.put('device.toml', encodeToml(device));
+  f.env.ACM_TEST_SECRET = 'inherited-fixture-value';
+  const run = (...args) => f.invoke(['--env', 'named', '--', ...args]);
+  const checks = [['list', '--names'], ['desc', 'named', '--json'], ['check', 'named'],
+    ...Object.keys(versions).flatMap(engine => ['preview', 'doctor'].map(command => [command, '--engine', engine, '--env', 'named']))];
+  for (const args of checks) {
+    const result = f.invoke(args);
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.doesNotMatch(result.stdout + result.stderr, /fixture-credential-value|helper-internal-text|env\/approved/);
+    if (args[0] !== 'list') assert.match(result.stdout, /ACM_TEST_SECRET/);
+  }
+  assert.equal(fs.existsSync(calls), false);
+  for (const engine of Object.keys(versions)) {
+    const result = run(engine, '--', 'fixture prompt');
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.doesNotMatch(result.stdout + result.stderr, /fixture-credential-value|helper-internal-text/);
+    const { args, ...observed } = JSON.parse(result.stdout);
+    assert.deepEqual(observed, { cwd: f.cwd, mode: 'named', common: 'retained', keyMatches: true, nested: 0 });
+    assert.deepEqual(args.slice(-2), ['--', 'fixture prompt']);
+    const refused = f.invoke(['--', engine]);
+    assert.equal(JSON.parse(refused.stderr).error.code, 'LAUNCH_SECRET');
+    assert.equal(refused.stdout, '');
+  }
+  assert.equal(fs.readFileSync(calls, 'utf8'), 'env/approved\n'.repeat(3));
+  f.put('home/.local/bin/agent-key', '#!/bin/sh\nprintf fixture-credential-value\nexit 7\n', 0o700);
+  const refused = run('codex');
+  assert.equal(refused.status, 2);
+  assert.equal(JSON.parse(refused.stderr).error.code, 'LAUNCH_SECRET');
+  assert.equal(refused.stdout, '');
+  assert.doesNotMatch(refused.stderr, /fixture-credential-value/);
 });
 
 test('Win32 runs the installed native executable and both explicitly selected shells', windows, t => {

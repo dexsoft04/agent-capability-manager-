@@ -21,10 +21,19 @@ def resolve_key(helper, name, reference, ambient):
         )
         value = result.stdout
         if 0 < len(value) <= 64 * 1024 and b"\0" not in value:
-            return os.fsdecode(value)
-    except (OSError, subprocess.SubprocessError):
+            return value.decode("utf-8")
+    except (OSError, subprocess.SubprocessError, UnicodeError):
         pass
     fail("LAUNCH_SECRET", f"agent-key lookup failed for {name}.", 2)
+
+
+if sys.argv[1:] == ["--resolve-keys"]:
+    plan = json.load(sys.stdin)
+    print(json.dumps([
+        [name, resolve_key(plan["helper"], name, value["agent_key"], os.environ)]
+        for name, value in plan["variables"]
+    ]))
+    sys.exit(0)
 
 
 bridge_key = "ACM_PROGRAM_LAUNCH_INTERNAL"

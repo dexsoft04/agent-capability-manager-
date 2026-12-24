@@ -1,9 +1,27 @@
 import { spawn } from 'node:child_process';
-import { AcmError, requireThat, resolveSelection } from './config.mjs';
+import { AcmError, requireThat } from './config.mjs';
 import { contamination, engineArgs, engineEnvironment, inspectAgentArgs, probeVersion } from './adapters.mjs';
 import { prepare, requireExecutableOutsideWorkspace, workspaceForSelection } from './plan.mjs';
 import { nativeLaunchArgs } from './native.mjs';
 import { SessionStore } from './store.mjs';
+
+export function codexProjectionIssue(assembly, selection, version) {
+  if (!assembly) return;
+  if (assembly.workflows.some(({ mode }) => mode !== 'disabled')) {
+    return 'Codex session-scoped Workflow selection has not been verified.';
+  }
+  const skills = assembly.skills.filter(({ mode }) => mode !== 'disabled');
+  if (!skills.every(({ id, mode }) => selection?.skills?.some(row =>
+    row.id === id && row.mode === mode && row.status === 'native-skill-matched' && row.placement === 'standard-user'))) {
+    return 'Only an already discovered standard user Skill with matching native invocation policy can be reused.';
+  }
+  if (skills.length && (process.platform !== 'linux' || version && !['0.179.0', '0.180.0'].includes(version))) {
+    return 'Embedded reuse of standard user Skills has only been verified for Codex 0.179.0 and 0.180.0 on Linux.';
+  }
+  if (/(?:^|\/)AGENTS\.(?!override\.md$)[^/]+\.md$/.test(assembly.rules?.file ?? '')) {
+    return 'Codex session-scoped environment rule projection has not been verified.';
+  }
+}
 
 export function processExit(spec, args, options) {
   return new Promise((resolve, reject) => {
@@ -15,8 +33,9 @@ export function processExit(spec, args, options) {
         'Windows command line exceeds the native launch limit', 'ENGINE_ARGS');
     }
     const child = spawn(spec.file, [...spec.prefix, ...args], { ...options, shell: false, stdio: 'inherit' });
-    const signals = ['SIGINT', 'SIGTERM'];
-    const interrupt = (sig) => { if (child.exitCode === null && child.signalCode === null) child.kill(sig); };
+    const windows = process.platform === 'win32';
+    const signals = windows ? ['SIGINT', 'SIGBREAK'] : ['SIGINT', 'SIGTERM'];
+    const interrupt = (sig) => { if (!windows && child.exitCode === null && child.signalCode === null) child.kill(sig); };
     const listeners = signals.map((sig) => [sig, () => interrupt(sig)]);
     for (const [sig, listener] of listeners) process.on(sig, listener);
     const cleanup = () => { for (const [sig, listener] of listeners) process.off(sig, listener); };
@@ -25,7 +44,7 @@ export function processExit(spec, args, options) {
   });
 }
 
-export async function run(policy, device, context, { expect, auth = false, native = false, allowLimited = false, prompt, agentArgv, store = new SessionStore(), ambient = process.env, configRoot, configurationSources, checkConfiguration } = {}) {
+export async function run(policy, device, context, { expect, auth = false, native = false, allowLimited = false, prompt, agentArgv, store = new SessionStore(), ambient = process.env, configRoot, configurationSources, checkConfiguration, launchEnvironment = env => env } = {}) {
   const { engine } = context;
   if (agentArgv !== undefined) {
     requireThat(prompt === undefined, '原生 argv 与管理命令的单提示模式不能并用', 'ENGINE_ARGS');
@@ -37,21 +56,9 @@ export async function run(policy, device, context, { expect, auth = false, nativ
   const prepareOptions = { ambient, configRoot, configurationSources };
   const plan = prepare(policy, device, context, prepareOptions);
   requireThat(!plan.view.issues.length, `运行已拒绝：${plan.view.issues.join('；')}`, 'PLAN_BLOCKED');
-  let selectedStandardSkills = false;
-  if (engine === 'codex' && policy.version === 2) {
-    const { assembly } = resolveSelection(policy, device, context);
-    requireThat(!assembly.workflows.some(({ mode }) => mode !== 'disabled'),
-      'Codex session-scoped Workflow selection has not been verified.',
-      'SESSION_PROJECTION_UNVERIFIED');
-    const selected = assembly.skills.filter(({ mode }) => mode !== 'disabled');
-    selectedStandardSkills = selected.length > 0;
-    requireThat(selected.every(({ id, mode }) => plan.view.native?.selection?.skills?.some(row =>
-      row.id === id && row.mode === mode && row.status === 'native-skill-matched' && row.placement === 'standard-user')),
-      'Only an already discovered standard user Skill with matching native invocation policy can be reused.',
-      'SESSION_PROJECTION_UNVERIFIED');
-    requireThat(!/(?:^|\/)AGENTS\.(?!override\.md$)[^/]+\.md$/.test(assembly.rules?.file ?? ''),
-      'Codex session-scoped environment rule projection has not been verified.', 'SESSION_PROJECTION_UNVERIFIED');
-  }
+  const codexAssembly = engine === 'codex' ? plan.view.assembly : undefined;
+  const projection = codexProjectionIssue(codexAssembly, plan.view.native?.selection);
+  requireThat(!projection, projection, 'SESSION_PROJECTION_UNVERIFIED');
   if (engine === 'codex') requireThat(!native, '普通 ACM Codex 不使用 --native；先检查旧指令是否已迁移，再用同一项目/角色运行', 'CODEX_MIGRATION');
   else requireThat(Boolean(plan.native) === native, 'Pi 已有环境必须显式传 --native；未登记原生绑定不允许使用 --native', 'NATIVE_OPT_IN');
   requireThat(!plan.native || !auth, '保留式入口沿用调用者原生环境/认证；不要传隔离模式的 --auth', 'NATIVE_AUTH');
@@ -61,9 +68,8 @@ export async function run(policy, device, context, { expect, auth = false, nativ
   engineArgs('', engine, plan.view.items, prompt); // Validate before executing even --version.
   const spec = probeVersion(device, engine, { ambient, check: (...files) => requireExecutableOutsideWorkspace(device, ...files) });
   requireThat(spec.compatible, `引擎版本 ${spec.version} 未验证（预期 ${spec.expected}）`, 'ENGINE_VERSION');
-  requireThat(!selectedStandardSkills || process.platform === 'linux' && ['0.179.0', '0.180.0'].includes(spec.version),
-    'Embedded reuse of standard user Skills has only been verified for Codex 0.179.0 and 0.180.0 on Linux.',
-    'SESSION_PROJECTION_UNVERIFIED');
+  const verifiedProjection = codexProjectionIssue(codexAssembly, plan.view.native?.selection, spec.version);
+  requireThat(!verifiedProjection, verifiedProjection, 'SESSION_PROJECTION_UNVERIFIED');
   const verifiedPlan = prepare(policy, device, context, prepareOptions);
   const session = store.apply(verifiedPlan, { expect: plan.view.digest });
   let unlock;
@@ -77,12 +83,14 @@ export async function run(policy, device, context, { expect, auth = false, nativ
       const final = prepare(policy, device, context, prepareOptions);
       requireThat(!final.view.issues.length && final.view.digest === plan.view.digest,
         '启动前原生计划或发现源已改变；未运行引擎', 'DISCOVERY_DRIFT');
-      return await processExit(spec, nativeLaunchArgs(session.directory, final, prompt, agentArgv), { cwd, env: { ...ambient, ...final.native.envOverrides } });
+      return await processExit(spec, nativeLaunchArgs(session.directory, final, prompt, agentArgv), {
+        cwd, env: launchEnvironment({ ...ambient, ...final.native.envOverrides }),
+      });
     }
     requireThat(!contamination(engine, cwd, ambient).some((p) => p.blocked),
       '启动前发现额外发现源', 'DISCOVERY_DRIFT');
     const args = engineArgs(session.directory, engine, plan.view.items, prompt);
-    return await processExit(spec, args, { cwd, env: engineEnvironment(session.directory, engine, { ambient, auth }) });
+    return await processExit(spec, args, { cwd, env: launchEnvironment(engineEnvironment(session.directory, engine, { ambient, auth })) });
   } finally {
     if (unlock) {
       unlock();

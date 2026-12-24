@@ -147,6 +147,7 @@ async function main() {
   fs.mkdirSync(lock, { mode: 0o700 });
   let stage;
   let pending;
+  let pendingEntry;
   try {
     const previous = activeRevision();
     if (action === 'deactivate') {
@@ -156,6 +157,14 @@ async function main() {
     ensureDirectory(releases);
     ensureDirectory(bin);
     const target = path.join(releases, release?.revision ?? selected);
+    const bundledLauncher = path.join(bundle, launcher);
+    requireThat(fs.lstatSync(bundledLauncher).isFile(), 'Package launcher is missing or linked.');
+    const launcherDigest = digest(bundledLauncher);
+    const hasEntry = !missing(entry);
+    if (hasEntry) {
+      requireThat(fs.lstatSync(entry).isFile() && digest(entry) === launcherDigest,
+        'Existing launcher differs. It has been preserved.');
+    }
     if (action === 'install') {
       if (missing(target)) {
         stage = fs.mkdtempSync(path.join(releases, '.stage-'));
@@ -166,13 +175,13 @@ async function main() {
       } else {
         checkRelease(target, release);
       }
-      const bundledLauncher = path.join(bundle, launcher);
-      if (missing(entry)) {
-        fs.copyFileSync(bundledLauncher, entry, fs.constants.COPYFILE_EXCL);
-        if (!windows) fs.chmodSync(entry, 0o755);
+      if (!hasEntry) {
+        pendingEntry = path.join(bin, '.launcher-' + randomUUID());
+        fs.copyFileSync(bundledLauncher, pendingEntry, fs.constants.COPYFILE_EXCL);
+        requireThat(digest(pendingEntry) === launcherDigest, 'Package launcher changed during installation.');
+        if (!windows) fs.chmodSync(pendingEntry, 0o755);
+        fs.linkSync(pendingEntry, entry);
       }
-      requireThat(fs.lstatSync(entry).isFile() && digest(entry) === digest(bundledLauncher),
-        'Existing launcher differs. It has been preserved.');
     } else {
       requireThat(!missing(target), 'Requested rollback revision is not installed.');
       trustedDirectory(target);
@@ -180,7 +189,7 @@ async function main() {
       requireThat(kept.revision === selected && kept.platform === process.platform &&
         kept.arches.includes(process.arch), 'Requested rollback revision does not match this device.');
       validateProgram(target, kept.files);
-      requireThat(fs.lstatSync(entry).isFile(), 'Installed launcher is missing.');
+      requireThat(hasEntry, 'Installed launcher is missing.');
     }
     const active = path.basename(target);
     if (previous !== active) {
@@ -191,6 +200,7 @@ async function main() {
     }
     report(active, previous);
   } finally {
+    if (pendingEntry) fs.rmSync(pendingEntry, { force: true });
     if (pending) fs.rmSync(pending, { force: true });
     if (stage) fs.rmSync(stage, { recursive: true, force: true });
     fs.rmdirSync(lock);

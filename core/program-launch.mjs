@@ -1,10 +1,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { executable } from './adapters.mjs';
-import { hasAssemblyRequests, mergeAssembly, mergeLaunchVariables, validateLaunchVariables } from './assembly.mjs';
+import { mergeLaunchVariables, validateLaunchVariables } from './assembly.mjs';
 import { AcmError, defaultDevicePath, defaultPolicyPath, hasCommonPolicy, isId, loadPolicy, readUserConfig, requireThat } from './config.mjs';
 import { pythonCommand } from './host.mjs';
 import { requireTrustedConfiguration, verifyPolicyRoot } from './plan.mjs';
@@ -12,61 +12,103 @@ import { requireTrustedConfiguration, verifyPolicyRoot } from './plan.mjs';
 const windows = process.platform === 'win32';
 const executableExtensions = ['.com', '.exe'];
 const execBridge = fileURLToPath(new URL('./acm-exec.py', import.meta.url));
+const bridgeKey = 'ACM_PROGRAM_LAUNCH_INTERNAL';
 
-function launchConfiguration(name, unmanagedEngine) {
+export function readLaunchPolicy(name, policyPath = defaultPolicyPath(), { devicePath, explicitPolicy, allProfiles, listInvalid } = {}) {
   requireThat(name === undefined || isId(name), 'Invalid ACM env name.', 'ACM_PROFILE_SOURCE');
-  const policyPath = defaultPolicyPath();
   const root = path.dirname(policyPath);
   const commonPresent = hasCommonPolicy(policyPath);
-  if (name === undefined && !commonPresent) return { variables: [] };
-  requireThat(fs.lstatSync(root, { throwIfNoEntry: false }), 'The selected ACM env does not exist.', 'ACM_PROFILE_SOURCE');
-  let device;
-  const readLocalDevice = () => {
-    const devicePath = defaultDevicePath(policyPath);
-    const relative = path.relative(fs.realpathSync(root), devicePath);
-    requireThat(path.isAbsolute(relative) || relative.startsWith('..' + path.sep),
-      'Program launch requires a device TOML outside the ACM env config root.', 'CONFIG_TRUST');
-    requireThat(fs.lstatSync(devicePath, { throwIfNoEntry: false })?.isFile(),
-      'The external device TOML is missing or is not a regular file.', 'CONFIG_TRUST');
-    requireTrustedConfiguration({}, devicePath);
-    device = readUserConfig(devicePath, 'device');
-    requireThat(device?.version === 1 && device.platform === process.platform,
-      'Invalid device TOML version or platform.', 'CONFIG_TRUST');
-    return devicePath;
-  };
-  const linked = fs.realpathSync(root) !== root;
-  const policyOptions = { profile: name, allowMissingCommon: !commonPresent };
-  const resolved = linked
-    ? verifyPolicyRoot(policyPath, readLocalDevice(), { policyRoot: device.policyRoot }, policyOptions)
-    : verifyPolicyRoot(policyPath, undefined, undefined, policyOptions);
-  if (commonPresent) requireTrustedConfiguration({}, resolved);
-  const { policy, profileFiles } = loadPolicy(resolved, policyOptions);
-  requireTrustedConfiguration({}, ...profileFiles);
-  const profile = policy.acmProfiles?.[name];
-  if (unmanagedEngine) {
-    requireThat(policy.version === 2 && !hasAssemblyRequests(mergeAssembly(policy, profile)),
-      'Native launch configuration changed before execution.', 'CONFIG_DRIFT');
+  if (!explicitPolicy && !commonPresent && name === undefined && (!allProfiles || !fs.existsSync(root))) {
+    return { policy: { version: 2 }, profileFiles: [], resolvedPolicy: policyPath, commonPresent };
   }
-  const variables = mergeLaunchVariables(policy, profile);
-  const secretVariables = variables.filter(([, value]) => typeof value !== 'string');
-  if (!secretVariables.length) return { variables };
+  requireThat(fs.lstatSync(root, { throwIfNoEntry: false }), 'The selected ACM env does not exist.', 'ACM_PROFILE_SOURCE');
+  const linked = fs.realpathSync(root) !== root;
+  const policyOptions = { profile: name, allProfiles, listInvalid, allowMissingCommon: !explicitPolicy && !commonPresent };
+  if (linked) devicePath ??= defaultDevicePath(policyPath, { explicit: explicitPolicy });
+  const resolvedPolicy = linked
+    ? verifyPolicyRoot(policyPath, devicePath, readLaunchDevice(devicePath, 'CONFIG_TRUST'), policyOptions)
+    : verifyPolicyRoot(policyPath, undefined, undefined, policyOptions);
+  if (commonPresent) requireTrustedConfiguration({}, resolvedPolicy);
+  const loaded = loadPolicy(resolvedPolicy, policyOptions);
+  requireTrustedConfiguration({}, ...loaded.profileFiles);
+  return { ...loaded, resolvedPolicy, commonPresent };
+}
 
+export function readLaunchDevice(devicePath, errorCode) {
+  if (path.extname(devicePath) !== '.toml') return readUserConfig(devicePath, 'device');
+  requireThat(fs.lstatSync(devicePath, { throwIfNoEntry: false })?.isFile(),
+    'The local device TOML is missing or is not a regular file.', errorCode);
+  requireTrustedConfiguration({}, devicePath);
+  const device = readUserConfig(devicePath, 'device');
+  requireThat(device?.version === 1 && device.platform === process.platform,
+    'Invalid device TOML version or platform.', 'CONFIG_TRUST');
+  return device;
+}
+
+export function launchDeclarations(policy, name) {
+  const variables = mergeLaunchVariables(policy, policy.acmProfiles?.[name]);
+  requireThat(Buffer.byteLength(JSON.stringify(variables)) <= 64 * 1024,
+    'Launch variable declarations exceed 64 KiB.', 'LAUNCH_ENV');
+  return variables;
+}
+
+export const launchVariableView = variables => variables.map(([name, value]) =>
+  ({ name, source: typeof value === 'string' ? 'literal' : 'agent-key' }));
+
+export function launchKeyHelper(variables, policyPath, devicePath) {
+  if (variables.every(([, value]) => typeof value === 'string')) return;
   requireThat(process.platform === 'linux', 'agent-key references require the Linux agent-key integration.', 'LAUNCH_SECRET');
-  if (!device) readLocalDevice();
+  devicePath ??= defaultDevicePath(policyPath);
+  const root = fs.realpathSync(path.dirname(policyPath));
+  const device = readLaunchDevice(devicePath, 'LAUNCH_SECRET');
+  for (const file of [devicePath, fs.realpathSync(devicePath)]) {
+    const relative = path.relative(root, file);
+    requireThat(path.isAbsolute(relative) || relative.startsWith('..' + path.sep),
+      'agent-key approval must use a device TOML outside the ACM env config root.', 'CONFIG_TRUST');
+  }
   const approvals = device.launchAgentKeys ?? {};
   validateLaunchVariables(approvals, 'device.launchAgentKeys', true);
-  for (const [name, { agent_key }] of secretVariables) {
-    requireThat(Object.hasOwn(approvals, name) && approvals[name] === agent_key,
+  for (const [name, value] of variables.filter(([, value]) => typeof value !== 'string')) {
+    requireThat(Object.hasOwn(approvals, name) && approvals[name] === value.agent_key,
       `No matching local agent-key approval for ${name}.`, 'LAUNCH_SECRET');
   }
-  const helper = path.join(os.homedir(), '.local', 'bin', 'agent-key');
   try {
-    requireTrustedConfiguration({}, fs.realpathSync(helper));
+    const helper = fs.realpathSync(path.join(os.homedir(), '.local', 'bin', 'agent-key'));
+    requireTrustedConfiguration({}, helper);
     fs.accessSync(helper, fs.constants.X_OK);
+    return helper;
   } catch {
     throw new AcmError('LAUNCH_SECRET', 'The trusted user-local agent-key executable is unavailable.');
   }
-  return { variables, helper };
+}
+
+export function overlayLaunchVariables(ambient, variables) {
+  const env = Object.assign(Object.create(null), ambient);
+  const keyOf = new Map(windows ? Object.keys(env).map(key => [key.toUpperCase(), key]) : []);
+  for (const [name, value] of variables) {
+    const inherited = windows ? keyOf.get(name.toUpperCase()) : name;
+    if (inherited) delete env[inherited];
+    if (typeof value === 'string') env[name] = value;
+  }
+  return env;
+}
+
+export function managedLaunchVariables(variables) {
+  // A secret can only be applied at launch. Never let it change the discovery
+  // roots, loader options or resource switches already checked by the adapter.
+  const controls = /^(?:HOME|USERPROFILE|APPDATA|LOCALAPPDATA|XDG_.*|NODE_OPTIONS|NODE_PATH|LD_.*|DYLD_.*|BASH_ENV|ENV|PATH|GIT_.*|CODEX_HOME|PI_CODING_AGENT_DIR|PI_CODING_AGENT_SESSION_DIR|PI_MANAGED_INSTALL_ROOT|PI_OFFLINE|CLAUDE_CONFIG_DIR|CLAUDE_CODE_(?:PLUGIN_DIRS|SAFE_MODE|RESTRICTED)|ENABLE_CLAUDEAI_MCP_SERVERS)$/i;
+  requireThat(!variables.some(([name, value]) => typeof value !== 'string' && controls.test(name)),
+    'A managed agent discovery or loader variable requires a plain string.', 'LAUNCH_ENV');
+}
+
+export function applyLaunchKeys(env, variables, helper) {
+  if (!helper) return env;
+  const references = variables.filter(([, value]) => typeof value !== 'string');
+  const result = spawnSync(pythonCommand(), ['-IBS', execBridge, '--resolve-keys'], {
+    input: JSON.stringify({ helper, variables: references }), encoding: 'utf8', timeout: 10000, maxBuffer: 1024 * 1024,
+  });
+  requireThat(result.status === 0, 'An approved agent-key lookup failed.', 'LAUNCH_SECRET');
+  return overlayLaunchVariables(env, JSON.parse(result.stdout));
 }
 
 function findProgram(program, searchPath) {
@@ -114,32 +156,25 @@ async function runWindowsProgram(target, args, env) {
   }
 }
 
-export async function runProgram(program, args, name, { unmanagedEngine = false } = {}) {
+export async function runProgram(program, args, name, { unmanagedEngine = false, policyPath = defaultPolicyPath(), policy, device } = {}) {
   requireThat(windows || typeof process.execve === 'function',
     'Direct program launch on Unix requires Node.js 22.15 or a later version with process.execve.', 'PROGRAM_RUNTIME');
-  const { variables, helper } = launchConfiguration(name, unmanagedEngine);
-  const env = Object.assign(Object.create(null), process.env);
-  const keyOf = new Map(windows ? Object.keys(env).map(key => [key.toUpperCase(), key]) : []);
-  for (const [name, value] of variables) {
-    const inherited = keyOf.get(name.toUpperCase());
-    if (inherited) delete env[inherited];
-    if (typeof value === 'string') env[name] = value;
-  }
+  policy ??= readLaunchPolicy(name, policyPath).policy;
+  const variables = launchDeclarations(policy, name);
+  const helper = launchKeyHelper(variables, policyPath);
+  const env = overlayLaunchVariables(process.env, variables);
   const launchPath = Object.keys(env).find(key => windows ? key.toUpperCase() === 'PATH' : key === 'PATH');
-  if (windows && unmanagedEngine) {
-    const { file, prefix } = executable({}, program, env, { nativeNpmEntrypoint: true });
-    return runWindowsProgram(file, [...prefix, ...args], env);
-  }
-  const target = findProgram(program, launchPath ? env[launchPath] : windows ? '' : '/usr/bin:/bin');
-  if (windows) return runWindowsProgram(target, args, env);
+  const { file: target, prefix } = unmanagedEngine && (windows || device)
+    ? executable(device ?? {}, program, env)
+    : { file: findProgram(program, launchPath ? env[launchPath] : windows ? '' : '/usr/bin:/bin'), prefix: [] };
+  if (windows) return runWindowsProgram(target, [...prefix, ...args], env);
   // Node 22 aborts on execve failures. Replace it with the same trusted Python
   // used by the config parser so target errors are handled before printing anything.
   const python = pythonCommand();
-  const bridgeKey = 'ACM_PROGRAM_LAUNCH_INTERNAL';
   const payload = JSON.stringify({ variables, helper, original: process.env[bridgeKey], lcCtype: process.env.LC_CTYPE });
   requireThat(Buffer.byteLength(payload) <= 64 * 1024, 'Launch variable declarations exceed 64 KiB.', 'LAUNCH_ENV');
   try {
-    process.execve(python, [python, '-IBS', execBridge, target, program, ...args],
+    process.execve(python, [python, '-IBS', execBridge, target, program, ...prefix, ...args],
       { ...process.env, [bridgeKey]: payload });
   } catch {
     // Native launch errors may contain caller-controlled paths.

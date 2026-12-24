@@ -85,7 +85,8 @@ test('assembly v2 merges IDs and uses one controlled native invocation without c
   assert.equal(selected.executionAllowed, false);
   const v2 = ['--acm-profile', 'sample', '--engine', 'codex', '-p', 'dev'];
   const view = ok(f.invoke('preview', ...v2));
-  assert.equal(view.native.status, 'candidate');
+  assert.equal(view.native.status, 'blocked');
+  assert.match(view.launchBlocked, /Workflow selection/);
   assert.equal(view.native.selection.rules.status, 'native-file-matched');
   assert.equal(view.native.selection.instructions.status, 'session-instructions');
   assert.equal(view.native.selection.hooks.bindings.length, 1);
@@ -133,7 +134,9 @@ test('the shared loader ignores sibling profiles and a named layer needs no nati
   f.device.acmProfiles.renamed = [f.work];
   f.saveDevice();
   if (process.platform === 'linux') {
-    const preview = ok(f.invoke('preview', '--env', 'renamed', '--engine', 'pi'));
+    const result = f.invoke('preview', '--env', 'renamed', '--engine', 'pi');
+    assert.equal(result.status, 2);
+    const preview = JSON.parse(result.stdout);
     assert.equal(preview.env, 'renamed');
     assert.equal(preview.instructions.status, 'session-append');
     assert.deepEqual(preview.unsupported.workflows, [{ id: 'example-flow', mode: 'explicit' }]);
@@ -172,7 +175,7 @@ test('missing, colliding, untrusted and unsupported required selections fail clo
   const launch = (...args) => f.invoke('--profile', 'sample', '--', 'codex', ...args);
   const profile = f.abs('home/.agents/acm/profiles/sample.toml');
   fs.copyFileSync(profile, f.abs('home/.agents/acm/profiles/copy.toml'));
-  denied(f.invoke('--profile', 'copy', '--', 'codex'), /ACM_PROFILE_WORKSPACE/);
+  denied(f.invoke('--env', 'copy', '--', 'codex'), /SESSION_PROJECTION_UNVERIFIED/);
   f.put('home/.agents/acm/profiles/collision.toml', '[skills]\nvisible=["alpha"]\nexplicit=["alpha"]\n');
   denied(f.invoke('preview', '--acm-profile', 'collision'), /ASSEMBLY_CONFLICT/);
   const file = f.abs('library/notes/sample.md');
@@ -204,7 +207,9 @@ test('missing, colliding, untrusted and unsupported required selections fail clo
   denied(launch(), /当前定义的信任/);
   denied(launch('--dangerously-bypass-hook-trust'), /ENGINE_ARGS/);
   if (process.platform === 'linux') {
-    const preview = ok(f.invoke('preview', '--env', 'sample', '--engine', 'pi'));
+    const result = f.invoke('preview', '--env', 'sample', '--engine', 'pi');
+    assert.equal(result.status, 2);
+    const preview = JSON.parse(result.stdout);
     assert.equal(preview.unsupported.hooks.require_native, true);
     assert.deepEqual(preview.unsupported.mcp, [{ id: 'fixture-server', mode: 'enabled' }]);
   } else denied(f.invoke('--profile', 'sample', '--', 'pi'), /暂无 version = 2/);
@@ -334,7 +339,8 @@ test('default ACM HOME can link only to its pinned root and CLI install/remove i
   denied(f.invoke('preview', '--acm-profile', 'sample'), /ACM_PROFILE_SOURCE/);
   fs.unlinkSync(logical);
   fs.symlinkSync(f.work, logical);
-  denied(f.invoke('preview'), /policyRoot/);
+  assert.deepEqual(ok(f.invoke('preview')).assembly.skills, []);
+  denied(f.invoke('preview', '--env', 'sample'), /policyRoot/);
   const xc = f.put('library/personal/example/SKILL.md', 'Fixture');
   const tc = f.put('library/third-party/another/SKILL.md', 'Fixture');
   f.device.roots['skills-personal'] = path.dirname(path.dirname(xc));
@@ -414,7 +420,7 @@ test('common capabilities carry through an empty profile, with per-ID and whole-
   assert.deepEqual(ok(f.invoke('preview', '--policy', explicitPath)).assembly.skills, []);
   const outsideDevice = f.put('device-override.toml', encodeToml({ ...f.device, allowedWorkspaces: [] }));
   f.env.ACM_DEVICE_FILE = outsideDevice;
-  denied(f.invoke('--policy', explicitPath, '--', 'codex'), /WORKSPACE_MISMATCH/);
+  assert.deepEqual(ok(f.invoke('--policy', explicitPath, '--', 'codex')).argv, []);
   assert.deepEqual(ok(f.invoke('--policy', explicitPath, '--device', f.abs('home/.config/acm/device.toml'), '--', 'codex')).argv, []);
   assert.ok(fs.existsSync(shared));
 });
@@ -538,6 +544,9 @@ test('installed direct role links retain their identity and reject other destina
 
 test('native nested roles conflict even when two entries point to the same installed file', unix, t => {
   const f = fixture(t);
+  const { workflows, ...profile } = f.profile;
+  f.put('home/.agents/acm/profiles/sample.toml', encodeToml(profile));
+  f.put('home/.agents/acm/config.toml', encodeToml({ ...f.policy, skills: { visible: ['beta'] } }));
   const role = f.abs('native/agents/fixture.toml');
   const source = f.put('library/agents/fixture.toml', fs.readFileSync(role));
   f.device.roots.subagents = path.dirname(source);
