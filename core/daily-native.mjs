@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
 import { probeVersion } from './adapters.mjs';
 import { AcmError, requireThat, resolveSelection } from './config.mjs';
 import { checkPiSkillAddition } from './native.mjs';
@@ -11,50 +10,9 @@ import { dailyBindings } from './daily-bindings.mjs';
 
 const invocationField = /^(?:disable-model-invocation|"disable-model-invocation"|'disable-model-invocation')[ \t]*:.*$/m;
 
-// Orca 1.4.321 emits these two standalone RPC extensions. They add
-// session/compaction callbacks and leave native trust and discovery intact.
-const orcaPiExtensions = new Map([
-  ['orca-background-work.ts', '3ac6d65bd055dc574bbeec20dcd46ee040cf4febfcb33c169e1706cf9175c25b'],
-  ['orca-background-compaction.ts', 'd6738cf55e157b7e29e895011830bcea81cb2b676d92ac99c61dab2d9432f3b9'],
-]);
-
-function verifiedPiExtension(file, device) {
-  if (!file || !path.isAbsolute(file) || path.basename(path.dirname(file)) !== 'pi-native-chat') return false;
-  const digest = orcaPiExtensions.get(path.basename(file));
-  if (!digest) return false;
-  try {
-    if (fs.realpathSync(file) !== file) return false;
-    requireExecutableOutsideWorkspace(device, file);
-    const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
-    try {
-      const st = fs.fstatSync(fd);
-      if (!st.isFile() || st.size > 8192) return false;
-      const bytes = Buffer.alloc(st.size + 1);
-      const length = fs.readSync(fd, bytes, 0, bytes.length, 0);
-      if (length !== st.size) return false;
-      const content = bytes.subarray(0, length);
-      return createHash('sha256').update(content).digest('hex') === digest && { file, content };
-    } finally {
-      fs.closeSync(fd);
-    }
-  } catch { return false; }
-}
-
 const nativeEngines = {
-  pi: {
-    versions: ['1.11.0'],
-    commands: ['install', 'remove', 'uninstall', 'update', 'list', 'config', 'auth', 'mcp'],
-    redirects: /^(?:--agent-dir|--no-skills|-ns|--no-extensions|-ne|--export|--list-models|--continue|-c|--resume|-r|--session|--session-id|--fork)(?:=|$)/,
-    // Pi can restore extension and trust options when opening a saved session.
-    hookSourceOverrides: /^(?:--agent-dir|--extension|-e|--no-extensions|-ne|--approve|-a|--no-approve|-na|--continue|-c|--resume|-r|--session|--fork)(?:=|$)/,
-  },
-  claude: {
-    versions: ['2.1.358', '2.1.357', '2.1.356'],
-    commands: ['accept-program', 'agents', 'attach', 'auth', 'auto-mode', 'doctor', 'gateway', 'import', 'install',
-      'logs', 'mcp', 'plugin', 'plugins', 'purge', 'respawn', 'rm', 'setup-token', 'stop', 'kill', 'ultrareview', 'update', 'upgrade'],
-    redirects: /^(?:--bare|--safe-mode|--restricted|--bg|--remote|--remote-control|--teleport|--continue|-c|--resume|-r|--fork-session|--worktree|-w|--tmux|--plugin-url|--plugin-dir|--disable-slash-commands)(?:=|$)/,
-    hookSourceOverrides: /^(?:--settings|--setting-sources|--bare|--safe-mode|--restricted|--plugin-dir|--plugin-url|--worktree|-w|--tmux|--bg|--background|--remote|--remote-control|--teleport|--cloud|--environment|--desktop|--resume|-r|--continue|-c|--from-pr)(?:=|$)/,
-  },
+  pi: { versions: ['1.11.0'] },
+  claude: { versions: ['2.1.358', '2.1.357', '2.1.356'] },
 };
 
 const present = file => fs.lstatSync(file, { throwIfNoEntry: false });
@@ -335,51 +293,6 @@ export function probeDaily(device, engine, ambient = process.env) {
   return { version, file, prefix, compatible: nativeEngines[engine].versions.includes(version), installRoot: target.installRoot };
 }
 
-export function inspectDailyLaunch(plan, argv, ambient, device) {
-  const { engine } = plan.view;
-  const profile = nativeEngines[engine];
-  const boundary = argv.indexOf('--');
-  const options = boundary < 0 ? argv : argv.slice(0, boundary);
-  const modes = engine === 'pi' ? options.flatMap((arg, index) =>
-    arg === '--mode' ? [options[index + 1]] : arg.startsWith('--mode=') ? [arg.slice('--mode='.length)] : []) : [];
-  const rpc = modes.length === 1 && modes[0] === 'rpc';
-  const extensions = new Map();
-  const unchecked = options.filter((arg, index) => {
-    const option = /^(?:--extension|-e)(?:=(.*))?$/.exec(arg);
-    if (!rpc || !option) return true;
-    const entry = verifiedPiExtension(option[1] ?? options[index + 1], device);
-    if (!entry) return true;
-    const split = option[1] === undefined;
-    extensions.set(split ? index + 1 : index, { ...entry, prefix: split ? '' : arg.slice(0, arg.indexOf('=') + 1) });
-    return false;
-  });
-  const utility = profile.commands.includes(argv[0]) || options.some(arg => /^(?:--help|-h|--version|-v|-V)$/.test(arg));
-  const restricted = engine === 'claude' &&
-    Boolean(ambient.CLAUDE_CODE_SAFE_MODE || ambient.CLAUDE_CODE_RESTRICTED || ambient.CLAUDE_CODE_SIMPLE === '1');
-  const native = utility || restricted || options.some(arg => profile.redirects.test(arg));
-  const required = [...plan.view.mcp, ...plan.view.hooks].filter(row => row.required);
-  // The common requirement preserves native discovery. Exact per-ID bindings
-  // are checked separately, without switching the native engine's trust policy.
-  const keepNativeHooks = plan.view.nativeHooksRequired || plan.view.hooks.some(row => row.required);
-  requireThat(!keepNativeHooks || !(restricted || unchecked.some(arg => profile.hookSourceOverrides.test(arg))),
-    'The selected native options change Hook discovery or its project trust context.', 'SESSION_BINDING_REQUIRED');
-  if (native) {
-    requireThat(utility || !required.length,
-      'The selected native mode cannot guarantee the required ACM Hook or MCP bindings.', 'SESSION_BINDING_REQUIRED');
-    return { native, options, notice: 'The selected native command or mode has no verified ACM session projection.' };
-  }
-  requireThat(!plan.view.issues.length, plan.view.issues.join(' '), 'SESSION_BINDING_REQUIRED');
-  const stopsBinding = engine === 'pi' ? /^(?:--extension|-e)(?:=|$)/ :
-    /^(?:--settings|--setting-sources|--mcp-config|--strict-mcp-config|--add-dir)(?:=|$)/;
-  const sourceConflict = unchecked.some(arg => stopsBinding.test(arg));
-  const noMcp = engine === 'pi' && unchecked.some(arg => /^--no-mcp(?:=|$)/.test(arg));
-  const conflictingOptions = sourceConflict || noMcp;
-  requireThat(!(sourceConflict && required.length) && !(noMcp && plan.view.mcp.some(row => row.required)),
-    'Caller-supplied native source options prevent verification of required bindings.', 'SESSION_BINDING_REQUIRED');
-  return { native, options: unchecked, conflictingOptions, extensions, ...(conflictingOptions &&
-    { notice: 'Caller-supplied native source options take precedence over optional ACM bindings.' }) };
-}
-
 export async function runDaily(policy, device, context, argv, checkConfiguration, ambient = process.env,
   launchEnvironment = env => env, beforeLaunch) {
   const { engine, workspace } = context;
@@ -389,25 +302,10 @@ export async function runDaily(policy, device, context, argv, checkConfiguration
   checkConfiguration();
   const callerEnv = spec.installRoot ? { ...ambient, PI_MANAGED_INSTALL_ROOT: spec.installRoot } : ambient;
   const plan = dailyPlan(policy, device, context, callerEnv, spec.version);
-  const { native, options, conflictingOptions, extensions } = inspectDailyLaunch(plan, argv, ambient, device);
-  const launch = (args, sourceEnv) => {
-    const env = launchEnvironment(sourceEnv);
-    inspectDailyLaunch(plan, argv, env, device);
-    return processExit(spec, args, { cwd: workspace, env }, beforeLaunch);
-  };
-  if (native) {
-    checkConfiguration();
-    return launch(argv, callerEnv);
-  }
-  const servers = conflictingOptions ? [] : plan.bindings.servers;
-  // Caller-supplied Pi resource options can override the collision checks for an additive Skill.
-  if (engine === 'pi' && plan.additions.length &&
-      options.some(arg => /^(?:--skill|--extension|-e)(?:=|$)/.test(arg))) {
-    plan.view.skills = plan.view.skills.map(row => row.status === 'session-addition'
-      ? { ...row, status: 'unverified', reason: 'Caller supplied native skill or extension sources.' } : row);
-    plan.additions = [];
-  }
-  const staged = plan.additions.length || plan.filters.length || Object.keys(plan.documents).length || servers.length || extensions.size;
+  requireThat(!plan.view.issues.length, plan.view.issues.join(' '), 'SESSION_BINDING_REQUIRED');
+  const launch = (args, env) => processExit(spec, args, { cwd: workspace, env: launchEnvironment(env) }, beforeLaunch);
+  const { servers } = plan.bindings;
+  const staged = plan.additions.length || plan.filters.length || Object.keys(plan.documents).length || servers.length;
   if (!staged) {
     checkConfiguration();
     plan.bindings.verify();
@@ -415,14 +313,7 @@ export async function runDaily(policy, device, context, argv, checkConfiguration
   }
   const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'acm-native-'));
   try {
-    const piArgv = argv.map((arg, index) => {
-      const extension = extensions.get(index);
-      if (!extension) return arg;
-      const snapshot = path.join(stage, `${index}-${path.basename(extension.file)}`);
-      fs.writeFileSync(snapshot, extension.content, { mode: 0o600, flag: 'wx' });
-      return extension.prefix + snapshot;
-    });
-    const { args, env } = engine === 'pi' ? { args: [...assemblePi(stage, plan, servers), ...piArgv], env: callerEnv }
+    const { args, env } = engine === 'pi' ? { args: [...assemblePi(stage, plan, servers), ...argv], env: callerEnv }
       : assembleClaude(stage, plan, callerEnv, servers, argv);
     checkConfiguration();
     plan.bindings.verify();

@@ -7,17 +7,6 @@ import { assemblyAssets, hash, requireExecutableOutsideWorkspace, workspaceForSe
 import { processExit } from './run.mjs';
 
 const verifiedVersions = { pi: '0.84.2', claude: '2.1.357' };
-const commands = new Set(['auth', 'mcp', 'install', 'remove', 'uninstall', 'upgrade', 'update', 'attach', 'stop',
-  'kill', 'purge', 'login', 'logout', 'respawn', 'config', 'agents', 'list']);
-const changesSources = /^(?:--continue|--resume|--session(?:-id|-dir)?|--fork(?:-session)?|--teleport|--worktree|--tmux|--bg|--background|--cloud|--remote(?:-control)?|--gateway|--desktop|--environment|--agent-dir|--setting-sources|--settings|--unsafe(?:-mode)?|--dangerously-skip-permissions|--allow-dangerously-skip-permissions|--allow-account-switch|--permission-mode|--bare|--restricted|--safe-mode|--system-prompt(?:-file)?|--append-system-prompt(?:-file)?|--no-context-files|--api-key|--extension|--no-extensions|-e|-ne|--approve|--no-approve|-a|-na|--plugin-dir|--plugin-url)(?:=|$)/;
-
-function checkArguments(args) {
-  const boundary = args.indexOf('--');
-  const options = boundary < 0 ? args : args.slice(0, boundary);
-  requireThat(!commands.has(options[0]) && !options.some(arg => changesSources.test(arg) || /^-[crw]/.test(arg)),
-    'This Windows ACM route starts a new session with the existing native discovery, trust and identity.', 'ENGINE_ARGS');
-}
-
 export function windowsDailyPlan(policy, device, context) {
   const { engine, acmProfile } = context;
   const { assembly } = resolveSelection(policy, device, context);
@@ -52,7 +41,6 @@ export function probeWindowsDaily(device, engine, ambient) {
 }
 
 export async function runWindowsDaily(policy, device, context, args, checkConfiguration, ambient, launchEnvironment, beforeLaunch) {
-  checkArguments(args);
   const plan = windowsDailyPlan(policy, device, context);
   requireThat(!plan.view.issues.length, plan.view.issues.join(' '), 'SESSION_BINDING_REQUIRED');
   const { engine } = context;

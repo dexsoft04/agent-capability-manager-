@@ -469,7 +469,6 @@ export function nativeLaunchArgs(session, plan, prompt, agentArgv) {
   const args = [...native.args];
   const target = view.instructions.target;
   if (engine === 'codex') {
-    if (agentArgv !== undefined && view.native.engineOption?.profile) args.splice(args.indexOf('--profile'), 2);
     if (args[0] === '--no-daemon' && agentArgv?.slice(0, agentArgv.includes('--') ? agentArgv.indexOf('--') : undefined).includes('--no-daemon')) args.shift();
     if (target === instructionTargets.codex) args.push('-c', `developer_instructions=${tomlString(plan.contents.get(target).toString('utf8'))}`);
   } else {

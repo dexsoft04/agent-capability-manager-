@@ -57,7 +57,8 @@ test('the native Linux entries preserve cwd and argv and report unmapped selecti
         const separator = args.indexOf('--');
         const options = separator < 0 ? args : args.slice(0, separator);
         const flag = options.indexOf(${JSON.stringify(engine === 'pi' ? '--extension' : '--mcp-config')});
-        const staged = flag < 0 ? [] : [fs.readFileSync(args[flag + 1], 'utf8')];
+        const staged = flag >= 0 && args[flag + 1].includes('/acm-native-')
+          ? [fs.readFileSync(args[flag + 1], 'utf8')] : [];
         console.log(JSON.stringify([process.cwd(), process.env.HOME, args, ...staged]));
       }
     `);
@@ -101,10 +102,9 @@ test('the native Linux entries preserve cwd and argv and report unmapped selecti
       ? [['--extension', 'another.mjs'], ['-ne'], ['--agent-dir', 'other'], ['--no-approve'], ['--resume']]
       : [['--settings=other.json'], ['--setting-sources=project'], ['--bare'], ['--plugin-dir=other'], ['--worktree=other']];
     for (const options of changingOptions) {
-      const blocked = invoke('--env', 'native-hook', '--', engine, ...options, ...args);
-      assert.equal(blocked.status, 2, blocked.stdout);
-      assert.equal(blocked.stdout, '');
-      assert.match(blocked.stderr, /SESSION_BINDING_REQUIRED/);
+      const launched = invoke('--env', 'native-hook', '--', engine, ...options, ...args);
+      assert.equal(launched.status, 0, launched.stderr);
+      assert.deepEqual(JSON.parse(launched.stdout), [cwd, home, [...options, ...args]]);
     }
     const positional = ['--', ...changingOptions.flat()];
     const retained = invoke('--env', 'native-hook', '--', engine, ...positional);
@@ -184,8 +184,20 @@ test('the native Linux entries preserve cwd and argv and report unmapped selecti
     assert.equal(invoke('--env', 'native-hook', '--', engine, ...args).status, 0);
     const redirected = invoke('--env', 'native-hook', '--', engine,
       engine === 'pi' ? '--extension' : '--settings', 'another-native-source', ...args);
-    assert.equal(redirected.status, 2);
-    assert.match(redirected.stderr, /SESSION_BINDING_REQUIRED/);
+    assert.equal(redirected.status, 0, redirected.stderr);
+    assert.deepEqual(JSON.parse(redirected.stdout), [cwd, home,
+      [engine === 'pi' ? '--extension' : '--settings', 'another-native-source', ...args]]);
+    const native = engine === 'pi'
+      ? ['--mode', 'rpc', '--extension', 'orca-background-work.ts', '--future-pi-flag=kept']
+      : ['--print', '--settings=another-native-source', '--future-claude-flag=kept'];
+    const sourcePreview = invoke('preview', '--engine', engine, '--env', 'native-hook', '--', ...native);
+    assert.equal(sourcePreview.status, 0, sourcePreview.stderr);
+    const annotated = JSON.parse(sourcePreview.stdout).nativeArguments;
+    assert.equal(annotated.mode, engine === 'pi' ? 'rpc' : 'print');
+    assert.equal(annotated.sources[0].option, engine === 'pi' ? '--extension' : '--settings');
+    const sourceLaunch = invoke('--env', 'native-hook', '--', engine, ...native);
+    assert.equal(sourceLaunch.status, 0, sourceLaunch.stderr);
+    assert.deepEqual(JSON.parse(sourceLaunch.stdout), [cwd, home, native]);
     put('acm/profiles/native-hook.toml', '[hooks]\nrequire_native=true\n');
     assert.equal(invoke('--env', 'missing', '--', engine).status, 2);
   }

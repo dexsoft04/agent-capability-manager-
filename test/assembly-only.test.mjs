@@ -83,7 +83,7 @@ test('assembly v2 merges IDs and uses one controlled native invocation without c
   assert.deepEqual(selected.assembly.skills, [{ id: 'alpha', mode: 'visible' }, { id: 'beta', mode: 'disabled' }]);
   assert.equal(selected.assembly.hooks.require_native, true);
   assert.equal(selected.executionAllowed, false);
-  const v2 = ['--acm-profile', 'sample', '--engine', 'codex', '-p', 'dev'];
+  const v2 = ['--acm-profile', 'sample', '--engine', 'codex', '--', '-p', 'dev'];
   const view = ok(f.invoke('preview', ...v2));
   assert.equal(view.native.status, 'blocked');
   assert.match(view.launchBlocked, /Workflow selection/);
@@ -185,7 +185,11 @@ test('missing, colliding, untrusted and unsupported required selections fail clo
   denied(launch(), /内容批准/);
   f.put('library/notes/sample.md', f.instruction);
   f.put('native/dev.config.toml', 'developer_instructions="Conflicting native text"\n');
-  denied(launch('-p', 'dev'), /developer_instructions.*冲突/);
+  const native = ok(f.invoke('preview', '--acm-profile', 'sample', '--engine', 'codex', '--', '-p', 'dev'));
+  assert.deepEqual(native.nativeArguments.sources, [{ option: '-p', kind: 'profile', value: 'dev' }]);
+  assert.equal(native.native.selection.instructions.status, 'session-instructions');
+  denied(launch('-p', 'dev'), /SESSION_PROJECTION_UNVERIFIED/);
+  denied(f.invoke('run', '--engine', 'codex', '--env', 'sample', '-p', 'dev'), /developer_instructions.*冲突/);
   f.put('native/dev.config.toml', encodeToml({ developer_instructions: f.instruction }));
   const matching = ok(f.invoke('preview', '--acm-profile', 'sample', '--engine', 'codex', '-p', 'dev'));
   assert.equal(matching.native.selection.instructions.status, 'native-instructions-matched');
@@ -204,7 +208,7 @@ test('missing, colliding, untrusted and unsupported required selections fail clo
   f.hooks.SessionStart[0].hooks[0].command = '/usr/bin/false';
   f.put('native/hooks.json', JSON.stringify({ hooks: f.hooks }));
   denied(launch(), /当前定义的信任/);
-  denied(launch('--dangerously-bypass-hook-trust'), /ENGINE_ARGS/);
+
   if (process.platform === 'linux') {
     const preview = ok(f.invoke('preview', '--env', 'sample', '--engine', 'pi'));
     assert.equal(preview.nativeHookDiscovery, 'preserved');

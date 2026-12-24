@@ -119,7 +119,7 @@ test('launch banners are one stderr line and quiet takes precedence over force',
     assert.equal(launchBanner(engine, args, selection, false, {}, tty), undefined);
   }
   launchBanner('codex', ['-p', 'dev'], selection, false, {}, tty)();
-  assert.deepEqual(lines, [`${banner} env=example-dev (--env, .env /safe\\u{a}escape/.env)\n`]);
+  assert.deepEqual(lines, [`${banner} env=example-dev (--env, .env /safe\\u{a}escape/.env) native=[-p=dev]\n`]);
 });
 
 test('JSON preview labels ordered selections and conflicting IDs without printing variable values', t => {

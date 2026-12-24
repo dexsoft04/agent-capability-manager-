@@ -2,12 +2,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { AcmError, defaultDevicePath, defaultPolicyPath, engines, hasCommonPolicy, isId, readUserConfig, requireThat, resolveSelection, validateDevice } from '../core/config.mjs';
-import { codexProfileOption, inspectAgentArgs, isCodexProfile, probeVersion } from '../core/adapters.mjs';
-import { compare, doctor, linkSkill, prepare, requireExecutableOutsideWorkspace, requireTrustedConfiguration, skillDestination, withWin32DailyScope, withWorkspaceTrust } from '../core/plan.mjs';
+import { codexProfileOption, isCodexProfile } from '../core/adapters.mjs';
+import { compare, doctor, linkSkill, prepare, requireTrustedConfiguration, skillDestination, withWin32DailyScope, withWorkspaceTrust } from '../core/plan.mjs';
 import { distribute } from '../core/distribution.mjs';
 import { portable } from '../core/portable.mjs';
 import { codexProjectionIssue, run } from '../core/run.mjs';
-import { dailyPlan, inspectDailyLaunch, probeDaily, runDaily } from '../core/daily-native.mjs';
+import { dailyPlan, probeDaily, runDaily } from '../core/daily-native.mjs';
 import { probeWindowsDaily, runWindowsDaily, windowsDailyPlan } from '../core/win32-daily.mjs';
 import { SessionStore } from '../core/store.mjs';
 import { assembleCodex } from '../core/codex-assembly.mjs';
@@ -17,8 +17,7 @@ import { applyLaunchKeys, launchDeclarations, launchKeyHelper, launchVariableVie
 import { helpRequest, normalizeOutputArgs, printHelp } from '../core/cli-help.mjs';
 import { commands, exitCodes, root } from '../core/cli-commands.mjs';
 import { launchPathRedactor, projectLaunchSelection } from '../core/project-env.mjs';
-import { launchBanner, readAcmVersion } from '../core/launch-output.mjs';
-import { verifyCodexAppServer } from '../core/codex-app-server.mjs';
+import { describeNativeArgs, launchBanner, readAcmVersion } from '../core/launch-output.mjs';
 
 const contextFlags = ['policy', 'device', 'project', 'env', 'engine', 'workspace', 'role', 'json'];
 const flags = Object.freeze({ registry: ['policy', 'json'], resolve: [...contextFlags, 'simulate', 'alias'],
@@ -37,9 +36,9 @@ function parse([action, ...args], launch = false) {
   while (args.length) {
     const token = args.shift();
     if (token === '--') {
-      if (action === 'preview' && opts.engine) previewArgv = args;
+      if (action === 'preview' && opts.engine) previewArgv = nativeArgv(args);
       else {
-        requireThat(action === 'run' && args.length === 1, '-- 后只接受一个 prompt，或用 preview --engine 核对原生参数', 'USAGE');
+        requireThat(action === 'run' && args.length === 1, '-- 后只接受一个 prompt，或用 preview --engine 标注原生参数', 'USAGE');
         [prompt] = args;
       }
       break;
@@ -97,6 +96,12 @@ function parseDeviceEntry([action, ...args]) {
   return { action, opts: { ...opts, dryRun: opts['dry-run'] }, deviceAction: true };
 }
 
+function nativeArgv(args) {
+  requireThat(args.every(arg => typeof arg === 'string' && !arg.includes('\0')),
+    'Native arguments must be strings without NUL characters.', 'LAUNCH_SYNTAX');
+  return args;
+}
+
 function parseEntry(args) {
   const [action, ...rest] = args;
   if (['list', 'desc', 'describe', 'remove', 'check', 'export', 'import', 'undo-import'].includes(action) ||
@@ -123,7 +128,7 @@ function parseEntry(args) {
         'Ordinary programs accept --env NAME and --quiet before --.', 'LAUNCH_SYNTAX');
       env.push(names);
     }
-    return { action: 'program', opts: { env: env.length ? env : undefined, quiet }, program, programArgs: args.slice(boundary + 2) };
+    return { action: 'program', opts: { env: env.length ? env : undefined, quiet }, program, programArgs: nativeArgv(args.slice(boundary + 2)) };
   }
   const engine = program;
   const prefix = args.slice(0, boundary), normalized = [];
@@ -137,7 +142,7 @@ function parseEntry(args) {
       normalized.push(prefix.shift());
     }
   }
-  return { ...parse(['run', ...normalized, '--engine', engine], true), agentArgv: args.slice(boundary + 2) };
+  return { ...parse(['run', ...normalized, '--engine', engine], true), agentArgv: nativeArgv(args.slice(boundary + 2)) };
 }
 let redactLaunchPath = value => value;
 
@@ -151,11 +156,6 @@ function engineView(view, engine, variableView) {
   const issue = engine === 'codex' && codexProjectionIssue(view.assembly, view.native?.selection, view.engine?.version);
   return { ...view, ...variableView, ...(issue && { launchBlocked: issue }),
     ...(view.native && issue && { native: { ...view.native, status: 'blocked' } }) };
-}
-function previewArgsError(view, error) {
-  if (!(error instanceof AcmError)) throw error;
-  process.exitCode = 2;
-  return output({ ...view, launchBlocked: error.message, launchErrorCode: error.code });
 }
 const capabilityLabels = {
   rules: 'Rules', instructions: 'Instructions', skills: 'Skills', workflows: 'Workflows',
@@ -314,17 +314,19 @@ async function main() {
   const launchVariables = launchVariableView(variables, projectEnv?.variables ?? dotenv);
   const variableView = {
     ...(launchVariables.length && { launchVariables }),
+    ...(previewArgv !== undefined && { nativeArguments: describeNativeArgs(opts.engine, previewArgv) }),
     ...(conflicts && { selection: { envs: names.map(name => ({ name, source: projectEnv?.source ?? 'cli' })),
       dotenvPath: projectEnv?.dotenvPath ?? null, conflicts } }),
   };
   const deviceInput = opts.device ? readLaunchDevice(devicePath, 'DEVICE_REQUIRED') : undefined;
   let engineDevice;
   const nativeOnly = policy.version === 2 && !hasAssemblyRequests(assembly);
-  const nativeInspect = action === 'preview' && engineSelectionOnly;
-  if (nativeOnly && (standardEntry || nativeInspect)) {
+  const dshPreview = opts.engine === 'dsh' && previewArgv !== undefined && !opts.project && !opts.simulate;
+  const nativeInspect = action === 'preview' && (engineSelectionOnly || dshPreview);
+  if ((nativeOnly || dshPreview) && (standardEntry || nativeInspect)) {
     engineDevice = hasDevice && (commonPresent || profile !== undefined) ? readLaunchDevice(devicePath, 'DEVICE_REQUIRED') : undefined;
     const configured = engineDevice?.engines?.[opts.engine]?.executable;
-    if (!configured || dailyEngine && process.platform !== 'linux') {
+    if (!configured || dshPreview || dailyEngine && process.platform !== 'linux') {
       if (standardEntry) {
         if (configured) validateDevice(engineDevice, policy, { platform: process.platform });
         process.exitCode = await runProgram(opts.engine, agentArgv, names,
@@ -332,8 +334,7 @@ async function main() {
       } else {
         launchKeyHelper(variables, policyPath, devicePath);
         output({ engine: opts.engine, ...(profile && { env: profile }), mode: 'native-launch',
-          launchVariables, ...variableView, executionAllowed: false,
-          ...(previewArgv !== undefined && { nativeArguments: 'native-passthrough' }) });
+          launchVariables, ...variableView, executionAllowed: false });
       }
       return;
     }
@@ -351,15 +352,8 @@ async function main() {
   const staticOnly = opts.simulate || (['resolve', 'preview'].includes(action) && (!opts.engine || !hasDevice && policy.version !== 2));
   requireThat(staticOnly || !opts.alias, '--alias 仅用于静态模拟；本机真实工作区按规范路径匹配');
   requireThat(!opts.codexProfile || (opts.engine === 'codex' && !staticOnly), '引擎 profile 仅用于本机 Codex，不参与静态预览');
-  let context = { project: opts.project, acmProfile: profile, ...(names.length > 1 && { acmEnvs: names }), engine: opts.engine, role: opts.role,
+  const context = { project: opts.project, acmProfile: profile, ...(names.length > 1 && { acmEnvs: names }), engine: opts.engine, role: opts.role,
     workspace: path.resolve(opts.workspace ?? process.cwd()), codexProfile: opts.codexProfile };
-  let codexPreviewOptions;
-  if (previewArgv !== undefined && opts.engine === 'codex') {
-    try {
-      codexPreviewOptions = inspectAgentArgs(context, previewArgv);
-      context = codexPreviewOptions.context;
-    } catch (error) { return previewArgsError({ engine: opts.engine, ...variableView }, error); }
-  }
   if (staticOnly) {
     const device = opts.device ? deviceInput : undefined;
     const selection = resolveSelection(policy, device, { ...context, alias: opts.alias ?? null });
@@ -396,12 +390,6 @@ async function main() {
     const installed = action === 'doctor' ? probeDaily(device, context.engine, ambient) : undefined;
     const plan = dailyPlan(policy, device, context, ambient, installed?.version);
     const { view } = plan;
-    if (previewArgv !== undefined) {
-      try {
-        const options = inspectDailyLaunch(plan, previewArgv, ambient, device);
-        view.nativeArguments = options.notice ?? 'Native session arguments preserve the selected bindings.';
-      } catch (error) { return previewArgsError({ ...view, ...variableView }, error); }
-    }
     if (installed) {
       view.installed = { version: installed.version, compatible: installed.compatible };
       if (!installed.compatible) process.exitCode = 2;
@@ -450,13 +438,6 @@ async function main() {
     return;
   }
   const plan = prepare(policy, device, context, { configRoot, configurationSources, ambient });
-  if (codexPreviewOptions?.appServer && !plan.view.issues.length) {
-    try {
-      const { version } = probeVersion(device, 'codex', { ambient,
-        check: (...files) => requireExecutableOutsideWorkspace(device, ...files) });
-      verifyCodexAppServer(codexPreviewOptions, plan.view, version);
-    } catch (error) { return previewArgsError(engineView(plan.view, opts.engine, variableView), error); }
-  }
   const store = ['apply', 'diff'].includes(action) ? new SessionStore() : null;
   if (action === 'apply') return output(store.apply(plan, { expect: opts.expect }));
   if (action === 'diff') output(compare(opts.against ? store.verify(opts.against) : null, plan.view));

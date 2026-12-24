@@ -99,6 +99,8 @@ test('dsh is a normal executable while the explicit legacy action preserves its 
   fs.chmodSync(ordinary, 0o700);
   const native = ['--profile', 'acp', '--', text, ''];
   assert.deepEqual(ok(f.invoke('--', 'dsh', ...native)), native);
+  assert.deepEqual(ok(f.invoke('preview', '--engine', 'dsh', '--', ...native)).nativeArguments,
+    { mode: 'acp', sources: [{ option: '--profile', kind: 'profile', value: 'acp' }] });
   const legacy = ok(f.invoke('run', '--engine', 'dsh', '--allow-limited', '--', text));
   assert.deepEqual(legacy.slice(0, 3), ['--profile', 'headless', '--patch']);
   assert.deepEqual(legacy.slice(4), ['--', text]);
@@ -106,7 +108,7 @@ test('dsh is a normal executable while the explicit legacy action preserves its 
   err(f.invoke('--allow-limited', '--', 'dsh'), 'LAUNCH_SYNTAX');
 });
 
-test('the Codex App Server keeps managed argv and rejects alternate transport and arbitrary config', linux, t => {
+test('the Codex App Server receives original transports and config overrides', linux, t => {
   const f = setup(t);
   const stub = f.device.engines.codex.nodeEntry;
   fs.writeFileSync(stub, fs.readFileSync(stub, 'utf8').replace('0.178.0', '0.180.0'));
@@ -119,18 +121,18 @@ test('the Codex App Server keeps managed argv and rejects alternate transport an
   assert.match(value.argv[2], /^skills\.config=/);
   assert.deepEqual(value.argv.slice(-args.length), args);
   assert.equal(ok(f.invoke('preview', '--engine', 'codex', '--env', 'foo', '--', ...args)).launchBlocked, undefined);
-  for (const invalid of [['app-server', 'proxy'], ['app-server', '--listen=ws://localhost:8000'],
+  for (const native of [['app-server', 'proxy'], ['app-server', '--listen=ws://localhost:8000'],
     ['-c', 'approval_policy="never"', 'app-server'], ['-c', 'hooks.state={}', 'app-server'],
     ['--profile=dev', 'app-server'], ['app-server', '--', 'ignored']]) {
-    err(f.invoke('--', 'codex', ...invalid), 'ENGINE_ARGS');
-    const preview = f.invoke('preview', '--engine', 'codex', '--', ...invalid);
-    assert.equal(preview.status, 2, preview.stderr || preview.stdout);
-    assert.equal(preview.stderr, '');
-    assert.equal(JSON.parse(preview.stdout).launchErrorCode, 'ENGINE_ARGS');
+    assert.deepEqual(ok(f.invoke('--', 'codex', ...native)).argv, native);
+    const preview = ok(f.invoke('preview', '--engine', 'codex', '--', ...native));
+    assert.equal(preview.launchBlocked, undefined);
+    assert.equal(preview.nativeArguments.mode, 'app-server');
+    assert.equal(JSON.stringify(preview.nativeArguments).includes('approval_policy'), false);
   }
 });
 
-test('argv policy rejects unknown or conflicting options and does not widen operator grants', linux, t => {
+test('native options are opaque and ACM selection still validates its own inputs', linux, t => {
   const f = setup(t);
   f.authorize();
   err(f.invoke('--'), 'LAUNCH_SYNTAX');
@@ -139,9 +141,21 @@ test('argv policy rejects unknown or conflicting options and does not widen oper
   assert.equal(JSON.parse(unknown.stderr).error.code, 'PROGRAM_NOT_FOUND');
   err(f.invoke('--profile', 'missing', '--', 'codex'), 'ACM_PROFILE_SOURCE');
   err(f.invoke('--workspace', f.other, '--', 'codex'), 'WORKSPACE_MISMATCH');
-  for (const args of [['-C', f.other], ['--cloud'], ['--remote=unix:///tmp/other'], ['-csomething=true'], ['--ignore-user-config'],
-    ['--dangerously-bypass-hook-trust'], ['--dangerously-bypass-approvals-and-sandbox'], ['resume', '--last'], ['--unknown-option'],
-    ['-p', 'dev', '--profile', 'dev']]) err(f.invoke('--profile', 'foo', '--', 'codex', ...args), 'ENGINE_ARGS');
+  for (const args of [['-C', f.other], ['--yolo'], ['--cloud'], ['--remote=unix:///tmp/other'],
+    ['-csomething=true'], ['--ignore-user-config'], ['--dangerously-bypass-hook-trust'],
+    ['--dangerously-bypass-approvals-and-sandbox'], ['resume', '--last'], ['--unknown-option'],
+    ['-p', '../missing', '--profile', 'other'], ['-p'], ['--future-option', 'a\nb', '']]) {
+    assert.deepEqual(ok(f.invoke('--profile', 'foo', '--', 'codex', ...args)).argv.slice(-args.length), args);
+  }
+  const preview = ok(f.invoke('preview', '--env', 'foo', '--engine', 'codex', '--', '-p', '../missing',
+    '--add-dir=' + f.other, '-C', f.work, '-c', 'secret_value="sample"', '--', '--profile', 'opaque'));
+  assert.deepEqual(preview.nativeArguments, { sources: [
+    { option: '-p', kind: 'profile', value: '../missing' },
+    { option: '--add-dir', kind: 'additional-directory', value: f.other },
+    { option: '-C', kind: 'workspace', value: f.work },
+    { option: '-c', kind: 'config-override' },
+  ] });
+  assert.equal(preview.context.codexProfile, undefined);
   f.device.acmProfiles = { foo: [f.other] };
   f.authorize();
   err(f.invoke('--profile', 'foo', '--', 'codex'), 'ACM_PROFILE_WORKSPACE');

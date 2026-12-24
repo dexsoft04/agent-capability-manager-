@@ -1,11 +1,10 @@
 import { spawn } from 'node:child_process';
 import { AcmError, requireThat } from './config.mjs';
-import { contamination, engineArgs, engineEnvironment, inspectAgentArgs, probeVersion } from './adapters.mjs';
+import { contamination, engineArgs, engineEnvironment, probeVersion } from './adapters.mjs';
 import { prepare, requireExecutableOutsideWorkspace, workspaceForSelection } from './plan.mjs';
 import { nativeLaunchArgs } from './native.mjs';
 import { SessionStore } from './store.mjs';
 import { verifyWin32CodexCatalog } from './codex-win32-catalog.mjs';
-import { verifyCodexAppServer } from './codex-app-server.mjs';
 
 export function codexProjectionIssue(assembly, selection, version) {
   if (!assembly) return;
@@ -36,7 +35,7 @@ export function processExit(spec, args, options, beforeLaunch) {
       const quotedLength = arg => !arg || /[ \t"]/.test(arg)
         ? 2 + arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1').length : arg.length;
       requireThat([spec.file, ...spec.prefix, ...args].reduce((n, arg) => n + quotedLength(arg) + 1, 0) <= 32767,
-        'Windows command line exceeds the native launch limit', 'ENGINE_ARGS');
+        'Windows command line exceeds the native launch limit', 'LAUNCH_SYNTAX');
     }
     beforeLaunch?.();
     const child = spawn(spec.file, [...spec.prefix, ...args], { ...options, shell: false, stdio: 'inherit' });
@@ -53,14 +52,6 @@ export function processExit(spec, args, options, beforeLaunch) {
 
 export async function run(policy, device, context, { expect, auth = false, native = false, allowLimited = false, prompt, agentArgv, store = new SessionStore(), ambient = process.env, configRoot, configurationSources, checkConfiguration, launchEnvironment = env => env, beforeLaunch } = {}) {
   const { engine } = context;
-  let nativeOptions;
-  if (agentArgv !== undefined) {
-    requireThat(prompt === undefined, '原生 argv 与管理命令的单提示模式不能并用', 'ENGINE_ARGS');
-    nativeOptions = inspectAgentArgs(context, agentArgv);
-    context = nativeOptions.context;
-    agentArgv = nativeOptions.argv;
-    prompt = nativeOptions.prompt;
-  }
   const prepareOptions = { ambient, configRoot, configurationSources };
   const plan = prepare(policy, device, context, prepareOptions);
   requireThat(!plan.view.issues.length, `运行已拒绝：${plan.view.issues.join('；')}`, 'PLAN_BLOCKED');
@@ -77,7 +68,6 @@ export async function run(policy, device, context, { expect, auth = false, nativ
   const spec = probeVersion(device, engine, { ambient, nativeCodex: process.platform === 'win32' && engine === 'codex',
     check: (...files) => requireExecutableOutsideWorkspace(device, ...files) });
   requireThat(spec.compatible, `引擎版本 ${spec.version} 未验证（预期 ${spec.expected}）`, 'ENGINE_VERSION');
-  verifyCodexAppServer(nativeOptions, plan.view, spec.version);
   const verifiedProjection = codexProjectionIssue(codexAssembly, plan.view.native?.selection, spec.version);
   requireThat(!verifiedProjection, verifiedProjection, 'SESSION_PROJECTION_UNVERIFIED');
   const verifiedPlan = prepare(policy, device, context, prepareOptions);
@@ -100,12 +90,11 @@ export async function run(policy, device, context, { expect, auth = false, nativ
           'The native Codex plan changed during catalog verification.', 'DISCOVERY_DRIFT');
       }
       const env = launchEnvironment({ ...ambient, ...final.native.envOverrides });
-      verifyCodexAppServer(nativeOptions, final.view, spec.version);
       return await processExit(spec, nativeLaunchArgs(session.directory, final, prompt, agentArgv), { cwd, env }, beforeLaunch);
     }
     requireThat(!contamination(engine, cwd, ambient).some((p) => p.blocked),
       '启动前发现额外发现源', 'DISCOVERY_DRIFT');
-    const args = engineArgs(session.directory, engine, plan.view.items, prompt);
+    const args = [...engineArgs(session.directory, engine, plan.view.items, prompt), ...(agentArgv ?? [])];
     return await processExit(spec, args, { cwd, env: launchEnvironment(engineEnvironment(session.directory, engine, { ambient, auth })) }, beforeLaunch);
   } finally {
     if (unlock) {
