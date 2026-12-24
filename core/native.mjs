@@ -416,7 +416,7 @@ function piReuseDiagnostic(root, home, dirs, items, sourceOf) {
     truncated: dirs.length > scopedDirs.length || selected.length > requests.length, requests };
 }
 
-export function nativePlan(engine, binding, workspace, items, sourceOf, guidance, ambient = process.env, home = windows ? ambient.USERPROFILE : ambient.HOME, projectOwns = () => false, profile, contract, contractSourceOf, skillRows, assemblyOptions, entrySetsProfile) {
+export function nativePlan(engine, binding, workspace, items, sourceOf, guidance, ambient = process.env, home = windows ? ambient.USERPROFILE : ambient.HOME, projectOwns = () => false, profile, contract, contractSourceOf, skillRows, assemblyOptions, entrySetsProfile, entrySetsRoot = false) {
   const view = { mode: engine === 'codex' ? 'codex-default' : 'native-overlay', status: 'blocked',
     ...(profile ? { engineOption: { profile } } : {}),
     guarantee: '不迁移状态、不替换原生技能根；实机配置未启动验证' };
@@ -433,7 +433,10 @@ export function nativePlan(engine, binding, workspace, items, sourceOf, guidance
     const root = isCodex ? routed ?? defaultRoot : binding.root;
     stop(absolute(root) && root !== path.parse(root).root && real(home) === home && stat(home)?.isDirectory(), '原生 HOME 和状态根必须使用本机规范路径');
     if (isCodex) stop(!projectOwns(home) && !projectOwns(root), 'Codex HOME/状态根不能来自受管项目');
-    if (stat(root, false) || !isCodex || routed !== undefined) {
+    // A verified wrapper owns its state root just like the engine default;
+    // the native entry may create that directory on its first invocation.
+    const missingRootAllowed = isCodex && (routed === undefined || entrySetsRoot);
+    if (stat(root, false) || !missingRootAllowed) {
       stop(real(root) === root && stat(root)?.isDirectory(), '原生状态根必须是存在的本机实体目录，不允许重定向');
     }
     if (!isCodex) stop(routed === undefined || (absolute(routed) && [root, real(defaultRoot)].includes(real(routed)) && real(routed)),

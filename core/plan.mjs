@@ -541,7 +541,7 @@ export function assemblyAssets(device) {
   return { trust, readReference, locateSkill, sourceRoot };
 }
 
-export function prepare(policy, device, context, { ambient, home, configRoot, configurationSources = [], inspectNativeSources = true } = {}) {
+export function prepare(policy, device, context, { ambient, home, configRoot, configurationSources = [], inspectNativeSources = true, entryRoot = false } = {}) {
   // Validate the device before interpreting local path data.
   resolveSelection(policy, device, { ...context, alias: null, platform: process.platform });
   requireThat(context.engine, '装配需要明确 --engine', 'ENGINE_REQUIRED');
@@ -595,7 +595,7 @@ export function prepare(policy, device, context, { ambient, home, configRoot, co
     trustExecutable: file => requireExecutableOutsideWorkspace(device, file, fs.realpathSync(file)) } : undefined;
   const native = preserving ? nativePlan(context.engine, binding, workspace, selection.items, sourceOf,
     instruction.target && instruction.target !== instructionPreview, ambient, home, projectOwns, context.codexProfile ?? context.entryProfile, selection.codexContract, contractSourceOf, skillRows,
-    assemblyOptions, Boolean(context.entryProfile)) : null;
+    assemblyOptions, Boolean(context.entryProfile), entryRoot) : null;
   const pollution = inspectNativeSources ? contamination(context.engine, workspace, ambient, home) : [];
   const { version, explicit, limitations } = adapterInfo(context.engine);
   const files = [...contents].map(([name, bytes]) => ({ name, sha256: hash(bytes), bytes: bytes.length })).sort((a, b) => a.name.localeCompare(b.name, 'en'));

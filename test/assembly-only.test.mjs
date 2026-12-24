@@ -131,8 +131,9 @@ test('a verified prefixed entry checks the wrapper’s Codex home and preserves 
   f.put('home/notebook/skills/.system/sample-official/SKILL.md', '---\nname: sample-official\ndescription: Built in.\n---\n');
   const direct = f.put('bin/codex', `#!${process.execPath}\nconsole.log(JSON.stringify({ argv: process.argv.slice(2), root: process.env.CODEX_HOME, selection: process.env.ACM_ENVS }));\n`);
   const wrapper = f.put('bin/codex-alt', '#!/bin/sh\nexport CODEX_HOME="$HOME/notebook"\nexec codex "$@"\n');
+  const freshWrapper = f.put('bin/codex-fresh', '#!/bin/sh\nexport CODEX_HOME="$HOME/fresh"\nexec codex "$@"\n');
   const utility = f.put('bin/codex-mode', '#!/bin/sh\nprintf \'"mode"\\n\'\n');
-  for (const file of [direct, wrapper, utility]) fs.chmodSync(file, 0o700);
+  for (const file of [direct, wrapper, freshWrapper, utility]) fs.chmodSync(file, 0o700);
   f.env.PATH = f.abs('bin') + path.delimiter + f.env.PATH;
   f.put('work/.env', 'ACM_ENVS=sample\n');
 
@@ -147,6 +148,13 @@ test('a verified prefixed entry checks the wrapper’s Codex home and preserves 
   assert.deepEqual(native.argv.slice(-raw.length), raw);
   assert.equal(native.root, f.abs('home/notebook'));
   assert.equal(native.selection, 'sample');
+  const fresh = ok(f.invoke('preview', '--entry', 'codex-fresh', '--porcelain=v1'));
+  assert.equal(fresh.native.root, f.abs('home/fresh'));
+  assert.equal(fs.existsSync(f.abs('home/fresh')), false);
+  const freshRun = ok(f.invoke('--', 'codex-fresh', '--version'));
+  assert.equal(freshRun.argv.at(-1), '--version');
+  assert.equal(freshRun.root, f.abs('home/fresh'));
+  assert.equal(fs.existsSync(f.abs('home/fresh')), false);
   assert.equal(ok(f.invoke('--', 'codex-mode')), 'mode');
 });
 

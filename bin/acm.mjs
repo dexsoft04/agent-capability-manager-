@@ -444,12 +444,14 @@ async function main() {
     return;
   }
   if (action === 'doctor') {
-    const info = engineView(doctor(policy, device, context, { configRoot, configurationSources, ambient }), opts.engine, variableView);
+    const info = engineView(doctor(policy, device, context,
+      { configRoot, configurationSources, ambient, entryRoot: Boolean(entry?.root) }), opts.engine, variableView);
     output(info);
     if (info.issues.length || info.launchBlocked) process.exitCode = 2;
     return;
   }
-  const plan = prepare(policy, device, context, { configRoot, configurationSources, ambient: nativeAmbient });
+  const plan = prepare(policy, device, context,
+    { configRoot, configurationSources, ambient: nativeAmbient, entryRoot: Boolean(entry?.root) });
   const store = ['apply', 'diff'].includes(action) ? new SessionStore() : null;
   if (action === 'apply') return output(store.apply(plan, { expect: opts.expect }));
   if (action === 'diff') output(compare(opts.against ? store.verify(opts.against) : null, plan.view));

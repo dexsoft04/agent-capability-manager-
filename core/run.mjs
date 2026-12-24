@@ -48,7 +48,8 @@ export function processExit(spec, args, options, beforeLaunch) {
 
 export async function run(policy, device, context, { expect, auth = false, native = false, allowLimited = false, prompt, agentArgv, store = new SessionStore(), ambient = process.env, nativeAmbient = ambient, entry, configRoot, configurationSources, checkConfiguration, launchEnvironment = env => env, beforeLaunch } = {}) {
   const { engine } = context;
-  const prepareOptions = { ambient: nativeAmbient, configRoot, configurationSources, inspectNativeSources: false };
+  const prepareOptions = { ambient: nativeAmbient, configRoot, configurationSources, inspectNativeSources: false,
+    entryRoot: Boolean(entry?.root) };
   const plan = prepare(policy, device, context, prepareOptions);
   requireThat(!plan.view.issues.length, `运行已拒绝：${plan.view.issues.join('；')}`, 'PLAN_BLOCKED');
   const codexAssembly = engine === 'codex' ? plan.view.assembly : undefined;
