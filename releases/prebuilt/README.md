@@ -8,13 +8,17 @@
 
 整包摘要见 [SHA256SUMS](SHA256SUMS)。依赖、解包、安装、更新、回退和清理命令见 [用户级安装指南](../../docs/prebuilt-install.md)。
 
-这三个包由 `main` 的源码提交 `e6239a7fc8aa4727e2d858ef7606a4052b6b5a57` 于 2026-12-25 UTC 构建。`desc`、`check`、`doctor` 和 `registry` 默认输出摘要，完整数据用 `--json` 或 `--porcelain=v1`。`remove NAME` 默认显示删除计划，实际删除需加 `--yes`。
+这三个包由 `main` 的源码提交 `f0bb9e6f5d615a23cf6fd4f67524e30cc6eb3a8f` 于 2026-12-25 UTC 构建。
 
 ```sh
-python3 scripts/build-prebuilt.py e6239a7fc8aa4727e2d858ef7606a4052b6b5a57 /path/to/output
+python3 scripts/build-prebuilt.py f0bb9e6f5d615a23cf6fd4f67524e30cc6eb3a8f /path/to/output
 ```
 
 ## 本次验证
+
+`npm test` 通过 125 项，按条件跳过 5 项。三个包的 SHA-256 校验通过。
+
+## 历史验收（源码 e6239a7）
 
 `npm test` 共 130 项，125 项通过，5 项按平台或环境条件跳过。三个包通过整包 SHA-256 和内部清单校验。
 
