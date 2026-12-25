@@ -24,7 +24,7 @@ export function sameSkillPackage(first, second) {
           !path.isAbsolute(destination) && fs.realpathSync(b) === path.join(right, destination);
       }
       return file.isFile() && other.isFile() && file.size === other.size &&
-        (file.mode & 0o111) === (other.mode & 0o111) && (remaining -= file.size) >= 0 &&
+        Boolean(file.mode & 0o111) === Boolean(other.mode & 0o111) && (remaining -= file.size) >= 0 &&
         fs.readFileSync(a).equals(fs.readFileSync(b));
     }
     return compare('');

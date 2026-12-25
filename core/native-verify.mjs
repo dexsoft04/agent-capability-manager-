@@ -95,11 +95,9 @@ function codex(root, home, dirs, addStamp, profile, assemblyOptions, entrySetsPr
       stop(!asset || sameSkillPackage(asset.file, skill.canonical), '同名原生 Skill 与可信技能库原件不一致');
       stop(skill.file === path.join(account, '.agents/skills', id, 'SKILL.md') ||
         skill.file === path.join(root, 'skills', id, 'SKILL.md'), 'Skill 不在已验证的个人入口');
-      trust(skill.file);
       addStamp(skill.file);
       const sidecar = path.join(path.dirname(skill.file), 'agents/openai.yaml');
       addStamp(sidecar);
-      if (stat(sidecar, false)) trust(sidecar);
       const matching = rules.filter(row => row.path === skill.file || real(row.path) === skill.canonical);
       const disabled = matching.some(row => row.path === skill.file && !row.enabled);
       if (mode === 'disabled') {
@@ -108,13 +106,23 @@ function codex(root, home, dirs, addStamp, profile, assemblyOptions, entrySetsPr
         return { status: disabled ? 'native-disabled' : 'session-disabled', ...(asset && { asset: asset.kind }),
           nativePath: skill.file };
       }
+      let nativeTrusted = true;
+      try {
+        trust(skill.file);
+        if (stat(sidecar, false)) trust(sidecar);
+      } catch (error) {
+        if (!asset || process.platform !== 'linux' || !(error instanceof AcmError)) throw error;
+        nativeTrusted = false;
+      }
       stop(!matching.some(row => !row.enabled), 'Skill 被原生禁用，不重新启用');
-      const explicit = explicitCodex(skill);
-      if (process.platform === 'linux' && asset && mode === 'explicit' && !explicit) {
+      const explicit = explicitCodex(nativeTrusted ? skill : { file: asset.file });
+      if (process.platform === 'linux' && asset && (!nativeTrusted || mode === 'explicit' && !explicit)) {
+        stop(mode === 'explicit' || !explicit, 'Skill 原件禁止隐式调用');
         stop(!matching.some(row => row.enabled), 'Skill 有原生启用规则，不能安全覆盖');
         delta.push(skill.file);
         skillAdditions.push({ id, mode, file: asset.file, explicit });
-        return { status: 'session-addition', asset: asset.kind, origin: libraryOrigin(asset.kind) };
+        return { status: 'session-addition', asset: asset.kind, origin: libraryOrigin(asset.kind),
+          ...(mode === 'visible' && { indexBytes: skillIndexBytes(asset.file, id) }) };
       }
       stop(explicit === (mode === 'explicit'), 'Skill 原生调用方式与请求不一致');
       const standardRoot = path.join(account, '.agents/skills');

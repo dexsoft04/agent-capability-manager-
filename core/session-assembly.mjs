@@ -116,7 +116,8 @@ function selectedSkill(engine, root, home, cwd, locateSkill, { id, mode }) {
       return { ...row, status: 'unverified', reason: 'A standard native path points to a different Skill.', standardPaths };
     }
     if (!modeMatches && mode === 'explicit' && filter) return {
-      ...row, status: 'prompt-filtered', standardPaths, filter, command,
+      ...row, status: 'prompt-filtered', standardPaths, filter, command, source: asset.file,
+      manualBody, discoverAfterNative: true,
       reason: 'The exact Pi user copy is omitted from model discovery. Native manual invocation remains.',
     };
     if (!modeMatches && mode === 'explicit' && claudeUserEntry) return {
@@ -124,7 +125,8 @@ function selectedSkill(engine, root, home, cwd, locateSkill, { id, mode }) {
     };
     if (!modeMatches) return { ...row, status: 'unverified',
       reason: 'ACM preserves the invocation metadata of independently discovered native Skills.', standardPaths };
-    return { ...row, status: 'native-candidate', standardPaths };
+    return { ...row, status: 'native-candidate', standardPaths,
+      ...(engine === 'pi' && { source: asset.file, discoverAfterNative: true }) };
   }
   // Both engines honor disable-model-invocation in Skill frontmatter.
   // https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/skills.md
