@@ -1,6 +1,8 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -127,36 +129,73 @@ async function proxyStdio(spec, args, options, root) {
   }
 }
 
-async function registerSocket(spec, options, socket, root) {
-  const proxy = nativeChild(spec, ['app-server', 'proxy', '--sock', socket], options, ['pipe', 'pipe', 'inherit']);
-  const done = completed(proxy);
-  const read = createInterface({ input: proxy.stdout, crlfDelay: Infinity });
-  const output = read[Symbol.asyncIterator]();
-  proxy.stdin.on('error', () => {});
+async function registerSocket(socketPath, root) {
+  let phase = 'upgrade';
+  // Codex uses a WebSocket over its Unix socket. The dispatcher routes the
+  // native WebSocket's HTTP upgrade without opening a TCP listener.
+  const dispatcher = {
+    dispatch({ path, headers }, handler) {
+      const request = http.request({ socketPath, path, headers, agent: false });
+      request.setHeader('Connection', 'Upgrade');
+      request.setHeader('Upgrade', 'websocket');
+      handler.onConnect(error => request.destroy(error));
+      request.on('error', error => handler.onError(error));
+      request.on('response', response => {
+        response.resume();
+        handler.onError(new Error('Codex refused the local WebSocket upgrade.'));
+      });
+      request.on('upgrade', (response, connection, head) => {
+        phase = 'upgrade received';
+        connection.pause();
+        if (head.length) connection.unshift(head);
+        handler.onUpgrade(response.statusCode, response.rawHeaders.map(value => Buffer.from(value)), connection);
+        setImmediate(() => connection.resume());
+      });
+      request.end();
+      return true;
+    },
+  };
+  const ws = new WebSocket('ws://localhost', { dispatcher });
+  const unavailable = new AcmError('CODEX_SKILL_ROOT', instructions);
+  const aborted = new AbortController();
+  const rejectConnection = event => aborted.abort(event.error ?? unavailable);
+  ws.addEventListener('error', rejectConnection);
+  ws.addEventListener('close', rejectConnection);
+  const signal = AbortSignal.any([AbortSignal.timeout(12000), aborted.signal]);
+  const pending = new Map();
+  ws.addEventListener('message', event => {
+    let reply;
+    try { reply = JSON.parse(event.data); } catch { return; }
+    pending.get(reply?.id)?.(reply);
+  });
   async function request(id, method, params) {
-    proxy.stdin.write(rpcLine({ id, method, params }));
-    const reply = await Promise.race([
-      (async () => {
-        for (;;) {
-          const next = await output.next();
-          if (next.done) return null;
-          const row = JSON.parse(next.value);
-          if (row.id === id) return row;
-        }
-      })(),
-      delay(5000, null, { ref: false }),
-    ]);
-    requireThat(reply && Object.hasOwn(reply, 'result'), instructions, 'CODEX_SKILL_ROOT');
+    signal.throwIfAborted();
+    let rejectAborted;
+    try {
+      const reply = await new Promise((resolve, reject) => {
+        rejectAborted = () => reject(signal.reason);
+        signal.addEventListener('abort', rejectAborted, { once: true });
+        pending.set(id, resolve);
+        ws.send(JSON.stringify({ id, method, params }));
+      });
+      requireThat(Object.hasOwn(reply, 'result'), instructions, 'CODEX_SKILL_ROOT');
+    } finally {
+      pending.delete(id);
+      signal.removeEventListener('abort', rejectAborted);
+    }
   }
   try {
+    await once(ws, 'open', { signal });
+    phase = 'initialize';
     await request(1, 'initialize', { clientInfo: { name: 'acm', version: '1' }, capabilities: { experimentalApi: true } });
-    proxy.stdin.write(rpcLine({ method: 'initialized' }));
+    ws.send(JSON.stringify({ method: 'initialized' }));
+    phase = 'extra roots';
     await request(2, rootMethod, { extraRoots: [root] });
+  } catch (error) {
+    const reason = error.cause ?? error;
+    throw new AcmError('CODEX_SKILL_ROOT', `${instructions} ${phase}: ${reason.message}`);
   } finally {
-    proxy.stdin.end();
-    read.close();
-    proxy.kill();
-    await done;
+    ws.close();
   }
 }
 
@@ -167,7 +206,12 @@ export async function launchCodexSessionSkills(spec, native, args, command, opti
   const subcommand = words.find((arg) => recognized.includes(arg));
   const appUtility = subcommand === 'app-server' &&
     ['daemon', 'proxy', 'generate-ts', 'generate-json-schema', 'help'].includes(words[words.indexOf('app-server') + 1]);
-  if (subcommand && subcommand !== 'app-server' || appUtility || words.includes('--help') ||
+  const exec = subcommand === 'exec' || subcommand === 'e';
+  const externalSession = words.some(arg => arg === '--remote' || arg.startsWith('--remote=') || arg === '--cloud');
+  const profile = native.args.includes('--profile') || words.some(arg =>
+    arg === '-p' || arg === '--profile' || arg.startsWith('--profile='));
+  const localClient = (!subcommand || exec) && !externalSession && !profile;
+  if (subcommand !== 'app-server' && !localClient || appUtility || words.includes('--help') ||
       words.includes('--version') || words.includes('-h') || words.includes('-V')) {
     return processExit(spec, args, options, banner);
   }
@@ -185,8 +229,6 @@ export async function launchCodexSessionSkills(spec, native, args, command, opti
       'ACM Skill delivery requires a stdio Codex app-server.', 'CODEX_SKILL_ROOT');
       return await proxyStdio(spec, args, options, root);
     }
-    requireThat(!words.some((arg) => arg === '--remote' || arg.startsWith('--remote=')),
-      'ACM Skill delivery requires a new local Codex server.', 'CODEX_SKILL_ROOT');
     const socket = path.join(stage, 'control.sock');
     server = nativeChild(spec, [...native.args, 'app-server', '--listen', 'unix://' + socket],
       options, ['ignore', 'ignore', 'inherit']);
@@ -195,9 +237,12 @@ export async function launchCodexSessionSkills(spec, native, args, command, opti
       const result = await Promise.race([serverDone, delay(100)]);
       if (result !== undefined) break;
     }
-    requireThat(fs.lstatSync(socket, { throwIfNoEntry: false })?.isSocket(), instructions, 'CODEX_SKILL_ROOT');
-    await registerSocket(spec, options, socket, root);
-    return await processExit(spec, ['--remote', 'unix://' + socket, ...command], options, banner);
+    requireThat(fs.statSync(socket, { throwIfNoEntry: false })?.isSocket(),
+      `Codex did not start its private skill socket (exit ${server.exitCode ?? 'running'}).`, 'CODEX_SKILL_ROOT');
+    await registerSocket(socket, root);
+    const remote = ['--remote', 'unix://' + socket];
+    const split = exec ? words.indexOf(subcommand) + 1 : 0;
+    return await processExit(spec, [...command.slice(0, split), ...remote, ...command.slice(split)], options, banner);
   } finally {
     if (server) {
       server.kill();
