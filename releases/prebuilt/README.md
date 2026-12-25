@@ -8,15 +8,23 @@
 
 整包摘要见 [SHA256SUMS](SHA256SUMS)。依赖、解包、安装、更新、回退和清理命令见 [用户级安装指南](../../docs/prebuilt-install.md)。
 
-这三个包由 `main` 的同一个源码提交 `4e48af69cb882e22ec5b14bc44bccaadf5e60b90` 构建。ACM 支持可核对的 `codex-*`、`pi-*` 和 `claude-*` 原生会话入口。交互启动可在来源提示后显示 Skill、MCP 和上下文估算，`preview --porcelain=v1` 提供同口径的机器字段。协议启动默认静默。
+这三个包由 `main` 的源码提交 `e31775251cf02c46753318164787f7c5674218ed` 于 2026-12-25 UTC 构建。本版提供 `acm init`、当前环境摘要和简明预览。完整预览支持 `--json` 和 `--porcelain=v1`，安装后的版本及启动提示显示构建日期。
 
 ```sh
-python3 scripts/build-prebuilt.py 4e48af69cb882e22ec5b14bc44bccaadf5e60b90 /path/to/output
+python3 scripts/build-prebuilt.py e31775251cf02c46753318164787f7c5674218ed /path/to/output
 ```
 
-在 Linux x64 上用 Python 3.14.4、zlib 1.3.1 和 Go 1.26.4 构建两次，三个包和摘要清单逐字节一致。
+在 Linux x64 上用 Python 3.14.4、zlib 1.3.1 和 Go 1.26.4 同日构建两次，三个包和摘要清单逐字节一致。用 `SOURCE_DATE_EPOCH` 指定前一 UTC 日后，三个包的内部文件仅 `release.json` 中的 `buildDate` 不同。
 
 ## 本次验证
+
+`npm test` 共 129 项，124 项通过，5 项按平台或环境条件跳过。
+
+**Linux x64。** 用户级现用入口升级后，空 HOME 中公共模板的九组示例分别去注释，均可由预览解析。命名模板创建后，`acm --env demo -- printenv ACM_ENVS` 输出 `demo`。`mcbeam` 默认预览输出 8 行，机器预览与更新前逐字节一致。在已有 `.env` 的目录运行 `acm` 显示该路径、所选 `mcbeam` 和本机 env。程序版本及启动提示均显示 `acm(0.1.0 2026-12-25)`。本机公共和命名 TOML 的内容摘要、权限及修改时间均一致。
+
+**macOS 和 Windows 10。** 已构建并校验本版安装包，实机安装和启动尚未验收。
+
+## 历史验收（源码 4e48af6）
 
 `npm test` 共 128 项，123 项通过，5 项按平台或环境条件跳过。回归用例覆盖 Codex wrapper 的组可写状态目录、失效的规则链接、原生禁用的 Skill、不可解析的原生配置，以及 ACM 自身策略的权限与解析检查。预览的 `native.warnings` 列出无法装配的原生能力，入口仍可启动。
 
@@ -34,4 +42,4 @@ Orca 的 Codex 和 Pi worker 均通过已更新的 ACM 入口进入结构化模�
 
 基线包的 Codex 0.180.0 核对了 14 个原生 Hook 注册与 121 个所选 Skill 和工作流入口。Codex、Pi 0.84.2、Claude Code 2.1.357 的 `mcbeam` 新会话均进入交互界面并退出 0。此前的 CreateProcess 拒绝访问未复现，历史数值错误码和触发条件仍未知。复测中的两个候选 EXE 字节相同，均无网络下载标记。Win10 现用 r3 短入口仍保留。
 
-本次包含 PE32+ x64 控制台启动入口。最终包通过现用短入口更新，普通 CMD 与裸 Codex 版本启动退出 0。隔离空 ACM 配置下，`codex-notebook` 预览为 candidate，原生版本启动退出 0；尚不存在的 wrapper 状态根和 profile 不再被 ACM 提前拒绝，账号资产未改动。真实 env 下空 notebook 账号目录缺少所选 Skills、MCP 和 Hooks 时仍按设计 fail closed。真实取钥与原生 Hook/MCP 的端到端执行需实机验证。
+该次验收包含 PE32+ x64 控制台启动入口。包通过现用短入口更新，普通 CMD 与裸 Codex 版本启动退出 0。隔离空 ACM 配置下，`codex-notebook` 预览为 candidate，原生版本启动退出 0；尚不存在的 wrapper 状态根和 profile 不再被 ACM 提前拒绝，账号资产未改动。真实 env 下空 notebook 账号目录缺少所选 Skills、MCP 和 Hooks 时仍按设计 fail closed。真实取钥与原生 Hook/MCP 的端到端执行需实机验证。
