@@ -8,17 +8,17 @@
 
 整包摘要见 [SHA256SUMS](SHA256SUMS)。依赖、解包、安装、更新、回退和清理命令见 [用户级安装指南](../../docs/prebuilt-install.md)。
 
-这三个包由 `main` 的同一个源码提交 `74b36a14411c45c7467d15407cd304e5b7a45b72` 构建。ACM 支持可核对的 `codex-*`、`pi-*` 和 `claude-*` 原生会话入口。交互启动可在来源提示后显示 Skill、MCP 和上下文估算，`preview --porcelain=v1` 提供同口径的机器字段。协议启动默认静默。
+这三个包由 `main` 的同一个源码提交 `4e48af69cb882e22ec5b14bc44bccaadf5e60b90` 构建。ACM 支持可核对的 `codex-*`、`pi-*` 和 `claude-*` 原生会话入口。交互启动可在来源提示后显示 Skill、MCP 和上下文估算，`preview --porcelain=v1` 提供同口径的机器字段。协议启动默认静默。
 
 ```sh
-python3 scripts/build-prebuilt.py 74b36a14411c45c7467d15407cd304e5b7a45b72 /path/to/output
+python3 scripts/build-prebuilt.py 4e48af69cb882e22ec5b14bc44bccaadf5e60b90 /path/to/output
 ```
 
 在 Linux x64 上用 Python 3.14.4、zlib 1.3.1 和 Go 1.26.4 构建两次，三个包和摘要清单逐字节一致。
 
 ## 本次验证
 
-`npm test` 共 128 项，123 项通过，5 项按平台或环境条件跳过。回归用例验证 Codex wrapper 可使用组可写的状态目录及其父目录，同时 ACM 策略仍须通过原有目录权限校验。
+`npm test` 共 128 项，123 项通过，5 项按平台或环境条件跳过。回归用例覆盖 Codex wrapper 的组可写状态目录、失效的规则链接、原生禁用的 Skill、不可解析的原生配置，以及 ACM 自身策略的权限与解析检查。预览的 `native.warnings` 列出无法装配的原生能力，入口仍可启动。
 
 ## 历史验收（源码 0be49e3）
 
