@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { executable, probeVersion } from '../core/adapters.mjs';
 import { encodeToml, loadPolicy, tomlLiteral } from '../core/config.mjs';
 import { linkSkill, prepare } from '../core/plan.mjs';
-import { nativeLaunchArgs } from '../core/native.mjs';
+import { nativeLaunchArgs } from '../core/native-launch.mjs';
 
 assert.equal(process.platform, 'win32');
 const cli = fileURLToPath(new URL('../bin/acm.mjs', import.meta.url));

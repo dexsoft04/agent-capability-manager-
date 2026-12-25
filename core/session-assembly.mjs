@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { executable, probeVersion } from './adapters.mjs';
 import { AcmError, own, parseConfigJson, parseUserToml, requireThat, resolveSelection } from './config.mjs';
-import { checkPiSkillAddition } from './native.mjs';
+import { checkPiSkillAddition } from './native-verify.mjs';
 import { assemblyAssets, hash, normalizedInstruction, requireExecutableOutsideWorkspace } from './plan.mjs';
 import { assemblySize, libraryOrigin, skillIndexBytes } from './assembly-size.mjs';
 

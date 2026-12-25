@@ -6,7 +6,8 @@ import { createHash } from 'node:crypto';
 import { TextDecoder } from 'node:util';
 import { AcmError, isId, isLocalPath, own, requireThat, resolveSelection } from './config.mjs';
 import { adapters, adapterInfo, codexBundled, contamination, generatedConfig, instructionPreview, instructionTargets, probeVersion } from './adapters.mjs';
-import { findSkills, nativePlan } from './native.mjs';
+import { findSkills } from './native-discovery.mjs';
+import { nativePlan } from './native-verify.mjs';
 import { assembleCodex } from './codex-assembly.mjs';
 import { compareAssembly, hasAssemblyRequests, mergeLaunchVariableLayers, selectedEnvLayers } from './assembly.mjs';
 

@@ -7,12 +7,14 @@ import { run } from './run.mjs';
 import { managedPiDevice, prepareNativeSession, probeNativeSession } from './session-assembly.mjs';
 import { SessionStore } from './store.mjs';
 import { hasAssemblyRequests, mergeAssemblyLayers, selectedEnvLayers } from './assembly.mjs';
-import { applyLaunchKeys, launchDeclarations, launchKeyHelper, launchVariableView, managedLaunchVariables,
-  overlayLaunchVariables, programEntry, readLaunchDevice, readLaunchPolicy } from './program-launch.mjs';
+import { launchDeclarations, launchKeyHelper, launchVariableView, managedLaunchVariables,
+  overlayLaunchVariables, readLaunchDevice, readLaunchPolicy } from './program-launch.mjs';
 import { printPreview } from './cli-preview.mjs';
 import { engineView, outputJson, printOperation, printRegistry } from './cli-report.mjs';
 import { launchPathRedactor, projectLaunchSelection } from './project-env.mjs';
 import { describeNativeArgs, launchBanner } from './launch-output.mjs';
+import { programEntry } from './native-discovery.mjs';
+import { applyLaunchKeys } from './native-launch.mjs';
 import { engineEntry } from './engine-entry.mjs';
 
 function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt, previewArgv, agentArgv,

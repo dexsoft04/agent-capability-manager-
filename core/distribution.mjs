@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { codexDeviceBindings } from './codex-bindings.mjs';
 import { fileURLToPath } from 'node:url';
 import { defaultDevicePath, encodeToml, isLocalPath, loadPolicy, readUserConfig, requireThat, validateDevice } from './config.mjs';
-import { findSkills } from './native.mjs';
+import { findSkills } from './native-discovery.mjs';
 import { requireTrustedConfiguration } from './plan.mjs';
 
 const cli = fileURLToPath(new URL('../bin/acm.mjs', import.meta.url));

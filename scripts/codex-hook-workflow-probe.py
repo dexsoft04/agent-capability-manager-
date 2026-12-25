@@ -169,7 +169,7 @@ def verify_acm(root, state, cwd, cmd, env, trace):
       const [policyFile, deviceFile, workspace, profile] = process.argv.slice(1);
       const { loadPolicy, readUserConfig } = await import('./core/config.mjs');
       const { prepare } = await import('./core/plan.mjs');
-      const { nativeLaunchArgs } = await import('./core/native.mjs');
+      const { nativeLaunchArgs } = await import('./core/native-launch.mjs');
       const { policy } = loadPolicy(policyFile, { profile });
       const plan = prepare(policy, readUserConfig(deviceFile, 'device'),
         { engine: 'codex', acmProfile: profile, codexProfile: 'fixture-native', workspace });

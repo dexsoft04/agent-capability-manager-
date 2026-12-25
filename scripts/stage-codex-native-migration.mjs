@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { AcmError, encodeToml, own, readConfig, readUserConfig, requireThat } from '../core/config.mjs';
 import { isCodexProfile } from '../core/adapters.mjs';
-import { canProjectAgent, canProjectStdio } from '../core/codex-selection.mjs';
+import { canProjectAgent, canProjectStdio } from '../core/codex-assembly.mjs';
 import { namedHookCommands, verifyNativeHooks } from '../core/codex-hooks.mjs';
 
 const check = (ok, message) => requireThat(ok, message, 'MIGRATION_INPUT');

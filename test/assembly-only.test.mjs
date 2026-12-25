@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { encodeToml, loadPolicy, resolveSelection } from '../core/config.mjs';
-import { nativePlan } from '../core/native.mjs';
+import { nativePlan } from '../core/native-verify.mjs';
 
 const cli = fileURLToPath(new URL('../bin/acm.mjs', import.meta.url));
 const installer = fileURLToPath(new URL('../scripts/install-acm.mjs', import.meta.url));

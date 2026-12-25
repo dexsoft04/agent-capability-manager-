@@ -1,11 +1,8 @@
-import { spawn } from 'node:child_process';
 import { AcmError, requireThat } from './config.mjs';
 import { engineArgs, engineEnvironment, executable } from './adapters.mjs';
 import { prepare, requireExecutableOutsideWorkspace, workspaceForSelection } from './plan.mjs';
-import { nativeLaunchArgs } from './native.mjs';
+import { nativeLaunchArgs, processExit, runProgram } from './native-launch.mjs';
 import { SessionStore } from './store.mjs';
-import { entryInvocation } from './engine-entry.mjs';
-import { runProgram } from './program-launch.mjs';
 import { launchNativeSession } from './session-assembly.mjs';
 
 export function codexProjectionIssue(assembly, selection) {
@@ -22,32 +19,6 @@ export function codexProjectionIssue(assembly, selection) {
   if (/(?:^|\/)AGENTS\.(?!override\.md$)[^/]+\.md$/.test(assembly.rules?.file ?? '')) {
     return 'Codex session-scoped environment rule projection has not been verified.';
   }
-}
-
-export function processExit(spec, args, options, beforeLaunch) {
-  return new Promise((resolve, reject) => {
-    const invocation = entryInvocation(spec, args, options.env);
-    if (process.platform === 'win32') {
-      // CreateProcessW and SetEnvironmentVariableW impose the Win32 transport limits.
-      // https://learn.microsoft.com/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessw
-      // https://learn.microsoft.com/windows/win32/api/processenv/nf-processenv-setenvironmentvariablew
-      const quotedLength = arg => !arg || /[ \t"]/.test(arg)
-        ? 2 + arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1').length : arg.length;
-      requireThat([spec.file, ...invocation.args].reduce((n, arg) => n + quotedLength(arg) + 1, 0) <= 32767 &&
-        (!spec.script || invocation.env.ACM_WRAPPER_ARGV.length < 32767),
-        'Windows command line exceeds the native launch limit', 'LAUNCH_SYNTAX');
-    }
-    beforeLaunch?.();
-    const child = spawn(spec.file, invocation.args, { ...options, env: invocation.env, shell: false, stdio: 'inherit' });
-    const windows = process.platform === 'win32';
-    const signals = windows ? ['SIGINT', 'SIGBREAK'] : ['SIGINT', 'SIGTERM'];
-    const interrupt = (sig) => { if (!windows && child.exitCode === null && child.signalCode === null) child.kill(sig); };
-    const listeners = signals.map((sig) => [sig, () => interrupt(sig)]);
-    for (const [sig, listener] of listeners) process.on(sig, listener);
-    const cleanup = () => { for (const [sig, listener] of listeners) process.off(sig, listener); };
-    child.once('error', () => { cleanup(); reject(new AcmError('ENGINE_EXEC', '无法启动已选引擎')); });
-    child.once('close', (code, sig) => { cleanup(); resolve(code ?? (sig === 'SIGINT' ? 130 : 143)); });
-  });
 }
 
 export async function run(policy, device, context, { expect, auth = false, native = false, allowLimited = false,

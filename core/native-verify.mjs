@@ -1,79 +1,26 @@
 import fs from 'node:fs';
-import { mac, posixHost, pythonCommand } from './host.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { AcmError, isLocalPath, requireThat, readConfig } from './config.mjs';
-import { codexBundled, instructionTargets, isCodexProfile } from './adapters.mjs';
-import { inspectCodexContract } from './codex-contract.mjs';
+import { AcmError, isLocalPath, readConfig, requireThat, tomlLiteral as tomlString } from './config.mjs';
+import { mac, posixHost, pythonCommand } from './host.mjs';
+import { codexBundled, isCodexProfile } from './adapters.mjs';
+import { inspectCodexContract } from './codex-bindings.mjs';
 import { inspectSkillRows } from './codex-skill-rules.mjs';
-import { inspectCodexSelection } from './codex-selection.mjs';
+import { inspectCodexSelection } from './codex-assembly.mjs';
 import { hasAssemblyRequests } from './assembly.mjs';
 import { linkedWorktreeBoundary } from './git-worktree.mjs';
 import { libraryOrigin, skillIndexBytes } from './assembly-size.mjs';
+import { codexOriginSkills, explicitCodex, findSkills, parentDirs, piReuseDiagnostic, real, stat,
+  verifyNativeSource as stop } from './native-discovery.mjs';
 
 const off = '；请保留原生入口';
 const windows = process.platform === 'win32';
 const absolute = (value) => isLocalPath(value, process.platform) && path.resolve(value) === value;
-const stop = (condition, message) => requireThat(condition, `${message}${off}`, 'NATIVE_UNSUPPORTED');
-function stat(file, follow = true) {
-  try { return follow ? fs.statSync(file) : fs.lstatSync(file); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
-}
-function real(file) { return stat(file) ? fs.realpathSync(file) : null; }
-function parentDirs(cwd) {
-  const dirs = [cwd];
-  while (dirs.at(-1) !== path.dirname(dirs.at(-1))) dirs.push(path.dirname(dirs.at(-1)));
-  return dirs;
-}
-export function findSkills(acceptSource = () => true) {
-  const list = new Map();
-  let budget = 24000;
-  const names = (file) => {
-    // Do not read bodies, support files, or settings while inventorying a skill's name.
-    const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
-    try {
-      const buffer = Buffer.alloc(8192);
-      stop(fs.fstatSync(fd).isFile(), '原生 Skill 不是普通文件');
-      const text = buffer.subarray(0, fs.readSync(fd, buffer)).toString('utf8').replace(/^\uFEFF/, '').replaceAll('\r\n', '\n');
-      const front = /^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/.exec(text)?.[1];
-      const rows = front?.match(/^(?:name|["']name["'])[ \t]*:.*$/gm) ?? [];
-      const name = /^(?:name|["']name["'])[ \t]*:\s*(?:"([\w.-]+)"|'([\w.-]+)'|([\w.-]+))[ \t]*(?:#.*)?$/.exec(rows[0] ?? '');
-      stop(rows.length === 1 && name, '有原生 Skill 的名称不能安全核对');
-      return name[1] ?? name[2] ?? name[3];
-    } finally { fs.closeSync(fd); }
-  };
-  function scan(root, scope, markdown = false, seen = new Set(), installing = false) {
-    stop(--budget >= 0, '原生技能清单超出检查预算');
-    const s = stat(root);
-    if (installing && stat(root, false)?.isSymbolicLink()) {
-      stop(s?.isFile() && path.basename(root) !== 'SKILL.md', 'Unsafe installation link');
-    }
-    if (!s) {
-      stop(!stat(root, false), '原生技能位置有失效链接');
-      return;
-    }
-    const canonical = fs.realpathSync(root);
-    stop(acceptSource(canonical), '原生 Skill 路径指向 linked worktree 的主检出');
-    if (s.isDirectory()) {
-      stop(!seen.has(canonical), '原生技能位置有循环链接');
-      const next = new Set([...seen, canonical]);
-      for (const p of fs.readdirSync(root)) {
-        if (p.startsWith('.') || p === 'node_modules') continue;
-        const child = path.join(root, p);
-        scan(child, scope, markdown && !stat(child)?.isDirectory(), next, installing);
-      }
-    } else if (path.basename(root) === 'SKILL.md' || (markdown && root.endsWith('.md'))) {
-      stop(s.isFile(), '原生技能位置含特殊文件');
-      if (!list.has(root)) list.set(root, { file: root, canonical, name: names(root), scope });
-    }
-  }
-  return { list, scan, nameOf: names };
-}
 const metadataScript = fileURLToPath(new URL('./codex-metadata.py', import.meta.url));
 const emptyToml = { skills: [], hasDeveloperInstructions: false, mcp: {}, hookRefs: {}, hooksEnabled: null };
-const tomlString = (text) => JSON.stringify(text).replaceAll('\x7f', '\\u007f');
 function codexConfig(file, contract) {
   const st = stat(file, false);
   if (!st) return emptyToml;
@@ -88,86 +35,6 @@ function codexConfig(file, contract) {
   stop(parsed.skills.every((row) => absolute(row.path) && path.basename(row.path) === 'SKILL.md') &&
     new Set(parsed.skills.map((row) => windows ? row.path.toLowerCase() : row.path)).size === parsed.skills.length, 'Codex 技能状态含不明确或重复路径');
   return parsed;
-}
-function implicitCodex(skill) {
-  const file = path.join(path.dirname(skill.file), 'agents/openai.yaml');
-  const s = stat(file);
-  if (!s && !stat(file, false)) return null;
-  stop(s?.isFile() && s.size <= 8192, '无法核对 Codex Skill 的显式调用元数据');
-  // The installed personal assets commonly use presentation metadata. Accept that simple
-  // subset plus one Boolean policy; refuse flow YAML, merges, aliases and unknown layouts.
-  const keys = new Set();
-  const invalid = 'Codex Skill 的 agents/openai.yaml 不是已验证的简单策略';
-  let section, implicit = null;
-  for (const line of fs.readFileSync(file, 'utf8').replaceAll('\r\n', '\n').split('\n')) {
-    if (/^\s*(?:#.*)?$/.test(line)) continue;
-    const heading = /^(interface|policy): *$/.exec(line);
-    const version = /^version: +[0-9]+ *$/.test(line);
-    // Older installed sidecars may use presentation scalars at the root, without a policy.
-    const legacyLabel = /^(display_name|short_description|default_prompt): +(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^"'|>&*!\[{][^:]*?) *$/.exec(line);
-    const entry = /^  ([a-z_]+): +(.+?) *$/.exec(line);
-    if (heading || version) {
-      section = heading?.[1] ?? 'version';
-      stop(!keys.has(section), invalid);
-      keys.add(section);
-    } else if (legacyLabel) {
-      stop(!keys.has(legacyLabel[1]), invalid);
-      section = undefined;
-      keys.add(legacyLabel[1]);
-    } else if (entry && section === 'interface') {
-      stop(!keys.has(`interface.${entry[1]}`) && /^(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^"'|>&*!\[{][^:]*?)$/.test(entry[2]), invalid);
-      keys.add(`interface.${entry[1]}`);
-    } else {
-      stop(section === 'policy' && entry?.[1] === 'allow_implicit_invocation' && /^(?:true|false)$/.test(entry[2]) && !keys.has(entry[1]), invalid);
-      keys.add(entry[1]);
-      implicit = entry[2] === 'true';
-    }
-  }
-  return implicit;
-}
-const explicitCodex = (skill) => implicitCodex(skill) === false;
-
-export function codexOriginSkills(root, rules = [], plugins = {}, list) {
-  if (!root || !path.isAbsolute(root)) return [];
-  if (!list) {
-    const inventory = findSkills();
-    for (const [folder, scope] of [[path.join(root, 'skills/.system'), 'system'], [path.join(root, 'plugins/cache'), 'plugin']]) {
-      try { inventory.scan(folder, scope); } catch { /* An incomplete optional inventory must not block launch. */ }
-    }
-    list = inventory.list;
-  }
-  const cache = path.join(root, 'plugins/cache');
-  const chosenPlugins = new Map();
-  for (const [id, settings] of Object.entries(plugins)) {
-    const match = /^([\w.-]+)@([\w.-]+)$/.exec(id);
-    if (!match || settings?.enabled !== true || match.slice(1).some(value => value === '.' || value === '..')) continue;
-    const [, name, marketplace] = match;
-    try {
-      const entry = path.join(cache, marketplace, name);
-      const versions = fs.readdirSync(entry, { withFileTypes: true }).filter(row => row.isDirectory() && !row.name.startsWith('.'));
-      if (versions.length !== 1) continue;
-      const install = path.join(entry, versions[0].name);
-      const manifest = path.join(install, '.codex-plugin/plugin.json');
-      const meta = stat(manifest, false);
-      if (!meta?.isFile() || meta.size > 32768) continue;
-      const definition = JSON.parse(fs.readFileSync(manifest, 'utf8'));
-      if (definition.name === name && [undefined, './skills', './skills/', 'skills'].includes(definition.skills)) {
-        chosenPlugins.set(path.join(install, 'skills'), { name, id });
-      }
-    } catch { /* A stale cache or unsupported manifest cannot prove a loaded Skill. */ }
-  }
-  const rows = new Map();
-  for (const skill of list.values()) {
-    const plugin = skill.scope === 'plugin' && [...chosenPlugins].find(([dir]) => skill.file.startsWith(dir + path.sep))?.[1];
-    if (skill.scope !== 'system' && !plugin) continue;
-    try {
-      const mode = rules.some(row => row.path === skill.file && row.enabled === false) ? 'disabled' : explicitCodex(skill) ? 'explicit' : 'visible';
-      const id = plugin ? `${plugin.name}:${skill.name}` : skill.name;
-      if (!rows.has(id)) rows.set(id, { id, mode, origin: plugin ? 'plugin' : 'official', status: 'native-skill-matched',
-        ...(mode === 'visible' && { indexBytes: skillIndexBytes(skill.file, skill.name) }) });
-    } catch { /* An opaque invocation policy cannot establish visibility. */ }
-  }
-  return [...rows.values()];
 }
 
 function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, contract, contractSourceOf, skillRows = [], assemblyOptions, ambient, entrySetsProfile = false) {
@@ -391,35 +258,6 @@ export function checkPiSkillAddition(root, home, workspace, id) {
   pi(root, home, parentDirs(workspace), [{ id, mode: 'universal' }], false, () => {});
 }
 
-// Metadata only. Directory/file names are hints, not the full pre-dedup skill catalog.
-// Do not follow settings/extension links, run the loader, or read skill bodies here.
-function piReuseDiagnostic(root, home, dirs, items, sourceOf) {
-  const kind = (file) => {
-    try {
-      const st = stat(file, false);
-      return !st ? 'absent' : st.isSymbolicLink() ? 'link-not-read' : st.isDirectory() ? 'directory' : st.isFile() ? 'file' : 'other';
-    } catch { return 'unreadable'; }
-  };
-  const scopedDirs = dirs.slice(0, 32);
-  const selected = items.filter(({ mode }) => mode !== 'disabled');
-  const project = (name) => scopedDirs.map((dir) => kind(path.join(dir, '.pi', name))).filter((k) => k !== 'absent');
-  const skillRoots = [...new Set([path.join(root, 'skills'), path.join(home, '.agents/skills'),
-    ...scopedDirs.flatMap((dir) => [path.join(dir, '.pi/skills'), path.join(dir, '.agents/skills')])])];
-  const requests = selected.slice(0, 32).map(({ id, mode }) => {
-    const candidates = skillRoots.flatMap((dir) => [path.join(dir, id, 'SKILL.md'), path.join(dir, `${id}.md`)]).filter((file) => kind(file) !== 'absent');
-    const sources = new Set(candidates.flatMap((file) => {
-      try { return real(file) ?? []; } catch { return []; }
-    }));
-    let registered;
-    try { registered = sourceOf(id, true, true); } catch { /* Not a canonical, bound personal source. */ }
-    return { id, requested: mode, literalPaths: candidates.length, distinctResolvedSources: sources.size,
-      registeredPathSeen: registered ? sources.has(registered) : null, enabled: 'unknown', effectiveInvocation: 'unknown' };
-  });
-  return { status: 'not-certified', userSettings: kind(path.join(root, 'settings.json')), userExtensions: kind(path.join(root, 'extensions')),
-    projectSettings: project('settings.json'), projectExtensions: project('extensions'), coverage: 'literal-paths-only-not-a-native-catalog',
-    truncated: dirs.length > scopedDirs.length || selected.length > requests.length, requests };
-}
-
 export function nativePlan(engine, binding, workspace, items, sourceOf, guidance, ambient = process.env, home = windows ? ambient.USERPROFILE : ambient.HOME, projectOwns = () => false, profile, contract, contractSourceOf, skillRows, assemblyOptions, entrySetsProfile, entrySetsRoot = false) {
   const view = { mode: engine === 'codex' ? 'codex-default' : 'native-overlay', status: 'blocked',
     ...(profile ? { engineOption: { profile } } : {}),
@@ -475,21 +313,4 @@ export function nativePlan(engine, binding, workspace, items, sourceOf, guidance
     }
     return { view, issues: [message] };
   }
-}
-
-export function nativeLaunchArgs(session, plan, prompt, agentArgv) {
-  const { view, native } = plan;
-  const { engine } = view.context;
-  const args = [...native.args];
-  const target = view.instructions.target;
-  if (engine === 'codex') {
-    if (args[0] === '--no-daemon' && agentArgv?.slice(0, agentArgv.includes('--') ? agentArgv.indexOf('--') : undefined).includes('--no-daemon')) args.shift();
-    if (target === instructionTargets.codex) args.push('-c', `developer_instructions=${tomlString(plan.contents.get(target).toString('utf8'))}`);
-  } else {
-    for (const item of view.items.filter(({ mode }) => mode !== 'disabled')) args.push('--skill', path.join(session, 'bundle/skills', item.id));
-    if (target === instructionTargets.pi) args.push('--append-system-prompt', path.join(session, target));
-  }
-  if (agentArgv !== undefined) args.push(...agentArgv);
-  else if (prompt !== undefined) args.push('--', prompt);
-  return args;
 }

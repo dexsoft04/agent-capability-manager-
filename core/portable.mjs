@@ -17,7 +17,7 @@ import { hookDefinition } from './portable-hook.mjs';
 import { assetKey, boundedReader, contains, entrypoint, hasExecutable, inspectBoundAsset, loadLocations, resolveAsset } from './portable-assets.mjs';
 import { skillSummary } from './skill-summary.mjs';
 import { libraryOrigin } from './assembly-size.mjs';
-import { codexOriginSkills } from './native.mjs';
+import { codexOriginSkills } from './native-discovery.mjs';
 import { dotenvReferences, projectLaunchSelection } from './project-env.mjs';
 import { executable } from './adapters.mjs';
 import { prepare, requireExecutableOutsideWorkspace, requireTrustedConfiguration, withWorkspaceTrust } from './plan.mjs';

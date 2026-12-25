@@ -94,14 +94,3 @@ export function engineEntry(program, ambient = process.env) {
     }
   }
 }
-
-const powerShellCommand = '$payload = ConvertFrom-Json -InputObject $env:ACM_WRAPPER_ARGV\n' +
-  'Remove-Item Env:ACM_WRAPPER_ARGV\n$argv = @($payload.argv | ForEach-Object { [string]$_ })\n' +
-  '& $payload.script @argv\nexit $LASTEXITCODE';
-
-export function entryInvocation(spec, argv, env) {
-  if (!spec.script) return { args: [...spec.prefix, ...argv], env };
-  const encoded = Buffer.from(powerShellCommand, 'utf16le').toString('base64');
-  return { args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
-    env: { ...env, ACM_WRAPPER_ARGV: JSON.stringify({ script: spec.script, argv }) } };
-}
