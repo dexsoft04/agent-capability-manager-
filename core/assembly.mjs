@@ -21,12 +21,9 @@ const agentKeyReference = /^[A-Za-z0-9_-][A-Za-z0-9_.-]*(?:\/[A-Za-z0-9_-][A-Za-
 export function validateLaunchVariables(data, label, approvals = false) {
   requireThat(data && typeof data === 'object' && !Array.isArray(data),
     `${label} must be a TOML table.`, 'LAUNCH_ENV');
-  const names = new Set();
   for (const [name, value] of Object.entries(data)) {
     const normalized = name.toUpperCase();
-    requireThat(launchVariableName.test(name) && !names.has(normalized),
-      `${label} has an invalid or case-conflicting variable name.`, 'LAUNCH_ENV');
-    names.add(normalized);
+    requireThat(launchVariableName.test(name), `${label} has an invalid variable name.`, 'LAUNCH_ENV');
     if (approvals) {
       requireThat(typeof value === 'string' && agentKeyReference.test(value),
         `${label} must map each variable to an agent-key group/entry reference.`, 'LAUNCH_ENV');
@@ -54,8 +51,6 @@ export function mergeLaunchVariableLayers(layers, conflicts) {
     for (const [name, value] of Object.entries(layer?.launch?.env ?? {})) {
       const normalized = name.toUpperCase();
       const previous = variables.get(normalized);
-      requireThat(!previous || previous.name === name,
-        'Public and named launch variables use conflicting casing.', 'LAUNCH_ENV');
       if (conflicts && previous && (typeof value === 'string' || typeof previous.value === 'string'
         ? value !== previous.value : value.agent_key !== previous.value.agent_key)) {
         conflicts.push({ kind: 'launch.env', name, from: previous.source, to: source });
@@ -86,16 +81,11 @@ export function validateAssemblyLayer(data, label, shared = false) {
   for (const [kind, modes] of Object.entries(states)) {
     if (!own(data, kind)) continue;
     if (kind !== 'hooks') keys(data[kind], modes, `${label}.${kind}`);
-    const seen = new Set();
     for (const [mode, ids] of Object.entries(data[kind])) {
       if (mode === 'require_native') continue;
-      requireThat(Array.isArray(ids) && ids.length <= 256 && ids.every(kind === 'skills' || kind === 'workflows' ? isId : nativeId),
+      requireThat(Array.isArray(ids) && ids.every(kind === 'skills' || kind === 'workflows' ? isId : nativeId),
         `${label}.${kind}.${mode} 需要有效的 ID 列表`, 'ASSEMBLY_CONFIG');
-      for (const id of ids) {
-        const key = id.toLowerCase();
-        requireThat(!seen.has(key), `${label}.${kind} 中 ID 重复或状态冲突：${id}`, 'ASSEMBLY_CONFLICT');
-        seen.add(key);
-      }
+
     }
   }
   return data;
@@ -124,7 +114,6 @@ export function mergeAssemblyLayers(layers, conflicts) {
         if (mode === 'require_native') continue;
         for (const id of ids) {
           const previous = selected.get(id.toLowerCase());
-          requireThat(!previous || previous.id === id, `${kind} 跨层 ID 大小写冲突：${id}`, 'ASSEMBLY_CONFLICT');
           if (conflicts && previous && previous.mode !== mode) conflicts.push({ kind, name: id, from: previous.source, to: source });
           selected.set(id.toLowerCase(), { id, mode, source });
         }
