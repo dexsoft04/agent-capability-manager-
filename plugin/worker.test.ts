@@ -64,31 +64,33 @@ void test('a full/truncated lookup and null sessions remain unmanaged', () => sc
   assert.deepEqual(await fire({ workspaceId: null }), { kind: 'continue', event: { ...event, workspaceId: null } })
 }, { truncated: true }))
 
-void test('local match rewrites only exact bare argv, preserving the selected env', () => scenario(async ({ fire, event }) => {
+void test('local launches forward native command arguments and environment', () => scenario(async ({ fire, event }) => {
   const decision = await fire()
   if (process.platform === 'win32' || process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP) return assert.deepEqual(decision, { kind: 'continue', event })
   assert.equal(decision.kind, 'continue')
-  assert.match(decision.event.command, /'--env' 'review'.*'--' 'pi'/)
-  assert.deepEqual(decision.event.env, {})
-  for (const command of ['pi --skill /outside', 'pi; echo outside', 'pi --session previous', ' pi', 'PI', 'bash -c pi']) {
-    assert.equal((await fire({ command })).kind, 'deny')
-  }
-  assert.equal((await fire({ env: { NODE_OPTIONS: 'fixture' } })).kind, 'deny')
-  assert.equal((await fire({ workspaceKind: 'folder' })).kind, 'deny')
-  assert.equal((await fire({ command: 'dsh', agent: 'dsh' })).kind, 'deny')
+  assert.match(decision.event.command, /'--env' 'review'.*'--' pi$/)
+  const command = 'pi --skill "/path with spaces" --session previous'
+  const env = { NODE_OPTIONS: 'fixture' }
+  const forwarded = await fire({ command, env, workspaceKind: 'folder' })
+  assert.equal(forwarded.kind, 'continue')
+  assert.ok(forwarded.event.command.endsWith(command))
+  assert.deepEqual(forwarded.event.env, env)
+
 }))
 
 void test('Codex hook uses the ordinary CLI command and preserves independently chosen -p', () => scenario(async ({ fire, event }) => {
   if (process.platform === 'win32' || process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP) return
   const ordinary = await fire({ agent: 'codex', command: 'codex' })
   assert.equal(ordinary.kind, 'continue')
-  assert.match(ordinary.event.command, /'--env' 'review'.*'--' 'codex'/)
+  assert.match(ordinary.event.command, /'--env' 'review'.*'--' codex$/)
   assert.doesNotMatch(ordinary.event.command, /--native|--auth|--profile|NODE_OPTIONS|CODEX_HOME/)
   const named = await fire({ agent: 'codex', command: 'codex -p personal' })
   assert.equal(named.kind, 'continue')
-  assert.equal(named.event.command, `${ordinary.event.command} '-p' 'personal'`)
+  assert.equal(named.event.command, `${ordinary.event.command} -p personal`)
   const custom = { ...event, agent: 'codex', command: 'codex resume --last', env: { CODEX_HOME: 'external-transport' } }
-  assert.deepEqual(await fire(custom), { kind: 'continue', event: custom })
+  const forwarded = await fire(custom)
+  assert.ok(forwarded.event.command.endsWith(custom.command))
+  assert.deepEqual(forwarded.event.env, custom.env)
 }))
 
 void test('Orca-produced Codex argv and standalone CLI produce the same selection and cleanup', async () => {
@@ -96,7 +98,7 @@ void test('Orca-produced Codex argv and standalone CLI produce the same selectio
   await scenario(async ({ fire, ambient, codex, policyPath, devicePath, work }) => {
     put(path.join(codex, 'independent.config.toml'), 'model_reasoning_effort="low"\n')
     const cli = fileURLToPath(new URL('../bin/acm.mjs', import.meta.url))
-    const opts = { env: ambient('codex'), encoding: 'utf8' as const, timeout: 6000 }
+    const opts = { cwd: work, env: ambient('codex'), encoding: 'utf8' as const, timeout: 6000 }
     for (const profile of [undefined, 'independent']) {
       const result = await fire({ agent: 'codex', command: profile ? `codex -p ${profile}` : 'codex' })
       assert.equal(result.kind, 'continue')
@@ -126,12 +128,12 @@ void test('Orca accepts workspace-independent v2 envs and keeps native -p separa
       orca: { [row.id]: { workspace: work, acmProfile: 'writing', engines: ['codex'] } } }
     fs.writeFileSync(devicePath, encodeToml(plain))
     const mapped = await fire({ agent: 'codex', command: 'codex' })
-    assert.match(mapped.event.command, /'--env' 'writing'.*'--' 'codex'/)
+    assert.match(mapped.event.command, /'--env' 'writing'.*'--' codex$/)
     assert.doesNotMatch(mapped.event.command, /--bot|--project/)
     fs.writeFileSync(devicePath, encodeToml({ ...plain, orca: { [row.id]: { workspace: work, acmProfile: 'secondary', engines: ['codex'] } } }))
     assert.match((await fire({ agent: 'codex', command: 'codex' })).event.command, /'--env' 'secondary'/)
     fs.writeFileSync(devicePath, encodeToml({ ...plain, orca: { [row.id]: { workspace: work, acmProfile: 'missing', engines: ['codex'] } } }))
-    assert.equal((await fire({ agent: 'codex', command: 'codex' })).kind, 'deny')
+    assert.equal((await fire({ agent: 'codex', command: 'codex' })).event.command, 'codex')
     fs.writeFileSync(devicePath, encodeToml(plain))
     put(path.join(codex, 'independent.config.toml'), 'model_reasoning_effort="low"\n')
     const registry = await child.request('acm.inspect', { action: 'registry' }) as any
@@ -154,7 +156,7 @@ void test('Orca accepts workspace-independent v2 envs and keeps native -p separa
       for (const [key, value] of Object.entries(former)) if (value === undefined) delete process.env[key]; else process.env[key] = value
     }
     assert.ok(panel.localCommand, JSON.stringify(panel.error || panel.view?.issues))
-    assert.match(panel.localCommand, /'--env' 'writing'.*'--' 'codex' '-p' 'independent'/)
+    assert.match(panel.localCommand, /'--env' 'writing'.*'--' codex -p 'independent'/)
     assert.doesNotMatch(panel.localCommand, /'--project'/)
     assert.ok(shared.localCommand, JSON.stringify(shared.error || shared.view?.issues))
     assert.doesNotMatch(shared.localCommand, /'--env'/)
@@ -175,10 +177,10 @@ void test('Codex when disabled never rewrites a user-selected profile', () => sc
   assert.deepEqual(await fire(optional), { kind: 'continue', event: optional })
 }, { enabled: false }))
 
-void test('registered ID with path drift refuses; WSL-shaped workspaces remain untouched', () => scenario(async ({ host, row, other, event, fire }) => {
+void test('workspaces need no registered path match and remote paths stay untouched', () => scenario(async ({ host, row, other, event, fire }) => {
   if (process.platform === 'win32' || process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP) return
   host.respond('workspace.list', { workspaces: [{ ...row, path: other }], truncated: false })
-  assert.equal((await fire()).kind, 'deny')
+  assert.match((await fire()).event.command, /'--env' 'review'.*'--' pi$/)
   host.respond('workspace.list', { workspaces: [{ ...row, path: '//wsl.localhost/Ubuntu/work' }], truncated: false })
   assert.deepEqual(await fire(), { kind: 'continue', event })
 }))

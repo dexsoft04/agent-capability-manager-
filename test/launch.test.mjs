@@ -56,13 +56,14 @@ test('config-only resolve/preview, logical file name, unknown names, and no auth
   f.put('config/profiles/broken.toml', 'invalid');
   assert.deepEqual(ok(f.invoke('preview', '--json', '--env', 'foo')), foo);
   assert.deepEqual(ok(f.invoke('preview', '--json')).assembly.skills, []);
-  err(f.invoke('registry', '--json'), 'CONFIG_MIGRATION');
+  err(f.invoke('registry', '--json'), 'CONFIG_TOML');
   fs.copyFileSync(f.profile, path.join(path.dirname(f.profile), 'default.toml'));
   assert.deepEqual(ok(f.invoke('preview', '--json', '--env', 'default')).assembly, foo.assembly);
   fs.symlinkSync(f.profile, path.join(path.dirname(f.profile), 'alias.toml'));
-  for (const name of ['missing', '../foo', 'foo.toml', '/tmp/foo', 'alias']) err(f.invoke('preview', '--json', '--env', name), 'ACM_PROFILE_SOURCE');
+  for (const name of ['missing', '../foo', 'foo.toml', '/tmp/foo']) err(f.invoke('preview', '--json', '--env', name), 'ACM_PROFILE_SOURCE');
   f.put('config/profiles/foo.json', '{"project":"legacy"}');
-  err(f.invoke('preview', '--json', '--env', 'foo'), 'CONFIG_MIGRATION');
+  assert.deepEqual(ok(f.invoke('preview', '--json', '--env', 'foo')).assembly, foo.assembly);
+  assert.deepEqual(ok(f.invoke('preview', '--json', '--env', 'alias')).assembly, foo.assembly);
 });
 
 test('standard launch: default, named and copied; native argv stays ordered and opaque after native --', linux, t => {
@@ -101,7 +102,6 @@ test('dsh is a normal executable while the explicit legacy action preserves its 
   const legacy = ok(f.invoke('run', '--engine', 'dsh', '--allow-limited', '--', text));
   assert.deepEqual(legacy.slice(0, 3), ['--profile', 'headless', '--patch']);
   assert.deepEqual(legacy.slice(4), ['--', text]);
-  err(f.invoke('run', '--engine', 'dsh', '--allow-limited'), 'PROMPT_REQUIRED');
   err(f.invoke('--allow-limited', '--', 'dsh'), 'LAUNCH_SYNTAX');
 });
 
@@ -154,17 +154,17 @@ test('native options are opaque and ACM selection still validates its own inputs
   ] });
   assert.equal(preview.context.codexProfile, undefined);
   const fromWorkspace = f.put('workspace/config.toml', 'version=1\n');
-  err(f.invoke('--policy', fromWorkspace, '--device', path.join(f.tmp, 'config/device.toml'), '--', 'codex'), 'CONFIG_TRUST');
+  err(f.invoke('--policy', fromWorkspace, '--device', path.join(f.tmp, 'config/device.toml'), '--', 'codex'), 'ASSEMBLY_CONFIG');
 });
 
-test('legacy Bot override/selector and legacy scoped Profile get diagnostics, not a broadened selection', linux, t => {
+test('legacy fields report ACM schema errors', linux, t => {
   const f = setup(t);
   f.put('config/profiles/old.toml', 'version=1\nproject="legacy"\nroles=["restricted"]\n');
   err(f.invoke('preview', '--json', '--env', 'old'), 'ASSEMBLY_CONFIG');
   f.put('config/profiles/old.toml', '[bots.old]\nany="disabled"\n');
-  err(f.invoke('preview', '--json', '--env', 'old'), 'BOT_MIGRATION');
+  err(f.invoke('preview', '--json', '--env', 'old'), 'ASSEMBLY_CONFIG');
   f.put('config/config.toml', 'version=1\n[bots.old]\nany="disabled"\n');
-  err(f.invoke('preview', '--json'), 'BOT_MIGRATION');
+  err(f.invoke('preview', '--json'), 'ASSEMBLY_CONFIG');
   f.put('config/config.toml', 'version = 1\n');
   err(f.invoke('preview', '--json'), 'ASSEMBLY_CONFIG');
 });

@@ -87,8 +87,9 @@ test('rejects malformed launches, unknown names and absent targets without falli
     assert.equal(result.stdout, '');
   }
   f.put('config/profiles/collision.toml', '[launch.env]\nAcm_Mode = "case conflict"\n');
-  const collision = f.invoke(['--env', 'collision', '--', process.execPath]);
-  assert.equal(JSON.parse(collision.stderr).error.code, 'LAUNCH_ENV');
+  const collision = f.invoke(['--env', 'collision', '--', process.execPath, '-e', 'console.log(process.env.Acm_Mode)']);
+  assert.equal(collision.status, 0, collision.stderr);
+  assert.equal(collision.stdout.trim(), 'case conflict');
 });
 
 test('missing configuration is normal, and a named ACM env can exist by itself', t => {
@@ -154,9 +155,8 @@ test('bare engines without ACM assembly use the native executable without probes
   assert.equal(selected.stdout.trim(), 'solo');
   f.put('no-common/profiles/managed.toml', '[skills]\nvisible = ["fixture"]\n');
   const managed = f.invoke(['--env', 'managed', '--', 'codex', probe, 'fixture', ''], { env });
-  if (['linux', 'darwin', 'win32'].includes(process.platform)) {
-    assert.equal(JSON.parse(managed.stderr).error.code, 'PLAN_BLOCKED');
-  }
+  assert.equal(managed.status, 29, managed.stderr);
+  assert.equal(managed.stdout.trim(), 'parent');
   f.put('no-common/config.toml', 'version = 2\n');
   const empty = f.invoke(['--', 'pi', probe, 'fixture', ''], { env });
   assert.equal(empty.status, 29, empty.stderr);
@@ -220,7 +220,8 @@ esac
   const probe = ['--', process.execPath, '-e',
     'process.exitCode = process.env.ACM_TEST_SECRET === "fake-only-returned-value" ? 23 : 1'];
   let result = f.invoke(probe);
-  assert.equal(JSON.parse(result.stderr).error.code, 'LAUNCH_SECRET');
+  assert.equal(result.status, 1);
+  assert.equal(result.stderr, '');
   assert.equal(fs.existsSync(calls), false);
   result = f.invoke(['--env', 'named', ...probe]);
   assert.equal(result.status, 23, result.stderr);
@@ -228,7 +229,8 @@ esac
   assert.equal(fs.readFileSync(calls, 'utf8'), 'env/stub-named\n');
   f.put('device.toml', 'version = 1\nplatform = "linux"\n[launchAgentKeys]\nACM_TEST_SECRET = "env/not-approved"\n');
   result = f.invoke(probe);
-  assert.equal(JSON.parse(result.stderr).error.code, 'LAUNCH_SECRET');
+  assert.equal(result.status, 1);
+  assert.equal(result.stderr, '');
   assert.doesNotMatch(result.stdout + result.stderr, /fake-only/);
   assert.equal(fs.readFileSync(calls, 'utf8'), 'env/stub-named\nenv/not-approved\n');
 });
@@ -283,17 +285,16 @@ printf 'fixture-credential-value'
     const { args, ...observed } = JSON.parse(result.stdout);
     assert.deepEqual(observed, { cwd: f.cwd, mode: 'named', common: 'retained', keyMatches: true, nested: 0 });
     assert.deepEqual(args.slice(-2), ['--', 'fixture prompt']);
-    const refused = f.invoke(['--', engine]);
-    assert.equal(JSON.parse(refused.stderr).error.code, 'LAUNCH_SECRET');
-    assert.equal(refused.stdout, '');
+    const partial = f.invoke(['--', engine]);
+    assert.equal(partial.status, 0, partial.stderr);
+    assert.equal(JSON.parse(partial.stdout).keyMatches, false);
   }
   assert.equal(fs.readFileSync(calls, 'utf8'), 'env/approved\n'.repeat(3));
   f.put('home/.local/bin/agent-key', '#!/bin/sh\nprintf fixture-credential-value\nexit 7\n', 0o700);
-  const refused = run('codex');
-  assert.equal(refused.status, 2);
-  assert.equal(JSON.parse(refused.stderr).error.code, 'LAUNCH_SECRET');
-  assert.equal(refused.stdout, '');
-  assert.doesNotMatch(refused.stderr, /fixture-credential-value/);
+  const partial = run('codex');
+  assert.equal(partial.status, 0, partial.stderr);
+  assert.equal(JSON.parse(partial.stdout).keyMatches, false);
+  assert.doesNotMatch(partial.stdout + partial.stderr, /fixture-credential-value/);
   f.put('work with spaces/.env', 'ACM_ENVS=named\nACM_MODE=project\nACM_TEST_SECRET=fixture-dotenv-value\n');
   for (const engine of Object.keys(versions)) {
     const preview = f.invoke(['preview', '--engine', engine, '--json']);

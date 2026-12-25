@@ -186,7 +186,8 @@ test('dotenv overrides an agent-key reference before authorization and remains s
   }
   assert.ok(f.json(['preview', '--json']).launchVariables.some(row => row.name === 'EXAMPLE_TOKEN' && row.source === 'dotenv'));
   fs.writeFileSync(file, 'ACM_ENVS=example-dev\n');
-  assert.equal(JSON.parse(f.invoke(observe).stderr).error.code, 'LAUNCH_SECRET');
+  const unavailable = f.invoke(['--', '/bin/sh', '-c', 'test -z "$EXAMPLE_TOKEN"'], inherited);
+  assert.equal(unavailable.status, 0, unavailable.stderr);
   f.put('device.toml', 'version=1\nplatform="linux"\n[launchAgentKeys]\nEXAMPLE_TOKEN="env/fixture"\n');
   f.put('home/.local/bin/agent-key', '#!/bin/sh\n[ "$*" = "--strict env/fixture" ] || exit 90\nprintf fixture-fake-kee-pass\n', 0o700);
   const secret = f.invoke(['--', '/bin/sh', '-c', 'test "$EXAMPLE_TOKEN" = fixture-fake-kee-pass'], inherited);
@@ -218,7 +219,7 @@ test('native discovery paths derived from a dotenv value are redacted in preview
   f.put('project/.env', `ACM_ENVS=example-dev\nCODEX_HOME=${nativeRoot}\n`);
   f.put('config/profiles/example-dev.toml', '[skills]\ndisabled=["fixture"]\n');
   const preview = f.invoke(['preview', '--engine', 'codex', '--json']);
-  assert.equal(preview.status, 2, preview.stderr || preview.stdout);
+  assert.equal(preview.status, 0, preview.stderr || preview.stdout);
   assert.doesNotMatch(preview.stdout + preview.stderr, /fixture-private-native-root/);
   const data = JSON.parse(preview.stdout);
   assert.ok(data.issues.some(issue => issue.includes('fixture')));

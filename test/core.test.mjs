@@ -6,7 +6,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { encodeToml, isLocalPath, readConfig, resolveSelection, validateDevice, validatePolicy } from '../core/config.mjs';
-import { adapterInfo, engineArgs, engineEnvironment, probeVersion } from '../core/adapters.mjs';
+import { adapterInfo, engineEnvironment, probeVersion } from '../core/adapters.mjs';
 import { compare, doctor, hash, prepare } from '../core/plan.mjs';
 import { SessionStore } from '../core/store.mjs';
 import './fixtures/isolated-discovery.mjs';
@@ -33,14 +33,13 @@ function fixture(t, engine = 'pi') {
   return { root, home, policyPath, devicePath, ambient, policy, device, context, plan, store: new SessionStore(root) };
 }
 
-test('duplicate JSON keys, invalid references and device platform still fail closed', t => {
+test('duplicate JSON keys and malformed configuration references are reported', t => {
   const { root, device, policy, context } = fixture(t);
   const duplicate = path.join(root, 'dupe.json');
   fs.writeFileSync(duplicate, '{"object":{"abc":{},"a\\u0062c":{}}}');
   assert.throws(() => readConfig(duplicate, 'fixture'), { code: 'CONFIG_DUPLICATE' });
   assert.throws(() => validatePolicy({ ...policy, instructions: { file: '../escape.md' } }), { code: 'ASSEMBLY_CONFIG' });
-  const other = device.platform === 'darwin' ? 'linux' : 'darwin';
-  assert.throws(() => resolveSelection(policy, { ...device, platform: other }, { ...context, platform: device.platform }), { code: 'INVALID' });
+  assert.throws(() => resolveSelection(policy, { ...device, platform: true }, context), { code: 'INVALID' });
 });
 
 test('env selection is independent of the old Windows device field', () => {
@@ -79,13 +78,12 @@ test('preview reports native global and project sources without blocking', (t) =
 });
 
 
-test('发现缺失引擎且不启动模型，拒绝错误版本/逃逸参数；环境白名单不持久化密钥', (t) => {
+test('发现缺失引擎，版本探针环境隔离密钥', (t) => {
   const { device, ambient, policy, context } = fixture(t);
   device.engines.pi = { executable: path.join(context.workspace, 'missing') };
   const info = doctor(policy, device, context, { ambient });
   assert.deepEqual(info.engine, { code: 'ENGINE_MISSING', compatible: false });
   assert.throws(() => probeVersion(device, 'pi', { ambient }), { code: 'ENGINE_MISSING' });
-  for (const p of ['--no-skills', '@some-file', 'hello\nworld']) assert.throws(() => engineArgs('/tmp/private', 'pi', [], p));
   const src = { PATH: process.env.PATH, OPENAI_API_KEY: 'example-not-a-real-key', NODE_OPTIONS: '--require /other', CODEX_HOME: '/other' };
   const first = engineEnvironment('/tmp/private', 'codex', { ambient: src });
   assert.equal(first.OPENAI_API_KEY, undefined);

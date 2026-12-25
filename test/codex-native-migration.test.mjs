@@ -118,13 +118,13 @@ test('stage a sanitized export, rehearse six native-argument selections and rest
   const options = { cwd: workspace, env, encoding: 'utf8', timeout: 8000 };
   const acm = (...argv) => spawnSync(process.execPath, [entry('bin/acm.mjs'), ...argv], options);
   const review = acm('preview', '--json', ...args, '--engine', 'codex', '--env', 'demodev');
-  assert.equal(review.status, 2);
+  assert.equal(review.status, 0);
   assert.deepEqual(JSON.parse(review.stdout).native.selection.hooks.nativeReview,
     [{ event: 'SessionStart', group: 0, index: 0, status: 'native-review-required' }]);
   assert.doesNotMatch(review.stdout, /audit\.py|trusted_hash/);
-  const rejectRun = acm(...args, '--env', 'demodev', '--', 'codex');
-  assert.equal(rejectRun.status, 2);
-  assert.equal(rejectRun.stdout, '');
+  const nativeRun = acm(...args, '--env', 'demodev', '--', 'codex');
+  assert.equal(nativeRun.status, 0, nativeRun.stderr);
+  assert.doesNotMatch(nativeRun.stdout, /hooks\.SessionStart/);
 
   // Emulate an already reviewed synthetic session registration in the unit test.
   // The migration stage never produces or copies this key.
@@ -157,8 +157,7 @@ test('stage a sanitized export, rehearse six native-argument selections and rest
   assert.equal(bare.native, after);
   assert.deepEqual(bare.argv, ['-p', 'business']);
   assert.ok(!fs.existsSync(oldRole));
-  const sessionRoot = fs.readdirSync(temp).find(name => name.startsWith('acm-sessions-v1-'));
-  assert.deepEqual(fs.readdirSync(abs(sessionRoot)), []);
+  assert.ok(!fs.readdirSync(temp).some(name => name.startsWith('acm-sessions-v1-')));
 
   for (const [file, bytes] of originals) fs.writeFileSync(file, bytes);
   assertOriginals();

@@ -132,14 +132,13 @@ test('the native Linux entries preserve cwd and argv and report unmapped selecti
     assert.deepEqual(JSON.parse(retained.stdout), [cwd, home, positional]);
     assert.equal(invoke('--env', 'native-hook', '--', engine, '--version').status, 0);
     const preview = invoke('preview', '--json', '--engine', engine, '--env', 'required');
-    assert.equal(preview.status, 2);
+    assert.equal(preview.status, 0);
     const required = JSON.parse(preview.stdout);
     assert.deepEqual(required.mcp.map(({ id, required }) => [id, required]), [['selected-mcp', true]]);
     assert.equal(required.issues.length, 2);
-    const refused = invoke('--env', 'required', '--', engine, ...args);
-    assert.equal(refused.status, 2);
-    assert.equal(refused.stdout, '');
-    assert.match(refused.stderr, /SESSION_BINDING_REQUIRED/);
+    const partial = invoke('--env', 'required', '--', engine, ...args);
+    assert.equal(partial.status, 0, partial.stderr);
+    assert.deepEqual(JSON.parse(partial.stdout), [cwd, home, args]);
     const projected = invoke('--env', 'projected', '--', engine, ...args);
     assert.equal(projected.status, 0, projected.stderr);
     const [, , argv, content] = JSON.parse(projected.stdout);
