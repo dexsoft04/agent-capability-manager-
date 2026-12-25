@@ -33,7 +33,7 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
   const policyPath = opts.policy ? path.resolve(opts.policy) : defaultPolicyPath();
   const devicePath = opts.device ? path.resolve(opts.device) : defaultDevicePath(policyPath, { explicit: Boolean(opts.policy) });
   const hasDevice = Boolean(fs.lstatSync(devicePath, { throwIfNoEntry: false }));
-  const loadOptions = { devicePath, explicitPolicy: Boolean(opts.policy), allProfiles: action === 'registry' };
+  const loadOptions = { explicitPolicy: Boolean(opts.policy), allProfiles: action === 'registry' };
   const { policy, commonPresent, commonDescription, profileDescriptions } = readLaunchPolicy(names, policyPath, loadOptions);
   const conflicts = action === 'preview' ? [] : undefined;
   const layers = selectedEnvLayers(policy, names);
@@ -65,14 +65,14 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
     ...(conflicts && { selection: { envs: names.map(name => ({ name, source: projectEnv?.source ?? 'cli' })),
       dotenvPath: projectEnv?.dotenvPath ?? null, conflicts } }),
   };
-  const deviceInput = opts.device ? readLaunchDevice(devicePath, 'DEVICE_REQUIRED') : undefined;
+  const deviceInput = opts.device ? readLaunchDevice(devicePath) : undefined;
   const sessionEngine = ['pi', 'claude'].includes(opts.engine);
   const nativeAdapter = sessionEngine && !opts.simulate &&
     (inspecting || nativeLaunch);
   const explicitPlan = opts.policy || opts.device || opts.workspace;
   const directEngine = opts.engine && opts.engine !== 'dsh' &&
     !hasAssemblyRequests(assembly) && !explicitPlan && (nativeLaunch || action === 'preview');
-  const readDevice = () => hasDevice ? readLaunchDevice(devicePath, 'DEVICE_REQUIRED') : undefined;
+  const readDevice = () => hasDevice ? readLaunchDevice(devicePath) : undefined;
   const declaredDevice = directEngine && (commonPresent || profile !== undefined) ? readDevice() : undefined;
   const configured = declaredDevice?.engines?.[opts.engine]?.executable;
   const direct = !opts.engine && nativeLaunch || directEngine &&
@@ -109,7 +109,7 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
     const selection = resolveSelection(policy, device, { ...context, alias: opts.alias ?? null });
     let previewDevice = device;
     if (action === 'preview' && !opts.json && assembly && hasDevice && !previewDevice) {
-      try { previewDevice = readLaunchDevice(devicePath, 'DEVICE_REQUIRED'); }
+      try { previewDevice = readLaunchDevice(devicePath); }
       catch { /* Advisory metadata is unavailable. */ }
     }
     output({ ...selection, ...(action === 'preview' && selection.assembly && { assembly: { ...selection.assembly,
@@ -117,7 +117,6 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
       ...variableView, simulation: true, authorization: 'not-checked', executionAllowed: false }, previewDevice);
     return selection.issues.length ? 2 : undefined;
   }
-  requireThat(opts.engine, '装配/运行需要 --engine 和可信设备 TOML', 'DEVICE_REQUIRED');
   const localDevice = deviceInput ?? declaredDevice ?? readDevice();
   const device = validateDevice(localDevice ?? { version: 1, platform: process.platform }, policy);
   const launchEnvironment = env => applyLaunchKeys(dotenv.length
@@ -143,7 +142,7 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
       }
     }
     output({ ...view, pollution: contamination(opts.engine, context.workspace, nativeAmbient), ...variableView });
-    return view.issues.length ? 2 : undefined;
+    return action === 'doctor' && view.issues.length ? 2 : undefined;
   }
   if (action === 'run') {
     return [policy, device, context, { auth: opts.auth, expect: opts.expect,
@@ -161,7 +160,7 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
   else {
     const info = engineView(plan.view, opts.engine, variableView);
     output(info);
-    return info.issues.length ? 2 : undefined;
+    return action !== 'preview' && info.issues.length ? 2 : undefined;
   }
 }
 
