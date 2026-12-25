@@ -1,4 +1,8 @@
-import { alias, helpOption, jsonOption, parameter } from './cli-help.mjs';
+import { alias, helpOption, jsonOption, parameter, printHelp } from './cli-help.mjs';
+import { printCurrentSelection } from './cli-start.mjs';
+import { acmVersionLabel, readAcmVersion } from './launch-output.mjs';
+import { assetPath, init, linkAsset, rollback, runDistribution, runPortable } from './cli-operations.mjs';
+import { runPlan } from './cli-plan.mjs';
 
 const option = (name, description, settings) => parameter('--' + name, 'string', description, settings);
 const toggle = (name, description, aliases = []) =>
@@ -34,6 +38,9 @@ const skill = [option('kind', 'Skill library kind (personal or third-party).', {
   option('id', 'Skill ID to look up.', { required: true }), device];
 const distribution = [option('source', 'Local asset directory. Required for initial install or when updating from a new source.'),
   expect, option('npx', 'Absolute path to the approved local npx launcher.'), dryRun];
+const portableApply = [option('source', 'Required in portable mode. Read this standalone env TOML file.'),
+  option('common', 'In portable mode, use this common TOML file.'),
+  option('assets', 'In portable mode, install missing Skill packages from this directory.'), locations];
 const legacyField = (name, previous) => [{ name, aliases: [alias(previous, true)] }];
 const envField = legacyField('context.env', 'context.acmProfile');
 const envListField = legacyField('envs', 'profiles');
@@ -62,33 +69,35 @@ const dotenvSelection = {
 };
 
 function command(name, summary, usage, parameters, examples, {
-  readOnly = true, requiresConfig = 'never', requiresKeyAuthorization = 'never', aliases = [], outputFields = [], planned, features, json = true,
+  readOnly = true, requiresConfig = 'never', requiresKeyAuthorization = 'never', aliases = [], outputFields = [], planned, features,
+  json = true, run, syntax,
 } = {}) {
   return {
     name, summary, usage: usage.map(line => `acm ${name}${line ? ' ' + line : ''}`),
     parameters: [...parameters, helpOption, ...(json ? [jsonOption] : [])], readOnly,
     requiresConfig, requiresKeyAuthorization, aliases, outputFields, examples, ...(planned && { planned }), ...(features && { features }),
+    run, syntax,
   };
 }
 
 export const commands = Object.freeze({
   init: command('init', 'Create a common or named env configuration template.', ['[--env NAME] [--json]'],
     [option('env', 'Create a named env template in profiles/NAME.toml.')], ['acm init', 'acm init --env demo'],
-    { readOnly: false }),
+    { readOnly: false, run: init }),
   help: command('help', 'Show general or command help.', ['[COMMAND] [--json]'],
-    [positional('COMMAND', 'The command whose help should be displayed.', false)], ['acm help preview --json']),
+    [positional('COMMAND', 'The command whose help should be displayed.', false)], ['acm help preview --json'], { run: showHelp }),
   list: command('list', 'List env names and descriptions.', ['[--source LOCAL_DIR] [--origin ORIGIN] [--names | --json]'], [source,
     option('origin', 'Select envs with Skill origin self, third-party, plugin or official.'),
     toggle('names', 'Write one bare name per line.'), toggle('long', 'Select the default table format.')],
-  ['acm list', 'acm list --names', 'acm list --json'], { outputFields: envListField }),
+  ['acm list', 'acm list --names', 'acm list --json'], { outputFields: envListField, run: runPortable('list'), syntax: { portable: true } }),
   desc: command('desc', 'Summarize an env and its configured capabilities.', ['NAME [--skills] [--mcp] [--hooks] [--source LOCAL_DIR] [--origin ORIGIN] [--json]'],
     [name, source, option('origin', 'Filter Skills by self, third-party, plugin or official. self-developed is an alias for self.'),
       toggle('skills', 'Expand the Skill list.'), toggle('mcp', 'Expand the MCP list.'), toggle('hooks', 'Expand the Hook list.')],
     ['acm desc demodev --json', 'acm desc demodev --origin third-party'],
-    { requiresConfig: 'required', aliases: [alias('describe')] }),
+    { requiresConfig: 'required', aliases: [alias('describe')], run: runPortable('describe'), syntax: { portable: true } }),
   check: command('check', 'Check whether an env is ready to launch on this device.', ['NAME [--engine ENGINE] [--locations FILE.toml] [--json]'],
     [name, option('engine', 'Check a specific engine: codex, pi, or claude.'), locations], ['acm check demodev'],
-    { requiresConfig: 'required', requiresKeyAuthorization: 'conditional' }),
+    { requiresConfig: 'required', requiresKeyAuthorization: 'conditional', run: runPortable('check'), syntax: { portable: true } }),
   preview: command('preview', 'Show how ACM resolves envs and report launch blockers.', ['[--env NAME[,NAME...]]... [--skills] [--mcp] [--hooks] [--engine ENGINE | --entry PROGRAM] [--json] [-- NATIVE_ARGS...]'],
     [...context.map(item => item === env ? projectEnv : item), option('entry', 'Preview a verified native engine wrapper from PATH.'),
       toggle('skills', 'Expand the Skill list grouped by origin.'), toggle('mcp', 'Expand the MCP list grouped by source.'),
@@ -97,62 +106,66 @@ export const commands = Object.freeze({
     ['acm preview --env demo', 'acm preview --skills --mcp --hooks', 'acm preview --json',
       'acm preview --engine pi --env example-dev,example-game --json', 'acm preview --engine claude --json', 'acm preview --engine codex -- -p dev --add-dir /path/to/workspace'],
     { requiresConfig: 'conditional', requiresKeyAuthorization: 'conditional',
-      outputFields: [...envField, ...dotenvSelection.outputFields], planned: [], features: [dotenvSelection] }),
+      outputFields: [...envField, ...dotenvSelection.outputFields], planned: [], features: [dotenvSelection], run: runPlan('preview') }),
   registry: command('registry', 'List configured capability registries and env names.', ['[--policy FILE.toml] [--json]'],
-    [policy], ['acm registry --json'], { requiresConfig: 'conditional', outputFields: legacyField('envs', 'acmProfiles') }),
+    [policy], ['acm registry --json'], { requiresConfig: 'conditional', outputFields: legacyField('envs', 'acmProfiles'), run: runPlan('registry') }),
   resolve: command('resolve', 'Resolve selected capabilities, optionally as a static simulation.', ['[--env NAME] [--engine ENGINE] [--simulate] [--json]'],
     [...context, toggle('simulate', 'Resolve statically without checking local execution authorization.'),
       option('alias', 'Use this legacy workspace alias for a static simulation.')],
-    ['acm resolve --simulate --json'], { requiresConfig: 'conditional', requiresKeyAuthorization: 'conditional', outputFields: envField }),
+    ['acm resolve --simulate --json'], { requiresConfig: 'conditional', requiresKeyAuthorization: 'conditional', outputFields: envField, run: runPlan('resolve') }),
   doctor: command('doctor', 'Diagnose an engine against the effective configuration and local runtime.', ['--engine ENGINE [--env NAME] [--json]'],
     withEngine, ['acm doctor --engine codex --json'],
-    { requiresConfig: 'conditional', requiresKeyAuthorization: 'conditional', outputFields: envField }),
+    { requiresConfig: 'conditional', requiresKeyAuthorization: 'conditional', outputFields: envField, run: runPlan('doctor') }),
   diff: command('diff', 'Compare a candidate plan with an existing session or an empty plan.',
     ['--engine ENGINE [--against SESSION_ID] [--json]'],
     [...withEngine, option('against', 'Compare with this session ID.', { defaultValue: 'empty plan' })],
-    ['acm diff --engine codex --json'], { requiresConfig: 'conditional', requiresKeyAuthorization: 'conditional' }),
+    ['acm diff --engine codex --json'], { requiresConfig: 'conditional', requiresKeyAuthorization: 'conditional', run: runPlan('diff') }),
   'asset-path': command('asset-path', 'Look up the discovery location for a trusted Skill.',
     ['--kind KIND --id ID [--device FILE.toml] [--json]'],
-    skill, ['acm asset-path --kind personal --id acm-control-plane --json'], { requiresConfig: 'required' }),
+    skill, ['acm asset-path --kind personal --id acm-control-plane --json'], { requiresConfig: 'required', run: assetPath }),
   apply: command('apply', 'Install an env definition or write a verified engine session.',
     ['--source ENV.toml [--common FILE.toml] [--assets LOCAL_DIR] [--locations FILE.toml]',
       '--engine ENGINE [--env NAME] [--expect DIGEST]'],
-    [option('source', 'Required in portable mode. Read this standalone env TOML file.'),
-      option('common', 'In portable mode, use this common TOML file.'),
-      option('assets', 'In portable mode, install missing Skill packages from this directory.'), locations,
+    [...portableApply,
       ...context.map(item => item === engine ? { ...item, description: 'Required for engine session mode. ' + item.description } : item), expect],
     ['acm apply --source ./demodev.toml --assets ./skills', 'acm apply --engine codex --env demodev'],
-    { readOnly: false, requiresConfig: 'required', requiresKeyAuthorization: 'conditional' }),
+    { readOnly: false, requiresConfig: 'required', requiresKeyAuthorization: 'conditional', run: runPlan('apply'),
+      syntax: { alternate: { parameters: [{ ...portableApply[0], required: true }, ...portableApply.slice(1), jsonOption],
+        run: runPortable('apply') }, required: ['engine'] } }),
   remove: command('remove', 'Plan the removal of a local env definition.',
     ['NAME [--yes | --dry-run] [--json]'], [name, toggle('yes', 'Delete the env definition.'), dryRun],
-    ['acm remove demodev', 'acm remove demodev --yes'], { readOnly: false }),
+    ['acm remove demodev', 'acm remove demodev --yes'], { readOnly: false, run: runPortable('remove'), syntax: { portable: true } }),
   export: command('export', 'Export portable configuration and referenced assets to ZIP.', ['--output ARCHIVE.zip [--locations FILE.toml]'],
     [option('output', 'Write the archive to this path.', { required: true }), locations],
-    ['acm export --output ./envs.zip'], { readOnly: false, requiresConfig: 'required', outputFields: envListField }),
+    ['acm export --output ./envs.zip'], { readOnly: false, requiresConfig: 'required', outputFields: envListField,
+      run: runPortable('export'), syntax: { portable: true } }),
   import: command('import', 'Validate and install a portable configuration ZIP.',
     ['--source ARCHIVE.zip [--force] [--locations FILE.toml]'],
     [requiredSource('Read the archive at this path.'), toggle('force', 'Replace eligible conflicts after saving originals.', [alias('-f')]), locations],
-    ['acm import --source ./envs.zip'], { readOnly: false }),
+    ['acm import --source ./envs.zip'], { readOnly: false, run: runPortable('import'), syntax: { portable: true } }),
   'undo-import': command('undo-import', 'Undo an import batch where later changes and shared references allow it.',
     ['IMPORT_ID [--locations FILE.toml]'], [positional('IMPORT_ID', 'ID returned by import.'), locations],
-    ['acm undo-import 8bf70f02-63ff-4c52-809a-a39d8a260c26'], { readOnly: false }),
+    ['acm undo-import 8bf70f02-63ff-4c52-809a-a39d8a260c26'], { readOnly: false, run: runPortable('undo-import'), syntax: { portable: true } }),
   install: command('install', 'Install a local ACM asset tree. Use the prebuilt installer to install the ACM program.',
     ['--source LOCAL_DIR [--expect DIGEST] [--npx FILE] [--dry-run] [--json]'],
     [requiredSource('Read the local asset source directory.'), ...distribution.slice(1)],
-    ['acm install --source ./07_AI-Assets --dry-run --json'], { readOnly: false, requiresConfig: 'required', outputFields: envCountField }),
+    ['acm install --source ./07_AI-Assets --dry-run --json'], { readOnly: false, requiresConfig: 'required', outputFields: envCountField,
+      run: runDistribution('install') }),
   update: command('update', 'Update the local ACM asset tree from a reviewed source.',
     ['[--source LOCAL_DIR] [--expect DIGEST] [--npx FILE] [--dry-run] [--json]'], distribution,
-    ['acm update --dry-run --json'], { readOnly: false, requiresConfig: 'required', outputFields: envCountField }),
+    ['acm update --dry-run --json'], { readOnly: false, requiresConfig: 'required', outputFields: envCountField,
+      run: runDistribution('update') }),
   'link-skill': command('link-skill', 'Link an approved Skill into the local discovery directory.',
     ['--kind KIND --id ID [--device FILE.toml]'], skill,
-    ['acm link-skill --kind personal --id acm-control-plane'], { readOnly: false, requiresConfig: 'required' }),
+    ['acm link-skill --kind personal --id acm-control-plane'], { readOnly: false, requiresConfig: 'required', run: linkAsset }),
   rollback: command('rollback', 'Remove an ACM-generated session by ID.', ['--session SESSION_ID'],
     [option('session', 'Select the ACM session ID.', { required: true })],
-    ['acm rollback --session 8bf70f02-63ff-4c52-809a-a39d8a260c26'], { readOnly: false }),
+    ['acm rollback --session 8bf70f02-63ff-4c52-809a-a39d8a260c26'], { readOnly: false, run: rollback }),
   run: command('run', 'Run an engine through the legacy managed command.',
     ['--engine ENGINE [--env NAME] [--expect DIGEST] [--auth] [--native] [--allow-limited] [-- PROMPT]'],
     [...withEngine, expect, auth, native, limited, positional('PROMPT', 'A single prompt after -- in headless mode.', false)],
-    ['acm run --engine codex --env demodev'], { readOnly: false, requiresConfig: 'conditional', requiresKeyAuthorization: 'conditional', json: false }),
+    ['acm run --engine codex --env demodev'], { readOnly: false, requiresConfig: 'conditional', requiresKeyAuthorization: 'conditional',
+      json: false, run: runPlan('run'), syntax: { hidden: [launchQuiet] } }),
 });
 
 export const advancedGroups = {
@@ -179,7 +192,18 @@ export const root = {
   features: [dotenvSelection],
   examples: ['acm --help --porcelain=v1', 'acm preview --help', 'acm -- sh', 'acm -- codex', 'acm -- pi', 'acm -- claude',
     'acm --env demodev -- git status --short', 'acm --env demodev -- codex -p native-dev'],
+  run: printCurrentSelection,
 };
+
+function showHelp(help) {
+  if (help.command === root && !help.json && !help.advanced) return console.log(quickStart);
+  return printHelp(help, { root, commands, exitCodes, advancedGroups });
+}
+
+export function showVersion() {
+  const version = readAcmVersion();
+  console.log(version.buildDate ? acmVersionLabel(version) : version.version);
+}
 
 export const quickStart = [
   'Agent Capability Manager',

@@ -8,13 +8,18 @@ const porcelainFlags = ['--porcelain', '--porcelain=v1', '--porcelain=1'];
 export const jsonOption = parameter('--json', 'boolean', 'Write machine-readable v1 JSON to stdout.',
   { defaultValue: false, aliases: porcelainFlags.map(name => alias(name)) });
 
-export function normalizeOutputArgs(argv, fail) {
+export function normalizeOutputArgs(argv, fail, output = jsonOption) {
   const boundary = argv.indexOf('--');
   return argv.map((arg, index) => {
     if ((boundary >= 0 && index >= boundary) || !/^--porcelain(?:=|$)/.test(arg)) return arg;
-    fail(porcelainFlags.includes(arg), 'Unsupported porcelain format. Use --porcelain=v1.', 'USAGE');
-    return '--json';
+    fail(output.aliases.some(({ name }) => name === arg), 'Unsupported porcelain format. Use --porcelain=v1.', 'USAGE');
+    return output.name;
   });
+}
+
+export function findCommand(commands, name) {
+  return Object.hasOwn(commands, name) ? commands[name] :
+    Object.values(commands).find(entry => entry.aliases?.some(item => item.name === name));
 }
 
 export function helpRequest(argv, root, commands, fail, { helpCommand = false, advancedHelp = false } = {}) {
@@ -29,8 +34,7 @@ export function helpRequest(argv, root, commands, fail, { helpCommand = false, a
   const names = (named ? tail : prefix).filter(value => !flags.has(value));
   const optionTokens = (named ? tail : prefix).filter(value => flags.has(value));
   const target = names[0] ?? (named && wantsHelp ? 'help' : undefined);
-  const command = target === undefined ? root : Object.hasOwn(commands, target) ? commands[target] :
-    Object.values(commands).find(entry => entry.aliases?.some(item => item.name === target));
+  const command = target === undefined ? root : findCommand(commands, target);
   const count = flag => optionTokens.filter(value => value === flag).length;
   const advanced = count('--advanced');
   fail(command && firstBoundary < 0 && names.length <= 1 && count('--json') <= 1 && count('--help') + count('-h') <= 1 &&
@@ -40,9 +44,10 @@ export function helpRequest(argv, root, commands, fail, { helpCommand = false, a
 }
 
 export function printHelp({ command, json, advanced }, { root, commands, exitCodes, advancedGroups }) {
+  const { run, syntax, ...description } = command;
   const page = {
     schemaVersion: 1,
-    ...command,
+    ...description,
     aliases: command.aliases ?? [],
     outputFields: command.outputFields ?? [],
     exitCodes,
