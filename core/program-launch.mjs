@@ -3,7 +3,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { executable } from './adapters.mjs';
 import { mergeLaunchVariableLayers, selectedEnvLayers, validateLaunchVariables } from './assembly.mjs';
 import { AcmError, defaultDevicePath, defaultPolicyPath, hasCommonPolicy, isId, loadPolicy, readUserConfig, requireThat } from './config.mjs';
 import { pythonCommand } from './host.mjs';
@@ -167,18 +166,14 @@ async function runWindowsProgram(target, args, env) {
   }
 }
 
-export async function runProgram(program, args, names, { unmanagedEngine = false, policyPath = defaultPolicyPath(), policy,
-  device, devicePath, dotenv = [], beforeLaunch, entry } = {}) {
+export function programEntry(program, env) {
+  const launchPath = Object.keys(env).find(key => envKey(key) === 'PATH');
+  return { file: findProgram(program, launchPath ? env[launchPath] : windows ? '' : '/usr/bin:/bin'), prefix: [] };
+}
+
+export async function runProgram(program, args, spec, { variables, helper, dotenv, env, beforeLaunch }) {
   requireThat(windows || typeof process.execve === 'function',
     'Direct program launch on Unix requires Node.js 22.15 or a later version with process.execve.', 'PROGRAM_RUNTIME');
-  policy ??= readLaunchPolicy(names, policyPath).policy;
-  const variables = launchDeclarations(policy, names, dotenv);
-  const helper = launchKeyHelper(variables, policyPath, devicePath);
-  const env = overlayLaunchVariables(overlayLaunchVariables(process.env, variables), dotenv);
-  const launchPath = Object.keys(env).find(key => windows ? key.toUpperCase() === 'PATH' : key === 'PATH');
-  const spec = entry ?? (unmanagedEngine && (windows || device)
-    ? executable(device ?? {}, program, env)
-    : { file: findProgram(program, launchPath ? env[launchPath] : windows ? '' : '/usr/bin:/bin'), prefix: [] });
   if (windows) {
     beforeLaunch?.();
     const invocation = entryInvocation(spec, args, env);

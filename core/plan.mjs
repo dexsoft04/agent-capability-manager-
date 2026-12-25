@@ -651,7 +651,7 @@ export function prepare(policy, device, context, { ambient, home, configRoot, co
 }
 
 export function doctor(policy, device, context, options) {
-  const { view } = prepare(policy, device, context, options);
+  const { view } = options.plan ?? prepare(policy, device, context, options);
   let engine;
   try {
     const { version, expected, compatible } = probeVersion(device, context.engine, {

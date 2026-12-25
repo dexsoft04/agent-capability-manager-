@@ -1,18 +1,18 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
-import { AcmError, defaultDevicePath, defaultPolicyPath, engines, hasCommonPolicy, isId, readUserConfig, requireThat, resolveSelection, validateDevice } from '../core/config.mjs';
-import { codexProfileOption, contamination, isCodexProfile } from '../core/adapters.mjs';
+import { AcmError, defaultDevicePath, defaultPolicyPath, engines, isId, readUserConfig, requireThat, resolveSelection, validateDevice } from '../core/config.mjs';
+import { codexProfileOption, contamination, executable, isCodexProfile } from '../core/adapters.mjs';
 import { compare, doctor, linkSkill, prepare, requireTrustedConfiguration, skillDestination, withWorkspaceTrust } from '../core/plan.mjs';
 import { distribute } from '../core/distribution.mjs';
 import { portable } from '../core/portable.mjs';
 import { codexProjectionIssue, run } from '../core/run.mjs';
-import { dailyPlan, probeDaily, runDaily } from '../core/daily-native.mjs';
+import { managedPiDevice, prepareNativeSession, probeNativeSession } from '../core/session-assembly.mjs';
 import { SessionStore } from '../core/store.mjs';
 import { assembleCodex } from '../core/codex-assembly.mjs';
 import { hasAssemblyRequests, mergeAssemblyLayers, selectedEnvLayers } from '../core/assembly.mjs';
 import { applyLaunchKeys, launchDeclarations, launchKeyHelper, launchVariableView, managedLaunchVariables,
-  overlayLaunchVariables, readLaunchDevice, readLaunchPolicy, runProgram } from '../core/program-launch.mjs';
+  overlayLaunchVariables, programEntry, readLaunchDevice, readLaunchPolicy } from '../core/program-launch.mjs';
 import { helpRequest, normalizeOutputArgs, printHelp } from '../core/cli-help.mjs';
 import { advancedGroups, commands, exitCodes, quickStart, root } from '../core/cli-commands.mjs';
 import { initConfiguration, printCurrentSelection } from '../core/cli-start.mjs';
@@ -139,7 +139,7 @@ function parseEntry(args) {
         'Ordinary programs accept --env NAME and --quiet before --.', 'LAUNCH_SYNTAX');
       env.push(names);
     }
-    return { action: 'program', opts: { env: env.length ? env : undefined, quiet }, program, programArgs: nativeArgv(args.slice(boundary + 2)) };
+    return { action: 'run', opts: { env: env.length ? env : undefined, quiet }, program, agentArgv: nativeArgv(args.slice(boundary + 2)) };
   }
   const engine = entry?.engine ?? program;
   const prefix = args.slice(0, boundary), normalized = [];
@@ -153,7 +153,7 @@ function parseEntry(args) {
       normalized.push(prefix.shift());
     }
   }
-  return { ...parse(['run', ...normalized, '--engine', engine], true), entry, agentArgv: nativeArgv(args.slice(boundary + 2)) };
+  return { ...parse(['run', ...normalized, '--engine', engine], true), entry, program, agentArgv: nativeArgv(args.slice(boundary + 2)) };
 }
 let redactLaunchPath = value => value;
 
@@ -404,38 +404,29 @@ async function main() {
     if (help.command === root && !help.json && !help.advanced) return console.log(quickStart);
     return printHelp(help, { root, commands, exitCodes, advancedGroups });
   }
-  const { action, opts: { skills, mcp, hooks, ...opts }, prompt, previewArgv, agentArgv,
-    deviceAction, program, programArgs, entry: parsedEntry } = parseEntry(args);
+  const launch = prepareCommand(parseEntry(args));
+  if (launch) process.exitCode = await run(...launch);
+}
+
+function prepareCommand({ action, opts: { skills, mcp, hooks, ...opts }, prompt, previewArgv, agentArgv,
+  deviceAction, program, entry: parsedEntry }) {
   if (action === 'init') {
     const result = initConfiguration(opts.env);
     if (opts.json) return outputJson(result);
     const detail = result.status === 'created' ? 'Created' : 'Already exists';
     return console.log(`${detail} ${result.path}. Next, run ${result.next}`);
   }
-  if (action === 'program') {
-    const selection = projectLaunchSelection(opts.env);
-    const beforeLaunch = launchBanner(program, programArgs, selection, opts.quiet);
-    process.exitCode = await runProgram(program, programArgs, selection.names, { dotenv: selection.launchVariables, beforeLaunch });
-    return;
-  }
   if (deviceAction) return outputDevice(action, { ...opts, skills, mcp, hooks });
-  const useProjectEnv = agentArgv !== undefined || (action === 'preview' && !opts.project);
-  const projectEnv = useProjectEnv ? projectLaunchSelection(opts.env) : undefined;
+  const inspecting = ['preview', 'doctor'].includes(action);
+  const nativeLaunch = agentArgv !== undefined;
+  const useProjectEnv = nativeLaunch || (inspecting && !opts.project);
+  const requestedEnvs = typeof opts.env === 'string' ? [opts.env] : opts.env;
+  const projectEnv = useProjectEnv ? projectLaunchSelection(requestedEnvs) : undefined;
   const names = projectEnv?.names ?? (Array.isArray(opts.env) ? opts.env : opts.env === undefined ? [] : [opts.env]);
   const profile = names.at(-1);
   const dotenv = projectEnv?.launchVariables ?? [];
   const entryName = parsedEntry?.program ?? opts.entry;
-  if (opts.entry) {
-    const previewEntry = engineEntry(opts.entry, overlayLaunchVariables(process.env, dotenv));
-    requireThat(previewEntry && (!opts.engine || opts.engine === previewEntry.engine),
-      'The selected entry could not be verified as this engine.', 'ENGINE_ENTRY');
-    opts.engine = previewEntry.engine;
-  }
-  const dailyEngine = ['pi', 'claude'].includes(opts.engine);
-  const dailyLaunch = dailyEngine && agentArgv !== undefined && !opts.native && !opts.auth && !opts.project;
-  const dailyPreview = dailyEngine && ['preview', 'doctor'].includes(action) &&
-    !opts.simulate && !opts.project;
-
+  const possibleEntry = entryName ?? (nativeLaunch && !opts.engine ? program : undefined);
   if (['install', 'update'].includes(action)) {
     const result = distribute(action, opts);
     return (opts.json ? outputJson : data => printOperation(action, data))({ ...result, envCount: result.profiles });
@@ -445,21 +436,14 @@ async function main() {
     return opts.json ? outputJson(result) : printOperation(action, result);
   }
   const policyPath = opts.policy ? path.resolve(opts.policy) : defaultPolicyPath();
-  const beforeLaunch = agentArgv === undefined ? undefined : launchBanner(opts.engine, agentArgv, projectEnv, opts.quiet);
-  const engineSelectionOnly = ['codex', 'pi', 'claude'].includes(opts.engine) &&
-    Object.keys(opts).every(key => ['engine', 'entry', 'env', 'json', 'quiet'].includes(key));
-  const standardEntry = agentArgv !== undefined && engineSelectionOnly;
   const resolveEntry = ambient => {
-    if (!entryName) return;
-    const entry = engineEntry(entryName, ambient);
-    requireThat(entry?.engine === opts.engine, 'The native wrapper could not be verified in the launch environment.', 'ENGINE_ENTRY');
+    if (!possibleEntry) return;
+    const entry = engineEntry(possibleEntry, ambient);
+    if (entryName) requireThat(entry && (!opts.engine || entry.engine === opts.engine), opts.entry
+      ? 'The selected entry could not be verified as this engine.'
+      : 'The native wrapper could not be verified in the launch environment.', 'ENGINE_ENTRY');
     return entry;
   };
-  if (standardEntry && profile === undefined && !hasCommonPolicy(policyPath)) {
-    const entry = resolveEntry(overlayLaunchVariables(process.env, dotenv));
-    process.exitCode = await runProgram(opts.engine, agentArgv, names, { unmanagedEngine: true, dotenv, beforeLaunch, entry });
-    return;
-  }
   const devicePath = opts.device ? path.resolve(opts.device) : defaultDevicePath(policyPath, { explicit: Boolean(opts.policy) });
   const hasDevice = Boolean(fs.lstatSync(devicePath, { throwIfNoEntry: false }));
   if (action === 'asset-path' || action === 'link-skill') {
@@ -484,7 +468,9 @@ async function main() {
   const variables = launchDeclarations(policy, names, dotenv, conflicts);
   const ambient = overlayLaunchVariables(overlayLaunchVariables(process.env, variables), dotenv);
   const entry = resolveEntry(ambient);
+  if (entry) opts.engine = entry.engine;
   const nativeAmbient = entry?.root ? overlayLaunchVariables(ambient, [[entry.key, entry.root]]) : ambient;
+  const beforeLaunch = nativeLaunch ? launchBanner(opts.engine ?? program, agentArgv, projectEnv, opts.quiet) : undefined;
   redactLaunchPath = launchPathRedactor([...variables, ...dotenv]);
   const launchVariables = launchVariableView(variables, projectEnv?.variables ?? dotenv);
   const variableView = {
@@ -495,26 +481,33 @@ async function main() {
       dotenvPath: projectEnv?.dotenvPath ?? null, conflicts } }),
   };
   const deviceInput = opts.device ? readLaunchDevice(devicePath, 'DEVICE_REQUIRED') : undefined;
-  let engineDevice;
-  const nativeOnly = policy.version === 2 && !hasAssemblyRequests(assembly);
+  const sessionEngine = ['pi', 'claude'].includes(opts.engine);
+  const nativeAdapter = sessionEngine && !opts.project && !opts.simulate &&
+    (inspecting || nativeLaunch && !opts.native && !opts.auth) && policy.version === 2;
+  const explicitPlan = opts.policy || opts.device || opts.project || opts.workspace || opts.role || opts.expect ||
+    opts.auth || opts.native || opts['allow-limited'] || opts.codexProfile;
+  const directEngine = opts.engine && opts.engine !== 'dsh' && policy.version === 2 &&
+    !hasAssemblyRequests(assembly) && !explicitPlan && (nativeLaunch || action === 'preview');
+  const readDevice = () => hasDevice ? readLaunchDevice(devicePath, 'DEVICE_REQUIRED') : undefined;
+  const declaredDevice = directEngine && (commonPresent || profile !== undefined) ? readDevice() : undefined;
+  const configured = declaredDevice?.engines?.[opts.engine]?.executable;
+  const direct = !opts.engine && nativeLaunch || directEngine &&
+    (entry || !configured || sessionEngine && process.platform !== 'linux');
   const dshPreview = opts.engine === 'dsh' && previewArgv !== undefined && !opts.project && !opts.simulate;
-  const nativeInspect = action === 'preview' && (engineSelectionOnly || dshPreview);
-  if ((nativeOnly || dshPreview) && (standardEntry || nativeInspect)) {
-    engineDevice = hasDevice && (commonPresent || profile !== undefined) ? readLaunchDevice(devicePath, 'DEVICE_REQUIRED') : undefined;
-    const configured = engineDevice?.engines?.[opts.engine]?.executable;
-    if (entry || !configured || dshPreview || dailyEngine && process.platform !== 'linux') {
-      if (standardEntry) {
-        if (configured) validateDevice(engineDevice, policy, { platform: process.platform });
-        process.exitCode = await runProgram(opts.engine, agentArgv, names,
-          { unmanagedEngine: true, policyPath, policy, device: configured ? engineDevice : undefined, devicePath, dotenv, beforeLaunch, entry });
-      } else {
-        launchKeyHelper(variables, policyPath, devicePath);
-        output({ engine: opts.engine, ...(profile && { env: profile }), mode: 'native-launch',
-          ...(opts.engine !== 'dsh' && { pollution: contamination(opts.engine, process.cwd(), nativeAmbient) }),
-          launchVariables, ...variableView, executionAllowed: false });
-      }
-      return;
+  if (direct || dshPreview) {
+    const helper = launchKeyHelper(variables, policyPath, devicePath);
+    if (nativeLaunch) {
+      if (configured) validateDevice(declaredDevice, policy, { platform: process.platform });
+      const spec = entry ?? (opts.engine && (process.platform === 'win32' || configured)
+        ? executable(declaredDevice ?? {}, opts.engine, ambient) : programEntry(program, ambient));
+      return [policy, declaredDevice, { engine: opts.engine }, { agentArgv, beforeLaunch,
+        direct: { program: opts.engine ?? program, spec, variables, helper, dotenv, env: ambient } }];
+    } else {
+      output({ engine: opts.engine, ...(profile && { env: profile }), mode: 'native-launch',
+        ...(opts.engine !== 'dsh' && { pollution: contamination(opts.engine, process.cwd(), nativeAmbient) }),
+        launchVariables, ...variableView, executionAllowed: false });
     }
+    return;
   }
   if (action === 'registry') {
     const envs = Object.keys(policy.acmProfiles ?? {});
@@ -549,30 +542,28 @@ async function main() {
   }
   requireThat(opts.engine && (hasDevice || policy.version === 2), '装配/运行需要 --engine 和可信设备 TOML', 'DEVICE_REQUIRED');
   const trustDevice = input => policy.version === 2 ? withWorkspaceTrust(input, context) : input;
-  const localDevice = deviceInput ?? engineDevice ?? (hasDevice ? readLaunchDevice(devicePath, 'DEVICE_REQUIRED') : undefined);
+  const localDevice = deviceInput ?? declaredDevice ?? readDevice();
   const device = trustDevice(validateDevice(localDevice ?? { version: 1, platform: process.platform }, policy, { platform: process.platform }));
   const configRoot = path.dirname(resolvedPolicy);
   const configurationSources = [...(commonPresent ? [policyPath] : []), ...(localDevice ? [devicePath] : []), ...profileFiles];
   requireTrustedConfiguration(device, ...configurationSources);
   managedLaunchVariables(variables);
-  launchKeyHelper(variables, policyPath, devicePath);
+  const helper = launchKeyHelper(variables, policyPath, devicePath);
   const launchEnvironment = env => applyLaunchKeys(dotenv.length
-    ? overlayLaunchVariables(Object.fromEntries(dotenv), Object.entries(env)) : env,
-  variables, launchKeyHelper(variables, policyPath, devicePath));
-  if (dailyLaunch && policy.version === 2) {
-    requireThat(!opts.workspace && !opts.role && !opts.expect && !opts['allow-limited'],
-      'The native Pi and Claude entry uses the current directory and accepts --env.', 'LAUNCH_SYNTAX');
-  }
-  if (dailyPreview && policy.version === 2) {
-    const installed = action === 'doctor' ? probeDaily(device, context.engine, ambient) : undefined;
-    const plan = dailyPlan(policy, device, context, nativeAmbient);
+    ? overlayLaunchVariables(Object.fromEntries(dotenv), Object.entries(env)) : env, variables, helper);
+  const target = nativeAdapter && !entry && opts.engine === 'pi' ? managedPiDevice(device, ambient) : { device };
+  const callerEnv = target.installRoot ? { ...ambient, PI_MANAGED_INSTALL_ROOT: target.installRoot } : ambient;
+  const planOptions = { configRoot, configurationSources, ambient: nativeAmbient, entryRoot: Boolean(entry?.root) };
+  const plan = nativeAdapter ? prepareNativeSession(policy, device, context, target.installRoot ? callerEnv : nativeAmbient)
+    : prepare(policy, device, context, { ...planOptions, inspectNativeSources: !nativeLaunch && action !== 'run' });
+  if (nativeAdapter && inspecting) {
     const { view } = plan;
-    if (installed) {
-      view.installed = { version: installed.version, compatible: installed.compatible };
+    if (action === 'doctor') {
+      const { version, compatible } = probeNativeSession(target, device, context.engine, ambient);
+      view.installed = { version, compatible };
     }
-    if (view.issues?.length) process.exitCode = 2;
-    const pollution = contamination(opts.engine, context.workspace, nativeAmbient);
-    return output({ ...view, pollution, ...variableView });
+    if (view.issues.length) process.exitCode = 2;
+    return output({ ...view, pollution: contamination(opts.engine, context.workspace, nativeAmbient), ...variableView });
   }
   if (action === 'run') {
     const checkConfiguration = () => {
@@ -583,28 +574,23 @@ async function main() {
         '启动前配置根或设备授权已改变', 'CONFIG_DRIFT');
       requireTrustedConfiguration(device, ...configurationSources);
       requireThat(JSON.stringify(next.policy) === JSON.stringify(policy), '启动前公共或命名配置已改变', 'CONFIG_DRIFT');
-      if (projectEnv) requireThat(JSON.stringify(projectLaunchSelection(opts.env)) === JSON.stringify(projectEnv),
+      if (projectEnv) requireThat(JSON.stringify(projectLaunchSelection(requestedEnvs)) === JSON.stringify(projectEnv),
         'The project launch environment changed before launch.', 'CONFIG_DRIFT');
       if (entry) requireThat(JSON.stringify(resolveEntry(ambient)) === JSON.stringify(entry),
         'The native wrapper changed before launch.', 'CONFIG_DRIFT');
     };
-    if (dailyLaunch && policy.version === 2) {
-      process.exitCode = await runDaily(policy, device, context, agentArgv, checkConfiguration, ambient, launchEnvironment, beforeLaunch, entry, nativeAmbient);
-      return;
-    }
-    process.exitCode = await run(policy, device, context, { auth: opts.auth, native: opts.native, expect: opts.expect, allowLimited: opts['allow-limited'],
-      prompt, agentArgv, configRoot, configurationSources, checkConfiguration, ambient, nativeAmbient, entry, launchEnvironment, beforeLaunch });
-    return;
+    if (nativeAdapter) requireThat(!opts.workspace && !opts.role && !opts.expect && !opts['allow-limited'],
+      'The native Pi and Claude entry uses the current directory and accepts --env.', 'LAUNCH_SYNTAX');
+    return [policy, device, context, { auth: opts.auth, native: opts.native, expect: opts.expect, allowLimited: opts['allow-limited'],
+      prompt, agentArgv, plan, configRoot, configurationSources, checkConfiguration, ambient, nativeAmbient, entry, launchEnvironment, beforeLaunch,
+      ...(nativeAdapter && { sessionTarget: target, callerEnv }) }];
   }
   if (action === 'doctor') {
-    const info = engineView(doctor(policy, device, context,
-      { configRoot, configurationSources, ambient, entryRoot: Boolean(entry?.root) }), opts.engine, variableView);
+    const info = engineView(doctor(policy, device, context, { ...planOptions, ambient, plan, entry }), opts.engine, variableView);
     output(info);
     if (info.issues.length || info.launchBlocked) process.exitCode = 2;
     return;
   }
-  const plan = prepare(policy, device, context,
-    { configRoot, configurationSources, ambient: nativeAmbient, entryRoot: Boolean(entry?.root) });
   const store = ['apply', 'diff'].includes(action) ? new SessionStore() : null;
   if (action === 'apply') return output(store.apply(plan, { expect: opts.expect }));
   if (action === 'diff') output(compare(opts.against ? store.verify(opts.against) : null, plan.view));

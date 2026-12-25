@@ -173,6 +173,13 @@ test('a verified prefixed entry checks the wrapper’s Codex home and preserves 
   assert.deepEqual(native.argv.slice(-raw.length), raw);
   assert.equal(native.root, nativeState);
   assert.equal(native.selection, 'sample');
+  const wrapperPath = f.env.PATH;
+  f.env.PATH = wrapperPath.split(path.delimiter).slice(1).join(path.delimiter);
+  f.put('work/.env', `ACM_ENVS=sample\nPATH=${JSON.stringify(wrapperPath)}\n`);
+  assert.deepEqual(ok(f.invoke('preview', '--entry', 'codex-alt', '--json')).entry, view.entry);
+  assert.deepEqual(ok(f.invoke('--', 'codex-alt', ...raw)), native);
+  f.env.PATH = wrapperPath;
+  f.put('work/.env', 'ACM_ENVS=sample\n');
   const fresh = ok(f.invoke('preview', '--entry', 'codex-fresh', '--porcelain=v1'));
   assert.equal(fresh.native.root, f.abs('home/fresh'));
   assert.equal(fs.existsSync(f.abs('home/fresh')), false);

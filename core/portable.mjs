@@ -22,7 +22,7 @@ import { dotenvReferences, projectLaunchSelection } from './project-env.mjs';
 import { executable } from './adapters.mjs';
 import { prepare, requireExecutableOutsideWorkspace, requireTrustedConfiguration, withWorkspaceTrust } from './plan.mjs';
 import { codexProjectionIssue } from './run.mjs';
-import { dailyPlan, managedPiDevice } from './daily-native.mjs';
+import { prepareNativeSession, managedPiDevice } from './session-assembly.mjs';
 
 const minimalCommon = { '': { data: Buffer.from('version = 2\n').toString('base64'), executable: false } };
 const limitZip = maxBytes + 1024 * 1024;
@@ -167,7 +167,7 @@ function checkEngine(name, requestedEngine, policyPath, ambient) {
   requireExecutableOutsideWorkspace(device, spec.file, ...spec.prefix, ...(spec.sources ?? []));
   if (engine !== 'codex' && policy.version === 2 && process.platform === 'linux') {
     const callerEnv = target.installRoot ? { ...ambient, PI_MANAGED_INSTALL_ROOT: target.installRoot } : ambient;
-    return { issues: dailyPlan(policy, device, context, callerEnv).view.issues };
+    return { issues: prepareNativeSession(policy, device, context, callerEnv).view.issues };
   }
   const missingPrograms = [];
   const { view } = prepare(policy, device, context, { ambient, configRoot: path.dirname(resolvedPolicy), configurationSources,
