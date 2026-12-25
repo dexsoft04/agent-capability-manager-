@@ -8,15 +8,15 @@
 
 整包摘要见 [SHA256SUMS](SHA256SUMS)。依赖、解包、安装、更新、回退和清理命令见 [用户级安装指南](../../docs/prebuilt-install.md)。
 
-这三个包由 `main` 的源码提交 `0d96b8f9bd94c01b67441d5efb39c6985d103b53` 于 2026-12-25 UTC 构建。
+这三个包由 `main` 的源码提交 `5ff6fee191eefee47e03c3243776dd7bf1bad452` 于 2026-12-25 UTC 构建。
 
 ```sh
-python3 scripts/build-prebuilt.py 0d96b8f9bd94c01b67441d5efb39c6985d103b53 /path/to/output
+python3 scripts/build-prebuilt.py 5ff6fee191eefee47e03c3243776dd7bf1bad452 /path/to/output
 ```
 
 ## 本次验证
 
-`npm test` 通过 88 项，按条件跳过 5 项。三个包的 SHA-256 校验通过。
+`npm test` 通过 88 项，按条件跳过 5 项。Orca 插件测试和三个包的 SHA-256 校验通过。此次 Win10 和 macOS 仅验证构建产物。
 
 ## 历史验收（源码 e6239a7）
 
