@@ -76,7 +76,7 @@ sha256 = "<SHA-256 of the approved native user settings file>"
 ```
 
 - **Pi 1.11.0，Linux。** 使用原生 `registerMcpServer()` 会话扩展。已注册的原生扩展同名目标保留。其余目标在首个模型请求前注册，原生用户和项目 `mcp.json` 始终优先。无法直接审计原生设置时，仍由 Pi 自己加载并解决冲突。可在设备绑定的 `manual_skills` 指定确切工作目录、技能路径和正文摘要，从默认模型索引省略对应条目。原生 `--skill` 参数及 `/skill:ID` 保留，工作目录、路径和内容摘要都必须匹配。Hook 通过已安装的用户扩展原位执行。
-- **Claude Code 2.1.356 和 2.1.357，Linux。** 通过附加的 `--mcp-config` 投递，遇到独立同名定义保留原生层。因为 CLI 参数原本会覆盖同名项目定义，ACM 基于已发现的插件、受管策略和连接器计算投递。调用者的 CLI 参数原样透传。只有调用者已经通过 `ENABLE_CLAUDEAI_MCP_SERVERS=false` 选择本地连接器范围且其余来源允许核对，才继续读取混合状态文件中的 MCP 名称。ACM 保留调用者的环境值。Hook 单独使用 `~/.claude/settings.json` 中经过审阅的原始事件、组号和处理器号，索引从零开始，整个文件摘要保护 matcher、处理器选项与排列顺序。新增或改变 Hook 原生信任需要先走 Claude 的正常审阅流程。
+- **Claude Code 2.1.356 至 2.1.358，Linux。** 通过附加的 `--mcp-config` 投递。项目、用户或本地状态中的同名普通 MCP 定义优先，插件与 claude.ai 连接器使用原生独立名称。检测同名项只取本地配置结构，不读取凭据值。调用者提供 `--mcp-config` 或 `--strict-mcp-config` 时保留其选择。连接器开关、MCP 审批与运行权限由 Claude Code 原生处理。Hook 单独使用 `~/.claude/settings.json` 中经过审阅的原始事件、组号和处理器号，索引从零开始，整个文件摘要保护 matcher、处理器选项与排列顺序。新增或改变 Hook 原生信任需要先走 Claude 的正常审阅流程。
 - **Codex 0.179.0 和 0.180.0，Linux。** 继续读取 `mcp/config.toml` 与已绑定的原生 Hook 来源。ACM 复用经核验的同名定义。Hook 信任依然按原生注册文件、事件、组号、处理器号与定义核验。普通 Git checkout 和可证明来源完整的标准 Linux linked worktree 共用这些检查。
 - **Windows Codex。** 按调用选择装配公共层和命名 env。项目、系统和用户的原生配置由 Codex 原位加载，`preview` 标注发现的配置位置。ACM 继续核对自己投递的 Skill、Hook 和 MCP 来源。
 - **Windows Pi 和 Claude。** 与 Linux 共用 env 装配逻辑、进程启动和原生参数透传。实际能投递的能力取决于可解析的 ACM 资料和引擎提供的接口。独立指令仍需对应内容摘要批准。已有原生规则、Skill、Hook、连接器和 MCP 由引擎发现，旧 `win32DailyEnv` 字段仅为读取旧配置保留。

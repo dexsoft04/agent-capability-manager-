@@ -354,7 +354,9 @@ function assembleClaude(stage, plan, ambient, servers, argv) {
     fs.writeFileSync(file, guidance.join('\n\n'), { mode: 0o600 });
     args.push('--append-system-prompt-file', file);
   }
-  if (!servers.length) return { args: [...args, ...argv], env };
+  if (!servers.length || argv.some(arg => arg === '--mcp-config' || arg.startsWith('--mcp-config=') || arg === '--strict-mcp-config')) {
+    return { args: [...args, ...argv], env };
+  }
   const file = path.join(stage, 'mcp.json');
   const mcpServers = Object.fromEntries(servers.map(({ id, ...server }) => [id, server]));
   fs.writeFileSync(file, JSON.stringify({ mcpServers }), { mode: 0o600 });
@@ -469,22 +471,14 @@ function claudeSettings(snapshot, root, workspace, ambient) {
     ...ancestorPaths(workspace, '.claude/settings.local.json')].map(file => readShape(snapshot, file));
 }
 
-function claudeSources(snapshot, root, home, workspace, ambient, settings) {
+function claudeSources(snapshot, root, home, workspace, ambient) {
+  claudeSettings(snapshot, root, workspace, ambient);
   const localServers = ancestorPaths(workspace, '.mcp.json').flatMap(file => Object.keys(readShape(snapshot, file).mcpServers ?? {}));
-  const names = { project: localServers };
-  // Connector or plugin discovery is owned by Claude. Exclude additive ACM in these
-  // sessions without opening the mixed account/MCP state file.
-  if (ambient.ENABLE_CLAUDEAI_MCP_SERVERS !== 'false') {
-    return { opaque: 'The native Claude connector catalog is not verified for this MCP ID.', names };
-  }
-  const plugins = path.join(root, 'plugins');
-  if (ambient.CLAUDE_CODE_PLUGIN_DIRS || (snapshot.inspect(plugins) && fs.readdirSync(plugins).length > 0) ||
-      settings.some(config => exists(config.enabledPlugins) || config.allowedMcpServers !== undefined || config.deniedMcpServers !== undefined)) {
-    return { opaque: 'The native Claude plugin or MCP policy catalog is not verified for this MCP ID.', names };
-  }
+  // Plain MCP IDs can collide with the local, project, and user scopes.
+  // Plugin and claude.ai names are independently scoped by Claude Code.
   const state = readShape(snapshot, path.join(home, '.claude.json'));
   const projectServers = ancestorPaths(workspace, '.').flatMap(dir => Object.keys(state.projects?.[dir]?.mcpServers ?? {}));
-  return { names: { ...names, 'project-local': projectServers, user: Object.keys(state.mcpServers ?? {}) } };
+  return { names: { project: localServers, 'project-local': projectServers, user: Object.keys(state.mcpServers ?? {}) } };
 }
 
 function sessionBindings(assembly, device, { engine, workspace }, { root, home, ambient, assets }) {
@@ -509,7 +503,7 @@ function sessionBindings(assembly, device, { engine, workspace }, { root, home, 
   };
   const hookSources = () => hookSettings ??= claudeSettings(advisory, root, workspace, ambient);
   const sources = () => native ??= engine === 'pi' ? piSources(advisory, root, workspace)
-    : claudeSources(advisory, root, home, workspace, ambient, hookSources());
+    : claudeSources(advisory, root, home, workspace, ambient);
   const definitions = () => {
     if (source) return source;
     const base = assets.sourceRoot('mcp');
@@ -560,9 +554,6 @@ function sessionBindings(assembly, device, { engine, workspace }, { root, home, 
     }
     const nativeScopes = Object.keys(actual.names).filter(scope => actual.names[scope].some(name => nameKey(name) === nameKey(id)));
     if (nativeScopes.length) return { status: 'native-conflict-kept', nativeScopes, reason: 'An independent native MCP declaration has priority.' };
-    if (actual.opaque) {
-      return { status: 'native-unverified', reason: actual.opaque ?? 'Pi native extensions may own this MCP ID.' };
-    }
     const definitionsById = definitions();
     const server = own(definitionsById, id) && definitionsById[id];
     check(object(server) && Object.keys(server).length === 1 && typeof server.command === 'string' && path.isAbsolute(server.command),
