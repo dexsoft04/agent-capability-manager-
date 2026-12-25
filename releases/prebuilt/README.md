@@ -8,15 +8,19 @@
 
 整包摘要见 [SHA256SUMS](SHA256SUMS)。依赖、解包、安装、更新、回退和清理命令见 [用户级安装指南](../../docs/prebuilt-install.md)。
 
-这三个包由 `main` 的源码提交 `5ff6fee191eefee47e03c3243776dd7bf1bad452` 于 2026-12-25 UTC 构建。
+这三个包由 `main` 的源码提交 `2fa5d1d7bc5ecf240460ea1cfa60640a96e25c68` 于 2026-12-25 UTC 构建。
 
 ```sh
-python3 scripts/build-prebuilt.py 5ff6fee191eefee47e03c3243776dd7bf1bad452 /path/to/output
+python3 scripts/build-prebuilt.py 2fa5d1d7bc5ecf240460ea1cfa60640a96e25c68 /path/to/output
 ```
 
 ## 本次验证
 
-`npm test` 通过 88 项，按条件跳过 5 项。Orca 插件测试和三个包的 SHA-256 校验通过。此次 Win10 和 macOS 仅验证构建产物。
+`npm test` 通过 88 项，按条件跳过 5 项。Orca 插件测试通过 98 项，按条件跳过 5 项。三个包通过 SHA-256 校验。
+
+**Linux x64。** 现用入口通过用户级安装器更新。`mcbeam`、`devops`、`zigo2048` 的 `check` 保持 `ready`。`izhangxin` 的预览与 doctor 标出缺少的 `cls-mcp-server`。Codex stdio、Pi RPC 和 Claude 流式 JSON 均完成初始化或状态握手，退出 0，stderr 均为空。Orca 的 Codex 结构化 worker 接收并完成启动探针。Codex 和 Pi 进入交互界面，Codex 的 `--yolo` 在原生界面生效。三引擎显示两行启动提示，`codex-notebook` 返回版本并进入原生信任界面。
+
+**Win10 与 macOS。** 本次验证构建产物。Win10 主机只做只读记录。
 
 ## 历史验收（源码 e6239a7）
 
