@@ -8,15 +8,23 @@
 
 整包摘要见 [SHA256SUMS](SHA256SUMS)。依赖、解包、安装、更新、回退和清理命令见 [用户级安装指南](../../docs/prebuilt-install.md)。
 
-这三个包由 `main` 的源码提交 `e31775251cf02c46753318164787f7c5674218ed` 于 2026-12-25 UTC 构建。本版提供 `acm init`、当前环境摘要和简明预览。完整预览支持 `--json` 和 `--porcelain=v1`，安装后的版本及启动提示显示构建日期。
+这三个包由 `main` 的源码提交 `e6239a7fc8aa4727e2d858ef7606a4052b6b5a57` 于 2026-12-25 UTC 构建。`desc`、`check`、`doctor` 和 `registry` 默认输出摘要，完整数据用 `--json` 或 `--porcelain=v1`。`remove NAME` 默认显示删除计划，实际删除需加 `--yes`。
 
 ```sh
-python3 scripts/build-prebuilt.py e31775251cf02c46753318164787f7c5674218ed /path/to/output
+python3 scripts/build-prebuilt.py e6239a7fc8aa4727e2d858ef7606a4052b6b5a57 /path/to/output
 ```
 
-在 Linux x64 上用 Python 3.14.4、zlib 1.3.1 和 Go 1.26.4 同日构建两次，三个包和摘要清单逐字节一致。用 `SOURCE_DATE_EPOCH` 指定前一 UTC 日后，三个包的内部文件仅 `release.json` 中的 `buildDate` 不同。
-
 ## 本次验证
+
+`npm test` 共 130 项，125 项通过，5 项按平台或环境条件跳过。三个包通过整包 SHA-256 和内部清单校验。
+
+**Linux x64。** 用户级现用入口升级后，`desc mcbeam`、`check mcbeam`、`doctor --engine codex --env mcbeam` 和 `registry` 默认分别输出 9、1、9、12 行。`check mcbeam` 返回 `ready`。`doctor` 显示 Codex 0.180.0 与 22 个可核对的原生 Hook 注册。旧版和新版在同一运行状态下的 `desc`、`doctor`、`registry` JSON 逐字节一致。高级帮助按四组列出命令。对现用 env 执行删除预览后，定义文件的内容、权限、inode 和修改时间一致。临时 HOME 中，文本和 porcelain 计划均列出引用的 `.env`，两种模式均须使用 `--yes` 才删除。
+
+**macOS 和 Windows 10。** 实机安装和启动尚未验收。
+
+## 历史验收（源码 e317752）
+
+在 Linux x64 上用 Python 3.14.4、zlib 1.3.1 和 Go 1.26.4 同日构建两次，三个包和摘要清单逐字节一致。用 `SOURCE_DATE_EPOCH` 指定前一 UTC 日后，三个包的内部文件仅 `release.json` 中的 `buildDate` 不同。
 
 `npm test` 共 129 项，124 项通过，5 项按平台或环境条件跳过。
 
