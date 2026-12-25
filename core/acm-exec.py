@@ -13,7 +13,7 @@ def fail(code, message, status):
     sys.exit(status)
 
 
-def resolve_key(helper, name, reference, ambient):
+def resolve_key(helper, reference, ambient):
     try:
         result = subprocess.run(
             [helper, "--strict", reference], stdin=subprocess.DEVNULL,
@@ -25,22 +25,28 @@ def resolve_key(helper, name, reference, ambient):
             return value.decode("utf-8")
     except (OSError, subprocess.SubprocessError, UnicodeError):
         pass
-    fail("LAUNCH_SECRET", f"agent-key lookup failed for {name}.", 2)
+    return None
 
 
 if sys.argv[1:] == ["--resolve-keys"]:
     plan = json.load(sys.stdin)
     print(json.dumps([
-        [name, resolve_key(plan["helper"], name, value["agent_key"], os.environ)]
+        [name, resolved]
         for name, value in plan["variables"]
+        if (resolved := resolve_key(plan["helper"], value["agent_key"], os.environ)) is not None
     ]))
     sys.exit(0)
 
 
 bridge_key = "ACM_PROGRAM_LAUNCH_INTERNAL"
 plan = json.loads(os.environ.pop(bridge_key))
-chunks = plan.get("dotenvChunks", [])
-dotenv = json.loads(b64decode("".join(os.environ.pop(name) for name in chunks))) if chunks else []
+def read_chunks(key):
+    chunks = plan.get(key, [])
+    return json.loads(b64decode("".join(os.environ.pop(name) for name in chunks))) if chunks else []
+
+
+dotenv = read_chunks("dotenvChunks")
+variables = read_chunks("launchChunks")
 if "original" in plan:
     os.environ[bridge_key] = plan["original"]
 if "lcCtype" in plan:
@@ -50,11 +56,15 @@ else:
 
 ambient = dict(os.environ)
 environment = ambient.copy()
-for name, value in plan["variables"]:
-    environment[name] = (
-        value if isinstance(value, str) else
-        resolve_key(plan["helper"], name, value["agent_key"], ambient)
-    )
+for name, value in variables:
+    if isinstance(value, str):
+        environment[name] = value
+    else:
+        environment.pop(name, None)
+        if plan.get("helper"):
+            resolved = resolve_key(plan["helper"], value["agent_key"], ambient)
+            if resolved is not None:
+                environment[name] = resolved
 environment.update(dotenv)
 
 for signame in ("SIGPIPE", "SIGXFZ", "SIGXFSZ"):
