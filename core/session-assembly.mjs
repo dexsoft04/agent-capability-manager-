@@ -223,8 +223,11 @@ export function managedPiDevice(device, ambient) {
     }
     // Select the release entry without executing the installer's settings-link repair wrapper.
     const installRoot = path.dirname(marker);
-    const executable = path.join(installRoot, 'releases', version, 'node_modules/.bin/pi');
-    return { device: { ...device, engines: { ...device.engines, pi: { executable } } }, installRoot };
+    const file = path.join(installRoot, 'releases', version, 'node_modules/.bin/pi');
+    const managed = { ...device, engines: { ...device.engines, pi: { executable: file } } };
+    try { executable(managed, 'pi', ambient, { probe: false }); }
+    catch { return { device, issue: 'The managed Pi release entry is unavailable.' }; }
+    return { device: managed, installRoot };
   }
   return { device };
 }
