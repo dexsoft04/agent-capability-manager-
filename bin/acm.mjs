@@ -7,7 +7,6 @@ import { parseEntry } from '../core/cli-parse.mjs';
 const io = { redact: value => value };
 let humanErrors = false;
 async function main() {
-  requireThat(Number(process.versions.node.split('.')[0]) >= 22, '需要 Node.js 22 或更新版本');
   const output = root.parameters.find(({ name }) => name === '--json');
   const args = normalizeOutputArgs(process.argv.slice(2), requireThat, output);
   const boundary = args.indexOf('--');
