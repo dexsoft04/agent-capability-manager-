@@ -23,7 +23,11 @@ export const runPortable = action => ({ opts }) => {
 export const runDistribution = action => ({ opts }) => {
   const result = distribute(action, opts);
   const report = { ...result, envCount: result.profiles };
-  return opts.json ? outputJson(report) : printOperation(action, report);
+  const failed = (result.thirdPartySkills ?? []).filter(row => row.status === 'failed');
+  if (opts.json) outputJson(report);
+  else printOperation(action, { ...report, results: result.thirdPartySkills,
+    issues: failed.map(({ id, reason }) => `Skill ${id}: ${reason}`) });
+  return failed.length ? 2 : undefined;
 };
 
 export function rollback({ opts }) {

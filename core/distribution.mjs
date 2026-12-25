@@ -217,6 +217,20 @@ export function distribute(action, opts) {
   check(['install', 'update'].includes(action), 'Unknown installation action');
   const home = windows ? process.env.USERPROFILE : process.env.HOME;
   check((windows || posixHost) && isLocalPath(home, process.platform) && fs.realpathSync(home) === home, 'Expected Linux, macOS or Windows with a physical home directory');
+  if (opts['third-party-only']) {
+    check(!opts.npx, 'Third-party Skill installation does not use npx.');
+    const source = localDirectory(opts.source ?? path.join(home, '.local/share/acm/vault/07_AI-Assets'));
+    const manifest = path.join(source, skillSourcesFile);
+    check(stat(manifest)?.isFile(), 'No third-party Skill sources were declared.');
+    const sha256 = digest(fs.readFileSync(manifest));
+    const records = readThirdPartySources(source);
+    check(records.length, 'No third-party Skill sources were declared.');
+    check(digest(fs.readFileSync(manifest)) === sha256, 'Source manifest changed during review.');
+    check(!opts.expect || sha256 === opts.expect, 'Source manifest SHA-256 mismatch.');
+    const dryRun = opts['dry-run'];
+    return { source, sha256, status: dryRun ? 'preview' : 'complete',
+      thirdPartySkills: installThirdPartySources(home, records, dryRun) };
+  }
   const scratch = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'acm-check-'));
   let lock, stage;
   try {

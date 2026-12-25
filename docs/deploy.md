@@ -120,7 +120,9 @@ Codex 0.179.0 的插件 Hook 来源单独提供 `PLUGIN_ROOT`，并将原生信�
 
 ## 既有本地分发流程
 
-Linux 的 `acm install` 与 `acm update` 会检查来源资产树中的 `skills/third-party-sources.json`。这个清单可省略，也可登记已核验的公开 Git 来源。清单使用 `version` 为 `1` 的对象，`skills` 数组每项包含 `id`、HTTPS `repository`、40 位提交 `revision`、相对 `directory` 和 `sha256`。目录可用 `.` 表示仓库顶层。只登记能核对到原始安装记录的技能。
+Linux 的 `acm install` 与 `acm update` 会检查来源资产树中的 `skills/third-party-sources.json`。清单为 `version = 1` 的 JSON 对象，`skills` 每项填写 `id`、HTTPS `repository` 和相对 `directory`。目录可用 `.` 表示仓库顶层。有已核验的 Git 提交或内容摘要时，填写可选的 40 位提交 `revision` 和 `sha256`。未登记提交时，ACM 解析此次获取的 HEAD。安装结果返回确切提交和内容摘要，供以后复现。已有本地包会保留，摘要匹配时报告复用。
+
+只安装第三方清单中的技能时，可用 `acm install --source ./07_AI-Assets --third-party-only --json`。也可以用 `acm update --third-party-only --json` 读取本机已安装的清单。该选项只变更第三方技能库，`--expect` 比对清单文件的 SHA-256。
 
 摘要按包内相对路径排序，每行是含路径、是否可执行和文件 SHA-256 的 JSON 数组，以换行结尾。整份清单使用 SHA-256。ACM 检查 SKILL.md 名称、文件类型和摘要，把通过的包写入 `~/.agents/skill-library/third-party/`。已匹配的目录直接复用，现有内容有差异就保留。预览只报告计划，联网或校验失败会在安装结果的 `thirdPartySkills` 中单项报告。来源不明的本机技能可以随设备维护记录保留。
 
