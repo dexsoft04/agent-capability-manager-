@@ -146,7 +146,7 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
   }
   if (action === 'run') {
     return [policy, device, context, { auth: opts.auth, expect: opts.expect,
-      prompt, agentArgv, program, plan, ambient, nativeAmbient, entry, launchEnvironment, beforeLaunch,
+      prompt, agentArgv, plan, ambient, nativeAmbient, entry, launchEnvironment, beforeLaunch,
       ...(nativeAdapter && { sessionTarget: target, callerEnv }) }];
   }
   if (action === 'doctor') {
