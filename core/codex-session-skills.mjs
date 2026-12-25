@@ -167,12 +167,7 @@ export async function launchCodexSessionSkills(spec, native, args, command, opti
   const subcommand = words.find((arg) => recognized.includes(arg));
   const appUtility = subcommand === 'app-server' &&
     ['daemon', 'proxy', 'generate-ts', 'generate-json-schema', 'help'].includes(words[words.indexOf('app-server') + 1]);
-  const exec = subcommand === 'exec' || subcommand === 'e';
-  const remote = words.some((arg) => arg === '--remote' || arg.startsWith('--remote='));
-  // A standalone native app-server cannot load a named Codex profile.
-  const profiled = native.args.includes('--profile') || words.some(arg =>
-    arg === '-p' || arg === '--profile' || arg.startsWith('--profile='));
-  if (subcommand && subcommand !== 'app-server' && (!exec || profiled || remote) || appUtility || words.includes('--help') ||
+  if (subcommand && subcommand !== 'app-server' || appUtility || words.includes('--help') ||
       words.includes('--version') || words.includes('-h') || words.includes('-V')) {
     return processExit(spec, args, options, banner);
   }
@@ -190,7 +185,7 @@ export async function launchCodexSessionSkills(spec, native, args, command, opti
       'ACM Skill delivery requires a stdio Codex app-server.', 'CODEX_SKILL_ROOT');
       return await proxyStdio(spec, args, options, root);
     }
-    requireThat(!remote,
+    requireThat(!words.some((arg) => arg === '--remote' || arg.startsWith('--remote=')),
       'ACM Skill delivery requires a new local Codex server.', 'CODEX_SKILL_ROOT');
     const socket = path.join(stage, 'control.sock');
     server = nativeChild(spec, [...native.args, 'app-server', '--listen', 'unix://' + socket],
