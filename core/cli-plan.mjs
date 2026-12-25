@@ -7,7 +7,7 @@ import { run } from './run.mjs';
 import { managedPiDevice, prepareNativeSession, probeNativeSession } from './session-assembly.mjs';
 import { SessionStore } from './store.mjs';
 import { hasAssemblyRequests, mergeAssemblyLayers, selectedEnvLayers } from './assembly.mjs';
-import { launchDeclarations, launchKeyHelper, launchVariableView, managedLaunchVariables,
+import { launchDeclarations, launchKeyHelper, launchVariableView,
   overlayLaunchVariables, readLaunchDevice, readLaunchPolicy } from './program-launch.mjs';
 import { printPreview } from './cli-preview.mjs';
 import { engineView, outputJson, printOperation, printRegistry } from './cli-report.mjs';
@@ -16,6 +16,7 @@ import { describeNativeArgs, launchBanner } from './launch-output.mjs';
 import { programEntry } from './native-discovery.mjs';
 import { applyLaunchKeys } from './native-launch.mjs';
 import { engineEntry } from './engine-entry.mjs';
+import { hasExecutable } from './portable-assets.mjs';
 
 function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt, previewArgv, agentArgv,
   program, entry: parsedEntry }, io) {
@@ -52,8 +53,12 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
   const beforeLaunch = nativeLaunch ? launchBanner(opts.engine ?? program, agentArgv, projectEnv, opts.quiet) : undefined;
   io.redact = launchPathRedactor([...variables, ...dotenv]);
   const launchVariables = launchVariableView(variables, projectEnv?.variables ?? dotenv);
+  let helper;
+  if (inspecting || nativeLaunch || action === 'run') {
+    try { helper = launchKeyHelper(variables, policyPath, devicePath); }
+    catch (error) { entryIssues.push(error.message); }
+  }
   const variableView = {
-    ...(entryIssues.length && { issues: entryIssues }),
     ...(entry && { entry: { program: entry.program, engine: entry.engine } }),
     ...(launchVariables.length && { launchVariables }),
     ...(previewArgv !== undefined && { nativeArguments: describeNativeArgs(opts.engine, previewArgv) }),
@@ -74,15 +79,14 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
     (entry || !configured || sessionEngine && process.platform !== 'linux');
   const dshPreview = opts.engine === 'dsh' && previewArgv !== undefined && !opts.simulate;
   if (direct || dshPreview) {
-    const helper = launchKeyHelper(variables, policyPath, devicePath);
     if (nativeLaunch) {
       if (configured) validateDevice(declaredDevice, policy, { platform: process.platform });
       const spec = entry ?? (opts.engine && (process.platform === 'win32' || configured)
-        ? executable(declaredDevice ?? {}, opts.engine, ambient) : programEntry(program, ambient));
+        ? executable(declaredDevice ?? {}, opts.engine, ambient, { probe: false }) : programEntry(program, ambient));
       return [policy, declaredDevice, { engine: opts.engine }, { agentArgv, beforeLaunch,
         direct: { program: opts.engine ?? program, spec, variables, helper, dotenv, env: ambient } }];
     } else {
-      output({ engine: opts.engine, ...(profile && { env: profile }), mode: 'native-launch',
+      output({ issues: entryIssues, engine: opts.engine, ...(profile && { env: profile }), mode: 'native-launch',
         ...(opts.engine !== 'dsh' && { pollution: contamination(opts.engine, process.cwd(), nativeAmbient) }),
         launchVariables, ...variableView, executionAllowed: false });
     }
@@ -116,20 +120,27 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
   requireThat(opts.engine, '装配/运行需要 --engine 和可信设备 TOML', 'DEVICE_REQUIRED');
   const localDevice = deviceInput ?? declaredDevice ?? readDevice();
   const device = validateDevice(localDevice ?? { version: 1, platform: process.platform }, policy);
-  managedLaunchVariables(variables);
-  const helper = launchKeyHelper(variables, policyPath, devicePath);
   const launchEnvironment = env => applyLaunchKeys(dotenv.length
     ? overlayLaunchVariables(Object.fromEntries(dotenv), Object.entries(env)) : env, variables, helper);
   const target = nativeAdapter && !entry && opts.engine === 'pi' ? managedPiDevice(device, ambient) : { device };
   const callerEnv = target.installRoot ? { ...ambient, PI_MANAGED_INSTALL_ROOT: target.installRoot } : ambient;
-  const planOptions = { ambient: nativeAmbient, entryRoot: Boolean(entry?.root) };
+  const mcpIssues = [];
+  const planOptions = { ambient: nativeAmbient, ...(inspecting && { checkNativeMcp: (id, command) => {
+    if (!hasExecutable(command, ambient, context.workspace)) mcpIssues.push(`MCP ${id}: command is unavailable.`);
+  } }) };
   const plan = nativeAdapter ? prepareNativeSession(policy, device, context, target.installRoot ? callerEnv : nativeAmbient)
     : prepare(policy, device, context, { ...planOptions, inspectNativeSources: !nativeLaunch && action !== 'run' });
+  plan.view.issues.push(...entryIssues, ...mcpIssues, ...[target.issue].filter(Boolean));
   if (nativeAdapter && inspecting) {
     const { view } = plan;
     if (action === 'doctor') {
-      const { version, compatible } = probeNativeSession(target, device, context.engine, ambient);
-      view.installed = { version, compatible };
+      try {
+        const { version, compatible } = probeNativeSession(target, context.engine, ambient);
+        view.installed = { version, compatible };
+        if (!compatible) view.issues.push(`Installed ${context.engine} ${version} is outside the verified range.`);
+      } catch (error) {
+        view.issues.push(error.message);
+      }
     }
     output({ ...view, pollution: contamination(opts.engine, context.workspace, nativeAmbient), ...variableView });
     return view.issues.length ? 2 : undefined;
@@ -142,13 +153,16 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
   if (action === 'doctor') {
     const info = engineView(doctor(policy, device, context, { ...planOptions, ambient, plan, entry }), opts.engine, variableView);
     output(info);
-    return info.issues.length || info.launchBlocked ? 2 : undefined;
+    return info.issues.length ? 2 : undefined;
   }
   const store = ['apply', 'diff'].includes(action) ? new SessionStore() : null;
   if (action === 'apply') return output(store.apply(plan, { expect: opts.expect }));
   if (action === 'diff') output(compare(opts.against ? store.verify(opts.against) : null, plan.view));
-  else output(engineView(plan.view, opts.engine, variableView));
-  return plan.view.issues.length ? 2 : undefined;
+  else {
+    const info = engineView(plan.view, opts.engine, variableView);
+    output(info);
+    return info.issues.length ? 2 : undefined;
+  }
 }
 
 export const runPlan = action => (invocation, io) => {
