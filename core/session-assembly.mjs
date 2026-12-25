@@ -155,7 +155,6 @@ const outcome = (fn, keys) => {
 export function prepareNativeSession(policy, device, context, ambient = process.env) {
   const { engine, workspace } = context;
   const verifiedVersions = nativeEngines[engine].versions;
-  requireThat(policy.version === 2, 'The Pi and Claude env entry requires ACM config version = 2.', 'ASSEMBLY_CONFIG');
   const { assembly } = resolveSelection(policy, device, context);
   const { root, home } = nativeRoot(engine, ambient);
   const assets = assemblyAssets(device);

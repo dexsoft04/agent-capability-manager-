@@ -165,7 +165,7 @@ function checkEngine(name, requestedEngine, policyPath, ambient) {
   const target = engine === 'pi' ? managedPiDevice(device, ambient) : { device };
   const spec = executable(target.device, engine, ambient, { nativeCodex: process.platform === 'win32' && engine === 'codex' });
   requireExecutableOutsideWorkspace(device, spec.file, ...spec.prefix, ...(spec.sources ?? []));
-  if (engine !== 'codex' && policy.version === 2 && process.platform === 'linux') {
+  if (engine !== 'codex' && process.platform === 'linux') {
     const callerEnv = target.installRoot ? { ...ambient, PI_MANAGED_INSTALL_ROOT: target.installRoot } : ambient;
     return { issues: prepareNativeSession(policy, device, context, callerEnv).view.issues };
   }

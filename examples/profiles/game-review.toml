@@ -1,0 +1,7 @@
+description = "Review game test evidence"
+
+[skills]
+explicit = ["fixture-game-check"]
+
+[instructions]
+file = "review-guidance.md"

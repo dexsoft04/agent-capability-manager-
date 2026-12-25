@@ -81,7 +81,7 @@ export async function run(policy, device, context, { expect, auth = false, nativ
   requireThat(engine !== 'dsh' || prompt !== undefined, 'dsh 首期仅支持 headless，请在 -- 后提供单个 prompt', 'PROMPT_REQUIRED');
   engineArgs('', engine, plan.view.items, prompt);
   const spec = entry ?? executable(device, engine, ambient, { nativeCodex: process.platform === 'win32' && engine === 'codex' });
-  if (agentArgv === undefined || policy.version !== 2) {
+  if (agentArgv === undefined) {
     requireExecutableOutsideWorkspace(device, spec.file, ...spec.prefix, ...(spec.sources ?? []));
   }
   const verifiedPlan = prepare(policy, device, context, prepareOptions);

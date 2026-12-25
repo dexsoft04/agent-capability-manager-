@@ -81,9 +81,7 @@ test('public help and read-only JSON modes work through the CLI with a zero-conf
   assert.ok(dotenv.parameters[0].repeatable);
   assert.equal(dotenv.exitCodes[0].code, 2);
   assert.equal(root.parameters.find(({ name }) => name === '--env').repeatable, true);
-  assert.deepEqual(root.parameters.find(({ name }) => name === '--env').aliases, [
-    { name: '--acm-profile', deprecated: true }, { name: '--profile', deprecated: true },
-  ]);
+  assert.deepEqual(root.parameters.find(({ name }) => name === '--env').aliases, []);
   assert.deepEqual(root.exitCodes.map(({ code }) => code), [0, 2, 2, 2, 126, 127, null]);
   assert.deepEqual(readJson(['list', '--json']), { profiles: [], envs: [] });
   assert.equal(readJson(['preview', '--json']).executionAllowed, false);
@@ -119,7 +117,9 @@ test('public help and read-only JSON modes work through the CLI with a zero-conf
   assert.match(invoke('check', 'example').stdout, /missing-skill/);
   const selected = readJson(['preview', '--env', 'example', '--json']);
   assert.equal(selected.context.env, 'example');
-  assert.deepEqual(readJson(['preview', '--acm-profile', 'example', '--json']), selected);
+  for (const option of ['--acm-profile', '--profile', '--project', '--role']) {
+    error(['preview', '--json', option, 'example'], 'USAGE');
+  }
   assert.equal(readJson(['desc', 'example', '--json']).name, 'example');
   for (const [args, pattern] of [[['desc', 'example'], /^Env example/], [['registry'], /^Envs 1/]]) {
     const { stdout } = invoke(...args);

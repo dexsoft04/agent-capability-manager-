@@ -17,9 +17,8 @@ film = ["/private/tmp/acm-fixture-mac/film"]
 
 [orca.example-workspace-id]
 workspace = "/private/tmp/acm-fixture-mac/demogame"
-project = "demogame"
+acmProfile = "game-review"
 engines = ["codex", "pi"]
-role = "reviewer"
 
 [aliases]
 demogame-main = "/private/tmp/acm-fixture-mac/demogame"

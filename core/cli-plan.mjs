@@ -6,7 +6,6 @@ import { compare, doctor, prepare, requireTrustedConfiguration, withWorkspaceTru
 import { run } from './run.mjs';
 import { managedPiDevice, prepareNativeSession, probeNativeSession } from './session-assembly.mjs';
 import { SessionStore } from './store.mjs';
-import { assembleCodex } from './codex-assembly.mjs';
 import { hasAssemblyRequests, mergeAssemblyLayers, selectedEnvLayers } from './assembly.mjs';
 import { applyLaunchKeys, launchDeclarations, launchKeyHelper, launchVariableView, managedLaunchVariables,
   overlayLaunchVariables, programEntry, readLaunchDevice, readLaunchPolicy } from './program-launch.mjs';
@@ -20,7 +19,7 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
   program, entry: parsedEntry }, io) {
   const inspecting = ['preview', 'doctor'].includes(action);
   const nativeLaunch = agentArgv !== undefined;
-  const useProjectEnv = nativeLaunch || (inspecting && !opts.project);
+  const useProjectEnv = nativeLaunch || inspecting;
   const requestedEnvs = typeof opts.env === 'string' ? [opts.env] : opts.env;
   const projectEnv = useProjectEnv ? projectLaunchSelection(requestedEnvs) : undefined;
   const names = projectEnv?.names ?? (Array.isArray(opts.env) ? opts.env : opts.env === undefined ? [] : [opts.env]);
@@ -42,8 +41,8 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
   const loadOptions = { devicePath, explicitPolicy: Boolean(opts.policy), allProfiles: action === 'registry' };
   const { policy, profileFiles, resolvedPolicy, commonPresent, commonDescription, profileDescriptions } = readLaunchPolicy(names, policyPath, loadOptions);
   const conflicts = action === 'preview' ? [] : undefined;
-  const layers = policy.version === 2 ? selectedEnvLayers(policy, names) : [];
-  const assembly = layers.length ? mergeAssemblyLayers(layers, conflicts) : undefined;
+  const layers = selectedEnvLayers(policy, names);
+  const assembly = mergeAssemblyLayers(layers, conflicts);
   const output = opts.json ? data => outputJson(data, io.redact) : (report, device) => {
     if (action === 'registry') return printRegistry(report, launchVariables, io.redact);
     if (!['preview', 'doctor', 'resolve'].includes(action)) return printOperation(action, report, io.redact);
@@ -67,18 +66,18 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
   };
   const deviceInput = opts.device ? readLaunchDevice(devicePath, 'DEVICE_REQUIRED') : undefined;
   const sessionEngine = ['pi', 'claude'].includes(opts.engine);
-  const nativeAdapter = sessionEngine && !opts.project && !opts.simulate &&
-    (inspecting || nativeLaunch && !opts.native && !opts.auth) && policy.version === 2;
-  const explicitPlan = opts.policy || opts.device || opts.project || opts.workspace || opts.role || opts.expect ||
-    opts.auth || opts.native || opts['allow-limited'] || opts.codexProfile;
-  const directEngine = opts.engine && opts.engine !== 'dsh' && policy.version === 2 &&
+  const nativeAdapter = sessionEngine && !opts.simulate &&
+    (inspecting || nativeLaunch && !opts.native && !opts.auth);
+  const explicitPlan = opts.policy || opts.device || opts.workspace || opts.expect ||
+    opts.auth || opts.native || opts['allow-limited'];
+  const directEngine = opts.engine && opts.engine !== 'dsh' &&
     !hasAssemblyRequests(assembly) && !explicitPlan && (nativeLaunch || action === 'preview');
   const readDevice = () => hasDevice ? readLaunchDevice(devicePath, 'DEVICE_REQUIRED') : undefined;
   const declaredDevice = directEngine && (commonPresent || profile !== undefined) ? readDevice() : undefined;
   const configured = declaredDevice?.engines?.[opts.engine]?.executable;
   const direct = !opts.engine && nativeLaunch || directEngine &&
     (entry || !configured || sessionEngine && process.platform !== 'linux');
-  const dshPreview = opts.engine === 'dsh' && previewArgv !== undefined && !opts.project && !opts.simulate;
+  const dshPreview = opts.engine === 'dsh' && previewArgv !== undefined && !opts.simulate;
   if (direct || dshPreview) {
     const helper = launchKeyHelper(variables, policyPath, devicePath);
     if (nativeLaunch) {
@@ -98,22 +97,18 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
     const envs = Object.keys(policy.acmProfiles ?? {});
     output({ registry: policy.registry ?? {}, hooks: policy.hooks ?? {}, tools: policy.tools ?? {}, instructions: policy.instructions ?? {},
       projects: Object.keys(policy.projects ?? {}), roles: policy.roles ?? [],
-      ...(policy.version === 2 ? { version: 2, assembly: resolveSelection(policy, undefined, {}).assembly } : {}),
-      ...(policy.codexContracts ? { codexContracts: Object.keys(policy.codexContracts) } : {}), envs, acmProfiles: envs });
+      version: 2, assembly: resolveSelection(policy, undefined, {}).assembly, envs, acmProfiles: envs });
     return;
   }
-  requireThat(!opts.project || !names.length, '--project 和 --env 不能并用', 'ACM_PROFILE');
   if (opts.expect) requireThat(/^[a-f0-9]{64}$/.test(opts.expect), '--expect 需要预览中的 64 位 SHA-256');
-  const staticOnly = opts.simulate || (['resolve', 'preview'].includes(action) && (!opts.engine || !hasDevice && policy.version !== 2));
+  const staticOnly = opts.simulate || (['resolve', 'preview'].includes(action) && !opts.engine);
   requireThat(staticOnly || !opts.alias, '--alias 仅用于静态模拟；本机真实工作区按规范路径匹配');
-  requireThat(!opts.codexProfile || (opts.engine === 'codex' && !staticOnly), '引擎 profile 仅用于本机 Codex，不参与静态预览');
-  const context = { project: opts.project, acmProfile: profile, ...(names.length > 1 && { acmEnvs: names }), engine: opts.engine, role: opts.role,
-    workspace: path.resolve(opts.workspace ?? process.cwd()), codexProfile: opts.codexProfile,
+  const context = { acmProfile: profile, ...(names.length > 1 && { acmEnvs: names }), engine: opts.engine,
+    workspace: path.resolve(opts.workspace ?? process.cwd()),
     ...(entry?.profile && { entryProfile: entry.profile }) };
   if (staticOnly) {
     const device = opts.device ? deviceInput : undefined;
     const selection = resolveSelection(policy, device, { ...context, alias: opts.alias ?? null });
-    if (selection.codex) selection.codexAssembly = assembleCodex(selection.codex).summary;
     let previewDevice = device;
     if (action === 'preview' && !opts.json && assembly && hasDevice && !previewDevice) {
       try { previewDevice = readLaunchDevice(devicePath, 'DEVICE_REQUIRED'); }
@@ -124,10 +119,10 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
       ...variableView, simulation: true, authorization: 'not-checked', executionAllowed: false }, previewDevice);
     return selection.issues.length ? 2 : undefined;
   }
-  requireThat(opts.engine && (hasDevice || policy.version === 2), '装配/运行需要 --engine 和可信设备 TOML', 'DEVICE_REQUIRED');
-  const trustDevice = input => policy.version === 2 ? withWorkspaceTrust(input, context) : input;
+  requireThat(opts.engine, '装配/运行需要 --engine 和可信设备 TOML', 'DEVICE_REQUIRED');
   const localDevice = deviceInput ?? declaredDevice ?? readDevice();
-  const device = trustDevice(validateDevice(localDevice ?? { version: 1, platform: process.platform }, policy, { platform: process.platform }));
+  const device = withWorkspaceTrust(validateDevice(localDevice ?? { version: 1, platform: process.platform }, policy,
+    { platform: process.platform }), context);
   const configRoot = path.dirname(resolvedPolicy);
   const configurationSources = [...(commonPresent ? [policyPath] : []), ...(localDevice ? [devicePath] : []), ...profileFiles];
   requireTrustedConfiguration(device, ...configurationSources);
@@ -163,7 +158,7 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
       if (entry) requireThat(JSON.stringify(resolveEntry(ambient)) === JSON.stringify(entry),
         'The native wrapper changed before launch.', 'CONFIG_DRIFT');
     };
-    if (nativeAdapter) requireThat(!opts.workspace && !opts.role && !opts.expect && !opts['allow-limited'],
+    if (nativeAdapter) requireThat(!opts.workspace && !opts.expect && !opts['allow-limited'],
       'The native Pi and Claude entry uses the current directory and accepts --env.', 'LAUNCH_SYNTAX');
     return [policy, device, context, { auth: opts.auth, native: opts.native, expect: opts.expect, allowLimited: opts['allow-limited'],
       prompt, agentArgv, plan, configRoot, configurationSources, checkConfiguration, ambient, nativeAmbient, entry, launchEnvironment, beforeLaunch,

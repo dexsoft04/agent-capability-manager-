@@ -32,55 +32,14 @@ export function canonicalDirectory(p, where) {
     throw new AcmError('PATH', `${where} 不存在或不可读`);
   }
 }
-export function bindWorkspace(device, project, workspace) {
+export function workspaceForSelection(device, { workspace }) {
   requireThat(device.platform === process.platform, '不能在非本机平台使用设备配置', 'PLATFORM');
-  const cwd = canonicalDirectory(workspace, '工作区');
-  const matched = (device.workspaces?.[project] ?? []).some((entry) => {
-    try { return path.relative(canonicalDirectory(entry, '已登记工作区'), cwd) === ''; } catch { return false; }
-  });
-  requireThat(matched, '工作区的真实路径未在所选项目登记（不接受父子路径推断）', 'WORKSPACE_MISMATCH');
-  // The same canonical directory must not be assigned to two different project policies.
-  for (const [other, entries] of Object.entries(device.workspaces ?? {})) {
-    if (other === project) continue;
-    for (const entry of entries) {
-      let resolved;
-      try { resolved = canonicalDirectory(entry, '已登记工作区'); } catch { continue; }
-      requireThat(path.relative(resolved, cwd) !== '', '同一工作区对应多个项目策略', 'WORKSPACE_AMBIGUOUS');
-    }
-  }
-  return cwd;
-}
-
-export function workspaceForSelection(device, { project, acmProfile, workspace }, policy) {
-  if (acmProfile === undefined && project !== undefined) return bindWorkspace(device, project, workspace);
-  requireThat(device.platform === process.platform, '不能在非本机平台使用设备配置', 'PLATFORM');
-  const cwd = canonicalDirectory(workspace, '工作区');
-  const audit = own(policy, 'codexContracts');
-  if (policy?.version === 2 || device[workspaceTrustRoot] && !audit) return cwd;
-  const exact = (candidate) => {
-    try { return path.relative(canonicalDirectory(candidate, '已登记工作区'), cwd) === ''; } catch { return false; }
-  };
-  if (acmProfile !== undefined && (audit || own(device.acmProfiles, acmProfile))) {
-    requireThat(device.acmProfiles?.[acmProfile]?.some(exact), '当前工作区未获准启动此 ACM env', 'ACM_PROFILE_WORKSPACE');
-  } else {
-    requireThat(device.allowedWorkspaces?.some(exact), '当前工作区未获准启动普通共享基线或 Profile', 'WORKSPACE_MISMATCH');
-  }
-  if (audit) {
-    const auditProject = policy.acmProfiles?.[acmProfile]?.project;
-    requireThat(own(policy.projects, auditProject), '迁移 Profile 必须指向已登记的审计项目', 'ACM_PROFILE_WORKSPACE');
-    return bindWorkspace(device, auditProject, cwd);
-  }
-  requireThat(!inProjects(projectBoundaries({ workspaces: device.workspaces }), cwd),
-    '工作区位于项目专属策略范围，不能使用无项目的设备授权取代', 'WORKSPACE_MISMATCH');
-  return cwd;
+  return canonicalDirectory(workspace, '工作区');
 }
 
 export function availableAcmProfiles(policy, device, workspace) {
-  return Object.entries(policy.acmProfiles ?? {}).flatMap(([id, profile]) => {
-    try { workspaceForSelection(device, { acmProfile: id, workspace }, policy); } catch { return []; }
-    const roles = profile.roles ?? (policy.roles?.length ? ['default', ...policy.roles] : []);
-    return [{ id, roles, ...(roles.length ? { defaultRole: profile.defaultRole ?? 'default' } : {}) }];
-  });
+  try { workspaceForSelection(device, { workspace }); } catch { return []; }
+  return Object.keys(policy.acmProfiles ?? {}).map(id => ({ id, roles: [] }));
 }
 
 function readAsset(base, relative) {
@@ -173,17 +132,6 @@ function filesFor(policy, device, selection, native) {
     } catch (error) { issues.push(`${item.id}：${error instanceof AcmError ? error.message : '资产文件缺失、非 UTF-8 或不可读'}`); }
   }
   return { contents, roots: [...roots], issues };
-}
-
-function workspaceAlias(device, cwd) {
-  const matches = [];
-  for (const [id, p] of Object.entries(device.aliases ?? {})) {
-    let local;
-    try { local = canonicalDirectory(p, '工作区别名'); } catch { continue; }
-    if (path.relative(local, cwd) === '') matches.push(id);
-  }
-  requireThat(matches.length < 2, '工作区有多个别名，无法确定指令选择', 'WORKSPACE_AMBIGUOUS');
-  return matches[0] ?? null;
 }
 
 // Include the enclosing Git checkout for registered subdirectories/worktrees. No Git commands
@@ -547,12 +495,9 @@ export function prepare(policy, device, context, { ambient, home, configRoot, co
   resolveSelection(policy, device, { ...context, alias: null, platform: process.platform });
   requireThat(context.engine, '装配需要明确 --engine', 'ENGINE_REQUIRED');
   const workspace = workspaceForSelection(device, context, policy);
-  const alias = policy.version === 2 || device[workspaceTrustRoot] && context.project === undefined && !own(policy, 'codexContracts')
-    ? null : workspaceAlias(device, workspace);
-  const selection = resolveSelection(policy, device, { ...context, alias, platform: process.platform });
-  const binding = device.native?.[selection.context.project]?.[context.engine];
+  const selection = resolveSelection(policy, device, { ...context, alias: null, platform: process.platform });
   const isCodex = context.engine === 'codex';
-  const preserving = isCodex || Boolean(binding);
+  const preserving = isCodex;
   const projectRoots = projectBoundaries(device);
   const projectOwns = (file) => inProjects(projectRoots, file);
   const skillRows = skillPaths(selection.skillConfig, device, projectOwns, context.engine, selection.items, context.acmProfile, configRoot);
@@ -597,7 +542,7 @@ export function prepare(policy, device, context, { ambient, home, configRoot, co
     trust: file => requireTrustedPath(device, false, [file], nativeStateRoot),
     trustDirectory: dir => requireTrustedPath(device, true, [dir], nativeStateRoot),
     trustExecutable: file => requireExecutableOutsideWorkspace(device, file, fs.realpathSync(file)) } : undefined;
-  const native = preserving ? nativePlan(context.engine, binding, workspace, selection.items, sourceOf,
+  const native = preserving ? nativePlan(context.engine, undefined, workspace, selection.items, sourceOf,
     instruction.target && instruction.target !== instructionPreview, ambient, home, projectOwns, context.codexProfile ?? context.entryProfile, selection.codexContract, contractSourceOf, skillRows,
     assemblyOptions, Boolean(context.entryProfile), entryRoot) : null;
   const pollution = inspectNativeSources ? contamination(context.engine, workspace, ambient, home) : [];
@@ -641,8 +586,8 @@ export function prepare(policy, device, context, { ambient, home, configRoot, co
     limitations: [...limitations, ...instruction.limitations], version, explicit };
   // Digest binds generated bytes and effective selections. Native discovery notes are advisory.
   const digest = hash(JSON.stringify({ context: selection.context, workspace, items: selection.items, hooks, tools: selection.tools, skillConfig: selection.skillConfig, instructions, files, version, native: snapshot.native, codexContract: selection.codexContract, codex: selection.codex, assembly: selection.assembly,
-    launch: policy.version === 2 ? mergeLaunchVariableLayers(selectedEnvLayers(policy,
-      context.acmEnvs ?? (context.acmProfile === undefined ? [] : [context.acmProfile]))) : undefined }));
+    launch: mergeLaunchVariableLayers(selectedEnvLayers(policy,
+      context.acmEnvs ?? (context.acmProfile === undefined ? [] : [context.acmProfile]))) }));
   // Windows keeps TEMP below USERPROFILE. Protect all actual sources and the native state root.
   const nativeRoots = !native?.envOverrides ? [] : process.platform === 'win32'
     ? [native.view.root, path.join(native.home, '.agents'), path.join(os.userInfo().homedir, '.agents'), ...Object.values(device.roots ?? {})]

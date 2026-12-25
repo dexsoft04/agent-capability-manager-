@@ -83,7 +83,7 @@ function codexConfig(file, contract) {
     encoding: 'utf8', timeout: 1500, maxBuffer: 512 * 1024 });
   stop(result.status === 0, 'Codex 配置仅支持可验证的 TOML 技能路径/状态（需要 Python 3.11+）');
   const parsed = JSON.parse(result.stdout);
-  requireThat(!parsed.legacyProfiles, 'Codex 默认配置仍含旧 profile/profiles 选择。先逐项迁移规则并确认普通入口，不会自动去掉旧选择；见 docs/platform-migration.md', 'CODEX_MIGRATION');
+  requireThat(!parsed.legacyProfiles, 'Codex 默认配置仍含旧 profile/profiles 选择。先逐项迁移规则并确认普通入口，不会自动去掉旧选择；见 docs/configuration.md', 'CODEX_MIGRATION');
   if (windows) for (const row of parsed.skills) row.path = row.path.replaceAll('/', path.sep);
   stop(parsed.skills.every((row) => absolute(row.path) && path.basename(row.path) === 'SKILL.md') &&
     new Set(parsed.skills.map((row) => windows ? row.path.toLowerCase() : row.path)).size === parsed.skills.length, 'Codex 技能状态含不明确或重复路径');

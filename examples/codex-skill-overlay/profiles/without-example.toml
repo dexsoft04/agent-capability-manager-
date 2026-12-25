@@ -1,8 +1,3 @@
-# An explicit delta for this example; unlisted paths inherit the shared config.
-version = 1
-project = "backend"
-roles = ["default"]
-
-[[skills.config]]
-path = "@library/fixture-repo-review/SKILL.md"
-enabled = false
+# Override this one Skill. Other IDs are inherited from config.toml.
+[skills]
+disabled = ["fixture-repo-review"]

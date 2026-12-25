@@ -117,12 +117,12 @@ test('stage a sanitized export, rehearse six native-argument selections and rest
   const args = ['--policy', baseline, '--device', device];
   const options = { cwd: workspace, env, encoding: 'utf8', timeout: 8000 };
   const acm = (...argv) => spawnSync(process.execPath, [entry('bin/acm.mjs'), ...argv], options);
-  const review = acm('preview', '--json', ...args, '--engine', 'codex', '--acm-profile', 'demodev');
+  const review = acm('preview', '--json', ...args, '--engine', 'codex', '--env', 'demodev');
   assert.equal(review.status, 2);
   assert.deepEqual(JSON.parse(review.stdout).native.selection.hooks.nativeReview,
     [{ event: 'SessionStart', group: 0, index: 0, status: 'native-review-required' }]);
   assert.doesNotMatch(review.stdout, /audit\.py|trusted_hash/);
-  const rejectRun = acm(...args, '--profile', 'demodev', '--', 'codex');
+  const rejectRun = acm(...args, '--env', 'demodev', '--', 'codex');
   assert.equal(rejectRun.status, 2);
   assert.equal(rejectRun.stdout, '');
 
@@ -133,7 +133,7 @@ test('stage a sanitized export, rehearse six native-argument selections and rest
   put('native/config.toml', after);
   const launch = id => new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [entry('bin/acm.mjs'), ...args,
-      ...(id ? ['--profile', id] : []), '--', 'codex', '-p', 'business'], options);
+      ...(id ? ['--env', id] : []), '--', 'codex', '-p', 'business'], options);
     let stdout = '', stderr = '';
     child.stdout.on('data', data => { stdout += data; });
     child.stderr.on('data', data => { stderr += data; });
@@ -152,7 +152,7 @@ test('stage a sanitized export, rehearse six native-argument selections and rest
     assert.equal(observed.root, abs('native'));
     assert.equal(observed.home, home);
   }
-  assert.equal(acm(...args, '--profile', 'demonotes', '--', 'codex', 'fixture-engine-failure').status, 7);
+  assert.equal(acm(...args, '--env', 'demonotes', '--', 'codex', 'fixture-engine-failure').status, 7);
   const bare = ok(spawnSync(process.execPath, [stub, '-p', 'business'], options));
   assert.equal(bare.native, after);
   assert.deepEqual(bare.argv, ['-p', 'business']);

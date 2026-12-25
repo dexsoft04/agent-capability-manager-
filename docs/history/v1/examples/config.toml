@@ -1,0 +1,179 @@
+version = 1
+roles = ["developer", "reviewer"]
+
+[registry]
+
+[registry.fixture-repo-review]
+description = "Review repository conventions before changing files."
+
+[registry.fixture-repo-review.source]
+kind = "personal"
+root = "assets"
+path = "Skills/personal/fixture-repo-review"
+
+[registry.fixture-game-check]
+description = "Review recorded gameplay tests and collect reproducible evidence."
+files = ["references/checklist.md"]
+projects = ["demogame"]
+requires = ["fixture-repo-review"]
+
+[registry.fixture-game-check.source]
+kind = "personal"
+root = "assets"
+path = "Skills/personal/fixture-game-check"
+
+[registry.fixture-notes-review]
+description = "Review local demonotes structure and links before making edits."
+projects = ["demonotes"]
+
+[registry.fixture-notes-review.source]
+kind = "legacy"
+root = "assets"
+path = "Skills/active/fixture-notes-review"
+
+[registry.fixture-media-index]
+description = "Index locally owned film notes without contacting external sources."
+projects = ["film"]
+platforms = ["linux", "darwin"]
+
+[registry.fixture-media-index.source]
+kind = "third-party"
+root = "assets"
+path = "Skills/third-party/fixture-media-index"
+
+[defaults]
+fixture-repo-review = "universal"
+
+[platforms]
+
+[platforms.win32]
+fixture-notes-review = "explicit"
+
+[projects]
+
+[projects.demogame]
+fixture-game-check = "explicit"
+
+[projects.demonotes]
+fixture-notes-review = "explicit"
+
+[projects.film]
+fixture-media-index = "explicit"
+
+[instructions]
+
+[instructions.baseline]
+
+[instructions.baseline.source]
+kind = "personal"
+root = "assets"
+path = "Instructions/personal/baseline/AGENTS.md"
+
+[instructions.platform]
+
+[instructions.platform.source]
+kind = "personal"
+root = "assets"
+path = "Instructions/personal/platform/AGENTS.md"
+
+[instructions.platform.when]
+platform = "linux"
+
+[instructions.project]
+
+[instructions.project.source]
+kind = "personal"
+root = "assets"
+path = "Instructions/personal/project/AGENTS.md"
+
+[instructions.project.when]
+project = "demogame"
+
+[instructions.workspace]
+
+[instructions.workspace.source]
+kind = "personal"
+root = "assets"
+path = "Instructions/personal/workspace/AGENTS.md"
+
+[instructions.workspace.when]
+workspace = "demogame-main"
+
+[instructions.developer]
+slot = "task-role"
+
+[instructions.developer.source]
+kind = "personal"
+root = "assets"
+path = "Instructions/personal/developer/AGENTS.md"
+
+[instructions.developer.when]
+role = "developer"
+
+[instructions.reviewer]
+slot = "task-role"
+
+[instructions.reviewer.source]
+kind = "personal"
+root = "assets"
+path = "Instructions/personal/reviewer/AGENTS.md"
+
+[instructions.reviewer.when]
+role = "reviewer"
+
+[instructions.engine]
+
+[instructions.engine.source]
+kind = "personal"
+root = "assets"
+path = "Instructions/personal/engine/AGENTS.md"
+
+[instructions.engine.when]
+engine = "pi"
+
+[instructions.device]
+
+[instructions.device.source]
+kind = "personal"
+root = "assets"
+path = "Instructions/personal/device/AGENTS.md"
+
+[instructions.device.when]
+device = "demo"
+
+[hooks]
+
+[hooks.launch-review]
+version = "1.0.0"
+surface = "orca"
+event = "agent.launch.before"
+scope = "workspace"
+order = 10
+profiles = [{ project = "demogame" }]
+approval = "manual"
+timeoutMs = 1200
+onFailure = "pass"
+required = false
+
+[hooks.launch-review.source]
+kind = "personal"
+root = "assets"
+path = "Hooks/personal/launch-review"
+
+[hooks.commit-reminder]
+version = "1.0.0"
+surface = "git"
+event = "pre-commit"
+scope = "repository"
+order = 20
+profiles = [{ project = "demonotes" }]
+dependencies = ["external-linter"]
+approval = "manual"
+timeoutMs = 5000
+onFailure = "pass"
+required = false
+
+[hooks.commit-reminder.source]
+kind = "third-party"
+root = "assets"
+path = "Hooks/third-party/commit-reminder"

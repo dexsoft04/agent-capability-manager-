@@ -182,13 +182,13 @@ acm preview
 "$HOME/.local/bin/acm" preview
 ```
 
-工具安装与设备授权分开。默认设备文件为 `~/.config/acm/device.toml`。在已经获准的项目目录运行 `acm doctor --engine codex --workspace "$(pwd -P)"`，检查 `issues`。命名 Profile 要有本机对应授权，例如 `acm doctor --engine codex --acm-profile demodev`。`native.status = candidate` 表示适配器已核对原生配置。包含未验证会话投影的请求仍会在启动前拒绝。裸 `codex` 仍是原生入口。
+工具安装与设备授权分开。默认设备文件为 `~/.config/acm/device.toml`。在已经获准的项目目录运行 `acm doctor --engine codex --workspace "$(pwd -P)"`，检查 `issues`。命名 env 可用 `acm doctor --engine codex --env demodev`。`native.status = candidate` 表示适配器已核对原生配置。包含未验证会话投影的请求仍会在启动前拒绝。裸 `codex` 仍是原生入口。
 
 需要撤回资产升级时，使用更新输出的 `backup` 和 `previous` 执行下文的[更新与恢复](#更新与恢复)。回退后的首次更新再次显式传入知识库的 `--source "$src"`。
 
 #### Windows PowerShell 示例
 
-先核对目标设备上的 Python 3.11+、Node.js 22+ 和原生 codex.exe。ACM 优先使用设备指定的引擎或 PATH 中的可执行文件，也支持用户级 npm 的标准 x64 安装布局。引擎启动直接传递参数，无须启动 codex.cmd。使用 `acm doctor --engine codex --workspace <已授权目录>` 检查版本与来源，命名层另加 `--acm-profile NAME`。Windows 的用户 Skill 目录按登录账户发现，独立测试必须避开真实用户目录中的配置层。原生 Hook 审批仍由 Codex 完成。
+先核对目标设备上的 Python 3.11+、Node.js 22+ 和原生 codex.exe。ACM 优先使用设备指定的引擎或 PATH 中的可执行文件，也支持用户级 npm 的标准 x64 安装布局。引擎启动直接传递参数，无须启动 codex.cmd。使用 `acm doctor --engine codex --workspace <已授权目录>` 检查版本与来源，命名层另加 `--env NAME`。Windows 的用户 Skill 目录按登录账户发现，独立测试必须避开真实用户目录中的配置层。原生 Hook 审批仍由 Codex 完成。
 
 ```powershell
 node .\bin\acm.mjs install --source "$HOME\note-gen\07_AI-Assets" --dry-run
@@ -208,7 +208,7 @@ node .\bin\acm.mjs install --source "$HOME\note-gen\07_AI-Assets"
 acm update --dry-run
 acm update
 acm preview
-acm preview --acm-profile demogame
+acm preview --env demogame
 ```
 
 更新默认复用首次安装或上次显式提供的本地目录。换路径时加 `--source`。旧版来源记录为文件或网址时，首次更新须显式指定本地目录。可用 `--expect` 固定本次预览返回的 `sha256`，该摘要对应受管相对路径、文件内容和链接目标，不含设备生成的绑定。更新前检查来源和权限，避免与运行中会话或并发启动交叠。
@@ -217,7 +217,7 @@ acm preview --acm-profile demogame
 
 ## 独立终端
 
-标准入口是 `acm [--profile NAME] -- AGENT [原生参数...]`。例如 `acm -- codex`、`acm --profile foo -- codex -p dev`。Codex 使用[调用者原生根](native-pilot.md)，不传 `--native`；Pi 的保留式试点仍需显式 `--native`。
+标准入口是 `acm [--env NAME] -- AGENT [原生参数...]`。例如 `acm -- codex`、`acm --env foo -- codex -p dev`。Codex 与 Pi 使用各自的原生状态根。
 
 1. 安装资产并核对默认入口。已有命令或目录冲突时安装失败，保留原入口。
 2. 按[配置查找顺序](configuration.md#查找与设备信任)准备共享 TOML 和外置设备授权。共享启动使用 `allowedWorkspaces`，v2 命名启动还需以设备 `[acmProfiles]` 为该名称明确授权真实目录。先审看 `preview --engine codex`，可用 `acm --expect <digest> -- codex` 或 `apply --engine codex --expect <digest>` 在装配时复核。
@@ -238,7 +238,7 @@ acm preview --acm-profile demogame
 
 ## 本机终端与 Orca 切换
 
-CLI `preview --acm-profile NAME --engine codex --workspace DIR` 和 Orca 面板使用同一 TOML 解析和当前目录授权。面板明确提供工作区映射、共享配置和指定名称三种选择。选共享时不读取映射的命名层，自动接入继续使用工作区映射。旧项目策略仍可在面板选择。原生 `-p` 可独立选择。生成命令保留同一次预览的授权和摘要要求。设置路径留空时 CLI 与 Orca 按各自调用者环境寻找共享和外置设备文件。
+CLI `preview --env NAME --engine codex --workspace DIR` 和 Orca 面板使用同一 TOML 解析和当前目录授权。面板明确提供工作区映射、共享配置和指定名称三种选择。选共享时不读取映射的命名层，自动接入继续使用工作区映射。原生 `-p` 可独立选择。生成命令保留同一次预览的授权和摘要要求。设置路径留空时 CLI 与 Orca 按各自调用者环境寻找共享和外置设备文件。
 
 ## 回滚与故障
 

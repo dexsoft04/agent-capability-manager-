@@ -31,12 +31,10 @@ function orcaBinding(device, workspaceId) {
   const binding = device.orca[workspaceId];
   rejectLegacyBot(binding, 'Orca 工作区映射');
   requireThat(binding && typeof binding === 'object' && !Array.isArray(binding) &&
-    Object.keys(binding).every(key => ['workspace', 'project', 'acmProfile', 'engines', 'role'].includes(key)) &&
-    isLocalPath(binding.workspace, process.platform) && !(own(binding, 'project') && own(binding, 'acmProfile')) &&
-    (!own(binding, 'project') || isId(binding.project)) && (!own(binding, 'acmProfile') || isId(binding.acmProfile)) &&
+    Object.keys(binding).every(key => ['workspace', 'acmProfile', 'engines'].includes(key)) &&
+    isLocalPath(binding.workspace, process.platform) && (!own(binding, 'acmProfile') || isId(binding.acmProfile)) &&
     Array.isArray(binding.engines) && binding.engines.length > 0 && new Set(binding.engines).size === binding.engines.length &&
-    binding.engines.every(engine => engines.includes(engine)) &&
-    (!own(binding, 'role') || isId(binding.role)), 'Orca 工作区映射无效');
+    binding.engines.every(engine => engines.includes(engine)), 'Orca 工作区映射无效');
   return binding;
 }
 async function configuration(orca, { profile, allProfiles = false, workspaceId, engine, useMapping = true } = {}) {
@@ -55,8 +53,7 @@ async function configuration(orca, { profile, allProfiles = false, workspaceId, 
 function bindingFor({ binding, device, policy }, row, engine, kind = row.kind) {
   if (!binding?.engines.includes(engine)) return null;
   requireThat(row.kind === kind, 'Orca 工作区类型不一致');
-  const selection = { ...(binding.acmProfile ? { acmProfile: binding.acmProfile } : { project: binding.project }), engine,
-    ...(binding.role ? { role: binding.role } : {}), workspace: binding.workspace };
+  const selection = { acmProfile: binding.acmProfile, engine, workspace: binding.workspace };
   if (binding.acmProfile) requireThat(own(policy.acmProfiles, binding.acmProfile), 'Orca 映射的 ACM Profile 不存在');
   const registered = workspaceForSelection(device, selection, policy);
   const actual = canonicalDirectory(row.path, 'Orca 工作区');
@@ -84,8 +81,7 @@ export function launchCommand(event, node, paths, selection, { auth = false, nat
     '附带启动环境的命令未经过兼容验证');
   const engineArgs = recognized.argv ?? (codexProfile ? ['-p', codexProfile] : []);
   const args = [node, cli, '--policy', paths.policyPath, '--device', paths.devicePath,
-    ...(selection.acmProfile ? ['--env', selection.acmProfile] : selection.project ? ['--project', selection.project] : []),
-    '--workspace', selection.workspace, ...(selection.role ? ['--role', selection.role] : []),
+    ...(selection.acmProfile ? ['--env', selection.acmProfile] : []), '--workspace', selection.workspace,
     ...(auth ? ['--auth'] : []), ...(native ? ['--native'] : []), ...(expect ? ['--expect', expect] : []), '--', selection.engine, ...engineArgs];
   requireThat(args.every((item) => typeof item === 'string' && !/[\x00-\x1f\x7f]/.test(item)), '控制字符不能出现在启动参数中');
   return `${selection.engine === 'codex' || native ? '' : 'NODE_OPTIONS= NODE_PATH= '}${args.map(quoted).join(' ')}`;
@@ -109,8 +105,6 @@ export default function activate(orca) {
       const config = await withDeadline(configuration(orca, { workspaceId: row.id, engine: event.agent }), deadline);
       const context = bindingFor(config, row, event.agent, event.workspaceKind);
       if (!context) return;
-      // The Pi pilot stays explicit-only. Codex accepts exactly the ordinary bare event.
-      if (context.engine === 'pi' && config.device.native?.[context.project]?.pi) return;
       requireThat(context.engine === 'codex' || context.engine === 'pi', '当前引擎只能在独立终端显式接受限制，不接入 Orca 启动');
       requireTrustedConfiguration(config.device, config.policyPath, config.devicePath, ...config.profileFiles);
       const [nodePath, auth] = await withDeadline(Promise.all([orca.settings.get('nodePath'), orca.settings.get('inheritAuth')]), deadline);
@@ -129,17 +123,15 @@ export default function activate(orca) {
       const registry = !input?.action || input.action === 'registry';
       const current = await orca.host.call('workspace.readContext');
       const row = current?.workspaceId ? localRow(await orca.host.call('workspace.list'), current.workspaceId) : null;
-      const intent = input?.selection ?? (input?.acmProfile ? 'profile' : input?.project ? 'project' : 'mapping');
-      requireThat(registry || (['shared', 'mapping', 'profile', 'project'].includes(intent) &&
-        (intent === 'profile' ? isId(input.acmProfile) : !input.acmProfile) &&
-        (intent === 'project' ? isId(input.project) : !input.project)), '面板选择意图与参数不一致');
+      const intent = input?.selection ?? (input?.acmProfile ? 'profile' : 'mapping');
+      requireThat(registry || (['shared', 'mapping', 'profile'].includes(intent) &&
+        (intent === 'profile' ? isId(input.acmProfile) : !input.acmProfile)), '面板选择意图与参数不一致');
       const config = await configuration(orca, { profile: !registry && intent === 'profile' ? input.acmProfile : undefined,
         allProfiles: registry, workspaceId: row?.id, engine: input?.engine, useMapping: !registry && intent === 'mapping' });
       const all = { launchEnabled,
         registry: Object.entries(config.policy.registry ?? {}).map(([id, entry]) => ({ id, description: entry.description, source: entry.source })),
         hooks: Object.entries(config.policy.hooks ?? {}).map(([id, hook]) => ({ id, surface: hook.surface, event: hook.event, required: hook.required })),
-        tools: Object.keys(config.policy.tools ?? {}), instructions: Object.keys(config.policy.instructions ?? {}), roles: config.policy.roles?.length ? [...new Set(['default', ...config.policy.roles])] : [],
-        projects: Object.keys(config.policy.projects ?? {}),
+        tools: Object.keys(config.policy.tools ?? {}), instructions: Object.keys(config.policy.instructions ?? {}), roles: [], projects: [],
         profileErrors: config.profileErrors ?? [],
       };
       if (!row) return { ...all, notice: '没有可验证的本机工作区（不读取远程路径）' };
@@ -148,10 +140,8 @@ export default function activate(orca) {
       if (!input?.action || input.action === 'registry') return { ...all, binding, acmProfiles, workspaceId: row.id };
       requireThat(['preview', 'doctor', 'diff', 'local-command'].includes(input.action) && engines.includes(input.engine), '未知面板操作');
       if (input.codexProfile) requireThat(input.engine === 'codex' && isCodexProfile(input.codexProfile), '可选 Codex 引擎配置名无效');
-      requireThat(!input.acmProfile || !input.project, 'ACM Profile 不能同时指定项目');
       const mapped = intent === 'mapping' ? bindingFor(config, row, input.engine) : null;
-      const context = { project: input.project || mapped?.project, acmProfile: input.acmProfile || mapped?.acmProfile,
-        engine: input.engine, workspace: row.path, role: input.role || mapped?.role, codexProfile: input.codexProfile || undefined };
+      const context = { acmProfile: input.acmProfile || mapped?.acmProfile, engine: input.engine, workspace: row.path };
       requireTrustedConfiguration(config.device, config.policyPath, config.devicePath, ...config.profileFiles);
       const planOptions = { configRoot: config.configRoot };
       const view = ['doctor', 'local-command'].includes(input.action) ? doctor(config.policy, config.device, context, planOptions) :
@@ -160,7 +150,8 @@ export default function activate(orca) {
       if (input.action === 'local-command' && !view.issues.length) {
         requireThat(view.native?.status === 'candidate', '仅本机原生候选可以生成显式启动命令');
         const event = { agent: context.engine, command: context.engine, env: {} };
-        localCommand = launchCommand(event, trustedNode(await orca.settings.get('nodePath')), config, context, { native: context.engine === 'pi', expect: view.digest });
+        localCommand = launchCommand(event, trustedNode(await orca.settings.get('nodePath')), config,
+          { ...context, codexProfile: input.codexProfile || undefined }, { expect: view.digest });
       }
       return { ...all, binding, acmProfiles, workspaceId: row.id, view, localCommand, diff: input.action === 'diff' ? compare(null, view) : null };
     } catch (error) { return { launchEnabled, error: error instanceof AcmError ? error.message : '无法读取本机工作区或配置' }; }

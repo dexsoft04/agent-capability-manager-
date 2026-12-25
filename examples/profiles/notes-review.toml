@@ -1,0 +1,4 @@
+description = "Review local notes and links"
+
+[skills]
+explicit = ["fixture-notes-review"]

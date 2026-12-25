@@ -61,10 +61,10 @@ test('local assets, explicit skill, native Codex and stable links across updates
   const entry = run('link-skill', '--kind', 'third-party', '--id', 'manual-example').entry;
   for (const name of [undefined, 'demo']) {
     const view = run('preview', '--json', '--device', installed.deviceFile, '--engine', 'codex', '--workspace', cwd,
-      ...(name ? ['--acm-profile', name] : []));
+      ...(name ? ['--env', name] : []));
     assert.deepEqual(view.issues, []);
     assert.equal(view.native.selection.skills[0].status, name ? 'native-skill-matched' : 'session-disabled');
-    const result = call(cli, ...(name ? ['--profile', name] : []), '--', 'codex', ...(name ? ['-p', 'local'] : []), '--version');
+    const result = call(cli, ...(name ? ['--env', name] : []), '--', 'codex', ...(name ? ['-p', 'local'] : []), '--version');
     assert.ok(verifiedVersions('codex').some(version => result === 'codex-cli ' + version), result);
   }
   write('assets/' + skill, original + 'Second edition.\n');

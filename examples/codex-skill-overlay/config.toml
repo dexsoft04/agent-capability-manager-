@@ -1,12 +1,6 @@
 # Teaching example, not used by the full-catalog parity migration.
-version = 1
-engines = ["codex"]
+version = 2
 
-[registry]
-[projects.backend]
-
-# ACM portable external path: @library selects the trusted `library` root in device.toml.
-# An absolute installed SKILL.md path is also valid. This neither installs nor enables it.
-[[skills.config]]
-path = "@library/fixture-repo-review/SKILL.md"
-enabled = true
+# Match an already-discovered native Skill by its ID. This does not install it.
+[skills]
+visible = ["fixture-repo-review"]

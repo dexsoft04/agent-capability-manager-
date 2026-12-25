@@ -1,5 +1,4 @@
 import { engines, isId, requireThat } from './config.mjs';
-import { codexProfileOption, isCodexProfile } from './adapters.mjs';
 import { skillOrigins } from './assembly-size.mjs';
 import { commands, root } from './cli-commands.mjs';
 import { findCommand } from './cli-help.mjs';
@@ -28,17 +27,10 @@ function parse(command, args, launch = false) {
       }
       break;
     }
-    const profile = codexProfileOption(token);
-    if (profile) {
-      requireThat(options.has('--profile') && !Object.hasOwn(opts, 'codexProfile'), '仅 Codex 选择命令接受一次引擎 profile 选项', 'USAGE');
-      opts.codexProfile = profile[1] ?? profile[2] ?? args.shift();
-      requireThat(isCodexProfile(opts.codexProfile), '引擎 profile 名须为安全的单段文件名，不能传路径', 'USAGE');
-      continue;
-    }
     const option = optionFor(options, token);
     const key = option?.name.slice(2);
     const multiple = key === 'env' && (launch || option.repeatable);
-    requireThat(!/^--bot(?:=|$)/.test(token), '不再接受 --bot；请审阅旧 Bot 覆盖/限制后改选 --env 或 --project。见 docs/configuration.md', 'BOT_MIGRATION');
+    requireThat(!/^--bot(?:=|$)/.test(token), '不再接受 --bot；请审阅旧 Bot 覆盖/限制后改选 --env。见 docs/configuration.md', 'BOT_MIGRATION');
     requireThat(token.startsWith('--') && option && (multiple || !Object.hasOwn(opts, key)), '不支持或重复的命令参数', 'USAGE');
     if (option.type === 'boolean') opts[key] = true;
     else {

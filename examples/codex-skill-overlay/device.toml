@@ -3,11 +3,4 @@ version = 1
 platform = "linux"
 
 [roots]
-library = "/example/trusted/Skills/personal"
-
-[workspaces]
-backend = ["/example/workspaces/backend"]
-
-[acmProfiles]
-# A copied profile is not listed here until the operator explicitly grants that workspace.
-without-example = ["/example/workspaces/backend"]
+skills-personal = "/example/trusted/Skills/personal"

@@ -9,20 +9,14 @@ const toggle = (name, description, aliases = []) =>
   parameter('--' + name, 'boolean', description, { defaultValue: false, aliases });
 const positional = (name, description, required = true) => parameter(name, 'positional', description, { required });
 
-const env = option('env', 'Select a named ACM env. Omit it to use only the common layer.',
-  { aliases: [alias('--acm-profile', true)] });
+const env = option('env', 'Select a named ACM env. Omit it to use only the common layer.');
 const projectEnv = { ...env, repeatable: true,
   description: 'Select ordered ACM envs, comma-separated or repeated. Overrides ACM_ENVS from the nearest .env or caller environment.' };
-const launchEnv = { ...projectEnv, aliases: [...env.aliases, alias('--profile', true)] };
 const launchQuiet = toggle('quiet', 'Suppress the ACM launch banner. ACM_QUIET=1 also suppresses it. ACM_BANNER=1 opts into it without a TTY.');
 const policy = option('policy', 'Select a local common TOML file.', { defaultValue: 'ACM_CONFIG_DIR/config.toml or ~/.agents/acm/config.toml' });
 const device = option('device', 'Select a local device TOML file.', { defaultValue: 'ACM_DEVICE_FILE or the resolved local device.toml' });
-const project = option('project', 'Select a legacy audit project. Mutually exclusive with --env.');
 const engine = option('engine', 'Select codex, pi, claude, or dsh.');
 const workspace = option('workspace', 'Select a workspace.', { defaultValue: 'current working directory' });
-const role = option('role', 'Select a legacy role. The configured default applies when present.');
-const codexProfile = option('profile', 'Select an independent native Codex profile for local Codex.',
-  { aliases: [alias('-p')] });
 const expect = option('expect', 'Require the previously reported 64-character SHA-256 digest.');
 const auth = toggle('auth', 'Opt into native authentication for a supported isolated engine mode.');
 const native = toggle('native', 'Opt into the bound native mode where supported.');
@@ -32,7 +26,7 @@ const source = option('source', 'Browse a local asset directory.', { defaultValu
 const requiredSource = description => option('source', description, { required: true });
 const locations = option('locations', 'Read explicit local asset locations from this TOML file.');
 const name = positional('NAME', 'Name of the ACM env.');
-const context = [policy, device, project, env, engine, workspace, role, codexProfile];
+const context = [policy, device, env, engine, workspace];
 const withEngine = context.map(item => item === engine ? { ...item, required: true } : item);
 const skill = [option('kind', 'Skill library kind (personal or third-party).', { required: true }),
   option('id', 'Skill ID to look up.', { required: true }), device];
@@ -180,9 +174,9 @@ export const root = {
   summary: 'Agent Capability Manager. Browse envs, check launch plans, or start a native program.',
   usage: ['acm', 'acm --help [--advanced] [--json]', 'acm --version', 'acm COMMAND [OPTIONS]', 'acm [--quiet] [--env NAME[,NAME...]]... -- PROGRAM [ARGUMENTS...]'],
   parameters: [helpOption, toggle('advanced', 'Show every command in the top-level text help.'),
-    toggle('version', 'Show the ACM version.'), jsonOption, launchEnv, launchQuiet, positional('PROGRAM', 'Executable or shell after --.'),
+    toggle('version', 'Show the ACM version.'), jsonOption, projectEnv, launchQuiet, positional('PROGRAM', 'Executable or shell after --.'),
     parameter('ARGUMENTS', 'variadic', 'Original program arguments, including the program’s own --help and --json.'),
-    ...[policy, device, workspace, project, role, expect, auth, native, limited].map(item => ({
+    ...[policy, device, workspace, expect, auth, native, limited].map(item => ({
       ...item, description: 'For a named agent only. ' + item.description,
     }))],
   readOnly: false,

@@ -1,6 +1,6 @@
 # 首期隔离验证记录与证据边界
 
-本页记录 `2873c36` 的历史隔离适配，不是当前 Codex 入口。当前普通 Codex 与 Pi 保留式试点、验证范围及命令见 [本机入口](native-pilot.md)。`scripts/offline-probe.mjs` 现在只验证 Pi/Claude/dsh，Codex 见 `scripts/native-probe.mjs`。
+本页记录 `2873c36` 的历史隔离适配。历史探针、对应源码和复现方式见 [v1 归档](history/v1/README.md)。
 
 验证在 Linux x64、Node.js 22.22.2、Orca CLI 1.4.312 上进行。核心回归 26 项通过，覆盖 Linux/macOS/Windows **模拟**路径、来源冲突、策略优先级、技能依赖和冲突、污染和门禁、不同角色并发、session 锁、预览漂移、失败原子性、回滚和 argv/env 边界；没有在 macOS 或 Windows 真机验证。Orca `validate`、`inspect`、`check`、`test` 只对临时插件副本执行：1 个面板通过检查，7 个 SDK 测试通过（启动参数、路径、SSH/runtime/WSL、默认关闭、真实 worker 请求、面板交互）。没有加载、安装、启用桌面插件；没有实测真实终端命令样式、Bot/structured worker 触发或已保存会话恢复。
 

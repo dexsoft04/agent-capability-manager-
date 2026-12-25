@@ -159,7 +159,7 @@ def verify_acm(root, state, cwd, cmd, env, trace):
                       f'[engines.codex]\nexecutable={json.dumps(node)}\nnodeEntry={json.dumps(cmd[-1])}\n')
     prefix = [*FENCE, node, cli]
     local = ['--policy', str(config / 'config.toml'), '--device', str(device)]
-    view = json.loads(subprocess.check_output([*prefix, 'preview', '--json', *local, '--acm-profile', 'fixture', '--engine',
+    view = json.loads(subprocess.check_output([*prefix, 'preview', '--json', *local, '--env', 'fixture', '--engine',
                                               'codex', '-p', 'fixture-native'], cwd=cwd, env=env, text=True, timeout=8))
     assert view['native']['selection']['hooks']['status'] == 'native-trust-matched', view['issues']
     assert view['native']['selection']['rules']['status'] == 'native-file-matched'
@@ -188,7 +188,7 @@ def verify_acm(root, state, cwd, cmd, env, trace):
         assert rendered.count(marker) == 1, marker
     assert rendered.index('ACM_SYNTHETIC_USER_GUIDE') < rendered.index('ACM_SYNTHETIC_PROJECT_GUIDE')
     before = trace.read_text()
-    tui = pexpect.spawn(prefix[0], [*prefix[1:], *local, '--profile', 'fixture', '--expect', view['digest'], '--',
+    tui = pexpect.spawn(prefix[0], [*prefix[1:], *local, '--env', 'fixture', '--expect', view['digest'], '--',
                                     'codex', '-p', 'fixture-native', '--no-alt-screen'],
                         cwd=str(cwd), env=env, encoding='utf-8', timeout=12, dimensions=(32, 115))
     try:
@@ -208,10 +208,10 @@ def verify_acm(root, state, cwd, cmd, env, trace):
     source.write_text('---\nname: acm-unseen-skill\ndescription: ACM_THIRD_PARTY_MARKER\n---\nFixture.\n')
     (config / 'profiles/foo.toml').write_text('[skills]\nvisible=["acm-unseen-skill"]\n')
     (config / 'profiles/bar.toml').write_text('')
-    foo = subprocess.run([*prefix, 'preview', '--json', *local, '--acm-profile', 'foo', '--engine', 'codex'],
+    foo = subprocess.run([*prefix, 'preview', '--json', *local, '--env', 'foo', '--engine', 'codex'],
                          cwd=cwd, env=env, capture_output=True, text=True, timeout=8)
     assert foo.returncode == 2 and json.loads(foo.stdout)['native']['selection']['skills'][0]['nativeDiscovery'] == 'missing'
-    for selection in ([], ['--acm-profile', 'bar']):
+    for selection in ([], ['--env', 'bar']):
         result = json.loads(subprocess.check_output([*prefix, 'preview', '--json', *local, *selection, '--engine', 'codex'],
                                                     cwd=cwd, env=env, text=True, timeout=8))
         assert not result['assembly']['skills']
@@ -223,7 +223,7 @@ def verify_acm(root, state, cwd, cmd, env, trace):
     linked = json.loads(subprocess.check_output([*prefix, 'link-skill', '--device', str(device), '--kind', 'third-party',
                                                '--id', 'acm-unseen-skill'], cwd=cwd, env=env, text=True, timeout=8))
     assert linked['created'] and Path(linked['entry']).resolve() == install
-    selected = json.loads(subprocess.check_output([*prefix, 'preview', '--json', *local, '--acm-profile', 'foo', '--engine', 'codex'],
+    selected = json.loads(subprocess.check_output([*prefix, 'preview', '--json', *local, '--env', 'foo', '--engine', 'codex'],
                                                   cwd=cwd, env=env, text=True, timeout=8))
     assert selected['native']['selection']['skills'][0]['status'] == 'native-skill-matched'
     entry = Path(linked['entry']) / 'SKILL.md'
@@ -242,7 +242,7 @@ def verify_acm(root, state, cwd, cmd, env, trace):
                                                'developer_instructions="Synthetic agent only."\n')
     (config / 'profiles/selected.toml').write_text('[hooks]\nenabled=["optional_gate"]\n[subagents]\nenabled=["acm_new_agent"]\n')
     (config / 'profiles/excluded.toml').write_text('[hooks]\ndisabled=["optional_gate"]\n')
-    untrusted = subprocess.run([*prefix, *local, '--profile', 'selected', '--', 'codex'],
+    untrusted = subprocess.run([*prefix, *local, '--env', 'selected', '--', 'codex'],
                                cwd=cwd, env=env, capture_output=True, text=True, timeout=8)
     assert '当前定义的信任' in untrusted.stderr and not optional_trace.exists()
     flags = f'hooks.SessionStart=[{{matcher="startup",hooks=[{{type="command",command={json.dumps(command)}}}]}}]'
@@ -271,7 +271,7 @@ def verify_acm(root, state, cwd, cmd, env, trace):
                                          cwd=cwd, env=env, text=True, timeout=8)
         assert 'ACM_AGENT_FIRST_USE' not in absent
     for name in ('selected', 'excluded'):
-        lane = pexpect.spawn(prefix[0], [*prefix[1:], *local, '--profile', name, '--', 'codex', '--no-alt-screen'],
+        lane = pexpect.spawn(prefix[0], [*prefix[1:], *local, '--env', name, '--', 'codex', '--no-alt-screen'],
                              cwd=str(cwd), env=env, encoding='utf-8', timeout=12, dimensions=(32, 115))
         try:
             lane.expect(r'Ask Codex to do anything')
@@ -388,7 +388,7 @@ def main():
             # Change the declaration, not the script; native hash binds hook registration.
             edit = config if lane == 'inline' else state / 'hooks.json'
             edit.write_text(edit.read_text().replace(command, command + ' changed', 1))
-            refused = subprocess.run([*acm, *local, '--profile', 'fixture', '--', 'codex'], cwd=cwd, env=env,
+            refused = subprocess.run([*acm, *local, '--env', 'fixture', '--', 'codex'], cwd=cwd, env=env,
                                      capture_output=True, text=True, timeout=8)
             assert refused.returncode == 2 and json.loads(refused.stderr)['error']['code'] == 'PLAN_BLOCKED'
             with Rpc([*cmd, 'app-server'], cwd, env) as rpc:

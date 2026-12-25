@@ -75,7 +75,7 @@ test('explicit ACM_CONFIG_DIR separates device configuration while keeping stand
   assert.equal(d.text('list', '--names'), 'alpha\n');
   assert.equal(d.run('desc', 'alpha', '--json').name, 'alpha');
   assert.equal(d.run('check', 'alpha').status, 'ready');
-  const preview = d.run('preview', '--json', '--acm-profile', 'alpha');
+  const preview = d.run('preview', '--json', '--env', 'alpha');
   assert.equal(preview.executionAllowed, false);
   assert.deepEqual(preview.assembly.skills, [{ id: 'ignored', mode: 'disabled', origin: 'unknown' },
     { id: 'shared', mode: 'explicit', origin: 'unknown' }]);

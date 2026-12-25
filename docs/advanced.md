@@ -121,5 +121,5 @@ acm remove demodev --yes
 - [程序安装、更新、回退和清理](prebuilt-install.md)
 - [ACM env 功能设计及机器输出契约](env-design.md)
 - [ACM 启动与变量来源决策记录](decisions.md)
-- [Codex 原生配置与旧入口审计](codex-entry-parity.md)
+- [v1 策略归档](history/v1/README.md)
 - [能力配置及设备部署](deploy.md)

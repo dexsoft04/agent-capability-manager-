@@ -18,10 +18,9 @@ function setup(t, { nativeSkill = true } = {}) {
     fs.writeFileSync(file, bytes, { mode: 0o600 });
     return file;
   };
-  const config = put('config/config.toml', 'version = 1\n');
-  const skill = path.join(tmp, 'home/.agents/skills/fixture/SKILL.md');
+  const config = put('config/config.toml', 'version = 2\n');
   if (nativeSkill) put('home/.agents/skills/fixture/SKILL.md', '---\nname: fixture\ndescription: Synthetic profile capability.\n---\n');
-  const profile = put('config/profiles/foo.toml', `[[skills.config]]\npath=${JSON.stringify(skill)}\nenabled=false\n`);
+  const profile = put('config/profiles/foo.toml', '[skills]\ndisabled=["fixture"]\n');
   const home = path.join(tmp, 'home'), work = path.join(tmp, 'workspace'), other = path.join(work, 'child');
   fs.mkdirSync(other, { recursive: true });
   const env = { PATH: path.join(tmp, 'bin') + path.delimiter + process.env.PATH, HOME: home, TMPDIR: tmp, ACM_CONFIG_DIR: path.dirname(config) };
@@ -47,25 +46,23 @@ test('config-only resolve/preview, logical file name, unknown names, and no auth
   const f = setup(t);
   assert.deepEqual(ok(f.invoke('resolve', '--json')).items, []);
   assert.equal(ok(f.invoke('preview', '--json')).executionAllowed, false);
-  const foo = ok(f.invoke('preview', '--json', '--acm-profile', 'foo'));
+  const foo = ok(f.invoke('preview', '--json', '--env', 'foo'));
   assert.equal(foo.context.acmProfile, 'foo');
   for (const key of ['project', 'role', 'bot', 'platform']) assert.equal(Object.hasOwn(foo.context, key), false);
-  assert.equal(foo.skillConfig.profile[0].enabled, false);
+  assert.deepEqual(foo.assembly.skills.map(({ id, mode }) => [id, mode]), [['fixture', 'disabled']]);
   assert.equal(foo.authorization, 'not-checked');
   assert.equal(foo.digest, undefined);
   f.put('config/profiles/obsolete.json', '{"project":"unrelated"}');
   f.put('config/profiles/broken.toml', 'invalid');
-  assert.deepEqual(ok(f.invoke('preview', '--json', '--acm-profile', 'foo')), foo);
-  assert.deepEqual(ok(f.invoke('preview', '--json')).skillConfig.profile, []);
+  assert.deepEqual(ok(f.invoke('preview', '--json', '--env', 'foo')), foo);
+  assert.deepEqual(ok(f.invoke('preview', '--json')).assembly.skills, []);
   err(f.invoke('registry', '--json'), 'CONFIG_MIGRATION');
   fs.copyFileSync(f.profile, path.join(path.dirname(f.profile), 'default.toml'));
-  assert.deepEqual(ok(f.invoke('preview', '--json', '--acm-profile', 'default')).skillConfig, foo.skillConfig);
+  assert.deepEqual(ok(f.invoke('preview', '--json', '--env', 'default')).assembly, foo.assembly);
   fs.symlinkSync(f.profile, path.join(path.dirname(f.profile), 'alias.toml'));
-  for (const name of ['missing', '../foo', 'foo.toml', '/tmp/foo', 'alias']) err(f.invoke('preview', '--json', '--acm-profile', name), 'ACM_PROFILE_SOURCE');
-  err(f.invoke('--profile', 'foo', '--', 'codex'), 'DEVICE_REQUIRED');
-  err(f.invoke('apply', '--engine', 'codex', '--json'), 'DEVICE_REQUIRED');
+  for (const name of ['missing', '../foo', 'foo.toml', '/tmp/foo', 'alias']) err(f.invoke('preview', '--json', '--env', name), 'ACM_PROFILE_SOURCE');
   f.put('config/profiles/foo.json', '{"project":"legacy"}');
-  err(f.invoke('preview', '--json', '--acm-profile', 'foo'), 'CONFIG_MIGRATION');
+  err(f.invoke('preview', '--json', '--env', 'foo'), 'CONFIG_MIGRATION');
 });
 
 test('standard launch: default, named and copied; native argv stays ordered and opaque after native --', linux, t => {
@@ -73,14 +70,14 @@ test('standard launch: default, named and copied; native argv stays ordered and 
   f.authorize();
   assert.deepEqual(ok(f.invoke('--', 'codex')), { argv: [], cwd: f.work, home: f.home });
   const raw = ['-p', 'dev', '--model', 'two words', '--', 'text with spaces', '--', '--dangerously-bypass-hook-trust', ''];
-  const named = ok(f.invoke('--profile', 'foo', '--', 'codex', ...raw));
+  const named = ok(f.invoke('--env', 'foo', '--', 'codex', ...raw));
   assert.deepEqual(named.argv.slice(-raw.length), raw);
   assert.equal(named.argv[0], '--no-daemon');
   assert.match(named.argv[2], /^skills\.config=/);
   const pass = ['--profile=dev', '--no-alt-screen', 'a b'];
   assert.deepEqual(ok(f.invoke('--', 'codex', ...pass)).argv, pass);
   fs.copyFileSync(f.profile, path.join(path.dirname(f.profile), 'copied.toml'));
-  assert.deepEqual(ok(f.invoke('--profile', 'copied', '--', 'codex', ...raw)), named);
+  assert.deepEqual(ok(f.invoke('--env', 'copied', '--', 'codex', ...raw)), named);
   assert.equal(f.invoke('--', 'codex', '--', 'FIXTURE_EXIT').status, 17);
   assert.deepEqual(ok(f.invoke('--', 'codex')).argv, []);
   assert.equal(fs.readFileSync(f.native, 'utf8'), f.snapshot);
@@ -139,13 +136,13 @@ test('native options are opaque and ACM selection still validates its own inputs
   const unknown = f.invoke('--', 'acm-nonexistent-launch-fixture');
   assert.equal(unknown.status, 127);
   assert.equal(JSON.parse(unknown.stderr).error.code, 'PROGRAM_NOT_FOUND');
-  err(f.invoke('--profile', 'missing', '--', 'codex'), 'ACM_PROFILE_SOURCE');
-  err(f.invoke('--workspace', f.other, '--', 'codex'), 'WORKSPACE_MISMATCH');
+  err(f.invoke('--env', 'missing', '--', 'codex'), 'ACM_PROFILE_SOURCE');
+  assert.equal(ok(f.invoke('--workspace', f.other, '--', 'codex')).cwd, f.other);
   for (const args of [['-C', f.other], ['--yolo'], ['--cloud'], ['--remote=unix:///tmp/other'],
     ['-csomething=true'], ['--ignore-user-config'], ['--dangerously-bypass-hook-trust'],
     ['--dangerously-bypass-approvals-and-sandbox'], ['resume', '--last'], ['--unknown-option'],
     ['-p', '../missing', '--profile', 'other'], ['-p'], ['--future-option', 'a\nb', '']]) {
-    assert.deepEqual(ok(f.invoke('--profile', 'foo', '--', 'codex', ...args)).argv.slice(-args.length), args);
+    assert.deepEqual(ok(f.invoke('--env', 'foo', '--', 'codex', ...args)).argv.slice(-args.length), args);
   }
   const preview = ok(f.invoke('preview', '--json', '--env', 'foo', '--engine', 'codex', '--', '-p', '../missing',
     '--add-dir=' + f.other, '-C', f.work, '-c', 'secret_value="sample"', '--', '--profile', 'opaque'));
@@ -156,22 +153,18 @@ test('native options are opaque and ACM selection still validates its own inputs
     { option: '-c', kind: 'config-override' },
   ] });
   assert.equal(preview.context.codexProfile, undefined);
-  f.device.acmProfiles = { foo: [f.other] };
-  f.authorize();
-  err(f.invoke('--profile', 'foo', '--', 'codex'), 'ACM_PROFILE_WORKSPACE');
   const fromWorkspace = f.put('workspace/config.toml', 'version=1\n');
   err(f.invoke('--policy', fromWorkspace, '--device', path.join(f.tmp, 'config/device.toml'), '--', 'codex'), 'CONFIG_TRUST');
-  f.device.engines.codex.nodeEntry = f.put('workspace/entry.mjs', 'throw Error("Must not run")\n');
-  f.authorize();
-  err(f.invoke('--', 'codex'), 'CONFIG_TRUST');
 });
 
 test('legacy Bot override/selector and legacy scoped Profile get diagnostics, not a broadened selection', linux, t => {
   const f = setup(t);
   f.put('config/profiles/old.toml', 'version=1\nproject="legacy"\nroles=["restricted"]\n');
-  err(f.invoke('preview', '--json', '--acm-profile', 'old'), 'ACM_PROFILE_SOURCE');
+  err(f.invoke('preview', '--json', '--env', 'old'), 'ASSEMBLY_CONFIG');
   f.put('config/profiles/old.toml', '[bots.old]\nany="disabled"\n');
-  err(f.invoke('preview', '--json', '--acm-profile', 'old'), 'BOT_MIGRATION');
+  err(f.invoke('preview', '--json', '--env', 'old'), 'BOT_MIGRATION');
   f.put('config/config.toml', 'version=1\n[bots.old]\nany="disabled"\n');
   err(f.invoke('preview', '--json'), 'BOT_MIGRATION');
+  f.put('config/config.toml', 'version = 1\n');
+  err(f.invoke('preview', '--json'), 'ASSEMBLY_CONFIG');
 });

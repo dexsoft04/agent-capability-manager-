@@ -1,0 +1,4 @@
+description = "Review the local media index"
+
+[skills]
+explicit = ["fixture-media-index"]

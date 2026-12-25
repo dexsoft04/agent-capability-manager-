@@ -168,7 +168,7 @@ Pi 的原生认证或模型配置也可按需调用 `!agent-key`。同一入口�
 
 默认使用简明人读输出。`acm --help --advanced` 按日常、配置、搬运和诊断分组，用 `acm COMMAND --help` 查看用法和示例。自动化显式使用 `--json` 或 `--porcelain=v1`。成功和含检查发现的报告在 stdout。无法生成机器报告时 stdout 为空，stderr 输出单行 `{"error":{"code":"...","message":"..."}}`。非 TTY 不输出颜色、进度或启动提示。启动以后两个流由原生程序直接使用。脚本应依据退出状态和机器字段判断，文案可变。
 
-选择名用 `--env`；旧 `--acm-profile` 和引擎启动位置的 `--profile` 是弃用别名，目标程序自己的 `-p` 保持原生含义。结果内优先读取 `env` / `context.env`、`list`、`registry` 和 `export` 的 `envs`，以及资产 `install`、`update` 的 `envCount`。已有的 `context.acmProfile`、`profiles`、`acmProfiles` 保留为弃用兼容字段，底层配置目录仍叫 `profiles/`。
+选择名使用 `--env`。目标程序在 `--` 后收到自己的原生参数，例如 Codex `-p`。结果内优先读取 `env` / `context.env`、`list`、`registry` 和 `export` 的 `envs`，以及资产 `install`、`update` 的 `envCount`。已有的 `context.acmProfile`、`profiles`、`acmProfiles` 保留为弃用兼容字段，底层配置目录仍叫 `profiles/`。
 
 | 退出码 | 含义及机器判定 |
 | --- | --- |

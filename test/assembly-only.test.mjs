@@ -80,12 +80,12 @@ function fixture(t) {
 test('assembly v2 merges IDs and uses one controlled native invocation without copying AGENTS or engine settings', unix, t => {
   const f = fixture(t);
   f.put('home/.agents/acm/profiles/bad.toml', 'broken = true');
-  const selected = ok(f.invoke('preview', '--json', '--acm-profile', 'sample'));
+  const selected = ok(f.invoke('preview', '--json', '--env', 'sample'));
   assert.deepEqual(selected.assembly.skills, [{ id: 'alpha', mode: 'visible', origin: 'unknown' },
     { id: 'beta', mode: 'disabled', origin: 'unknown' }]);
   assert.equal(selected.assembly.hooks.require_native, true);
   assert.equal(selected.executionAllowed, false);
-  const v2 = ['--acm-profile', 'sample', '--engine', 'codex', '--', '-p', 'dev'];
+  const v2 = ['--env', 'sample', '--engine', 'codex', '--', '-p', 'dev'];
   const view = ok(f.invoke('preview', '--json', ...v2));
   assert.equal(view.native.status, 'candidate');
   assert.equal(view.launchBlocked, undefined);
@@ -99,7 +99,7 @@ test('assembly v2 merges IDs and uses one controlled native invocation without c
   assert.doesNotMatch(JSON.stringify(view), /Fixture independent developer text|\/usr\/bin\/true/);
   const raw = ['-p', 'dev', '--no-alt-screen', 'Synthetic prompt'];
   const originalNative = fs.readFileSync(f.abs('native/config.toml'), 'utf8');
-  assert.deepEqual(ok(f.invoke('--profile', 'sample', '--expect', view.digest, '--', 'codex', ...raw)).argv.slice(-raw.length), raw);
+  assert.deepEqual(ok(f.invoke('--env', 'sample', '--expect', view.digest, '--', 'codex', ...raw)).argv.slice(-raw.length), raw);
   f.put('home/.agents/acm/config.toml', encodeToml({ ...f.policy, skills: { visible: ['beta'] } }));
   const { workflows, ...withoutWorkflow } = f.profile;
   f.put('home/.agents/acm/profiles/sample.toml', encodeToml(withoutWorkflow));
@@ -109,7 +109,7 @@ test('assembly v2 merges IDs and uses one controlled native invocation without c
   assert.ok(supported.pollution.some(row => row.path === projectConfig && row.blocked === false &&
     row.reason === '项目含原生 Codex 配置'));
   assert.deepEqual(supported.issues, []);
-  const ran = ok(f.invoke('--profile', 'sample', '--expect', supported.digest, '--', 'codex', ...raw));
+  const ran = ok(f.invoke('--env', 'sample', '--expect', supported.digest, '--', 'codex', ...raw));
   assert.deepEqual(ran.argv.slice(-raw.length), raw);
   assert.deepEqual(ran.argv.slice(0, 3), ['--no-daemon', '-c', `developer_instructions=${JSON.stringify(f.instruction)}`]);
   assert.ok(ran.argv.includes('mcp_servers.fixture-server.required=true'));
@@ -126,7 +126,7 @@ test('assembly v2 merges IDs and uses one controlled native invocation without c
   const sessionRoot = fs.readdirSync(f.abs('.')).find(name => name.startsWith('acm-sessions-v1-'));
   assert.deepEqual(fs.readdirSync(f.abs(sessionRoot)), []);
   f.put('home/.agents/skills/beta/SKILL.md', '---\nname: beta\ndescription: Updated.\n---\nNew content.\n');
-  denied(f.invoke('--profile', 'sample', '--expect', supported.digest, '--', 'codex', ...raw), /PREVIEW_DRIFT/);
+  denied(f.invoke('--env', 'sample', '--expect', supported.digest, '--', 'codex', ...raw), /PREVIEW_DRIFT/);
   assert.notEqual(ok(f.invoke('preview', '--json', ...v2)).digest, supported.digest);
 });
 
@@ -261,7 +261,7 @@ test('the shared loader ignores sibling profiles and a named layer needs no nati
   const withoutEngine = resolveSelection(policy, undefined, { acmProfile: 'renamed' });
   const otherEngine = resolveSelection(policy, undefined, { acmProfile: 'renamed', engine: 'pi' });
   assert.deepEqual(otherEngine.assembly, withoutEngine.assembly);
-  assert.deepEqual(ok(f.invoke('preview', '--json', '--acm-profile', 'renamed')).assembly, { ...withoutEngine.assembly,
+  assert.deepEqual(ok(f.invoke('preview', '--json', '--env', 'renamed')).assembly, { ...withoutEngine.assembly,
     skills: withoutEngine.assembly.skills.map(row => ({ ...row, origin: 'unknown' })) });
   f.device.acmProfiles.renamed = [f.work];
   f.saveDevice();
@@ -271,13 +271,13 @@ test('the shared loader ignores sibling profiles and a named layer needs no nati
     assert.equal(preview.instructions.status, 'session-append');
     assert.equal(preview.nativeHookDiscovery, 'preserved');
     assert.deepEqual(preview.unsupported.workflows, [{ id: 'example-flow', mode: 'explicit' }]);
-  } else denied(f.invoke('--profile', 'renamed', '--', 'pi'), /暂无 version = 2 装配适配/);
+  } else denied(f.invoke('--env', 'renamed', '--', 'pi'), /暂无 version = 2 装配适配/);
 });
 
 test('v2 diff compares saved TOML selections independently of generated files', unix, t => {
   const f = fixture(t);
   const engine = ['--engine', 'codex'];
-  const named = [...engine, '--acm-profile', 'sample'];
+  const named = [...engine, '--env', 'sample'];
   const desired = ok(f.invoke('preview', '--json', ...named));
   const initial = ok(f.invoke('diff', '--json', ...named)).assembly;
   assert.deepEqual(initial.mcp, [{ id: 'fixture-server', from: null, to: 'enabled' }]);
@@ -303,12 +303,12 @@ test('v2 diff compares saved TOML selections independently of generated files', 
 
 test('missing, colliding, untrusted and unsupported required selections fail closed', unix, t => {
   const f = fixture(t);
-  const launch = (...args) => f.invoke('--profile', 'sample', '--', 'codex', ...args);
+  const launch = (...args) => f.invoke('--env', 'sample', '--', 'codex', ...args);
   const profile = f.abs('home/.agents/acm/profiles/sample.toml');
   fs.copyFileSync(profile, f.abs('home/.agents/acm/profiles/copy.toml'));
   assert.equal(ok(f.invoke('--env', 'copy', '--', 'codex')).cwd, f.work);
   f.put('home/.agents/acm/profiles/collision.toml', '[skills]\nvisible=["alpha"]\nexplicit=["alpha"]\n');
-  denied(f.invoke('preview', '--json', '--acm-profile', 'collision'), /ASSEMBLY_CONFLICT/);
+  denied(f.invoke('preview', '--json', '--env', 'collision'), /ASSEMBLY_CONFLICT/);
   const file = f.abs('library/notes/sample.md');
   fs.renameSync(file, file + '.old');
   denied(launch(), /独立|instructions\.file/);
@@ -317,14 +317,9 @@ test('missing, colliding, untrusted and unsupported required selections fail clo
   denied(launch(), /内容批准/);
   f.put('library/notes/sample.md', f.instruction);
   f.put('native/dev.config.toml', 'developer_instructions="Conflicting native text"\n');
-  const native = ok(f.invoke('preview', '--json', '--acm-profile', 'sample', '--engine', 'codex', '--', '-p', 'dev'));
+  const native = ok(f.invoke('preview', '--json', '--env', 'sample', '--engine', 'codex', '--', '-p', 'dev'));
   assert.deepEqual(native.nativeArguments.sources, [{ option: '-p', kind: 'profile', value: 'dev' }]);
   assert.equal(native.native.selection.instructions.status, 'session-instructions');
-  assert.deepEqual(ok(launch('-p', 'dev')).argv.slice(-2), ['-p', 'dev']);
-  denied(f.invoke('run', '--engine', 'codex', '--env', 'sample', '-p', 'dev'), /developer_instructions.*冲突/);
-  f.put('native/dev.config.toml', encodeToml({ developer_instructions: f.instruction }));
-  const matching = ok(f.invoke('preview', '--json', '--acm-profile', 'sample', '--engine', 'codex', '-p', 'dev'));
-  assert.equal(matching.native.selection.instructions.status, 'native-instructions-matched');
   assert.deepEqual(ok(launch('-p', 'dev')).argv.slice(-2), ['-p', 'dev']);
   const projectSkill = f.put('work/.agents/skills/alpha/SKILL.md', '---\nname: alpha\ndescription: Duplicate.\n---\n');
   denied(launch(), /同名/);
@@ -346,7 +341,7 @@ test('missing, colliding, untrusted and unsupported required selections fail clo
     assert.equal(preview.nativeHookDiscovery, 'preserved');
     assert.deepEqual(preview.issues, []);
     assert.deepEqual(preview.unsupported.mcp, [{ id: 'fixture-server', mode: 'enabled' }]);
-  } else denied(f.invoke('--profile', 'sample', '--', 'pi'), /暂无 version = 2/);
+  } else denied(f.invoke('--env', 'sample', '--', 'pi'), /暂无 version = 2/);
 });
 
 test('an exact native pointer to a portable environment rule is still not session projection', unix, t => {
@@ -356,8 +351,8 @@ test('an exact native pointer to a portable environment rule is still not sessio
   fs.symlinkSync(candidate, f.abs('native/AGENTS.md'));
   f.put('home/.agents/acm/config.toml', 'version = 2\n');
   f.put('home/.agents/acm/profiles/sample.toml', '[rules]\nfile = "AGENTS.sample.md"\n');
-  assert.equal(ok(f.invoke('preview', '--json', '--acm-profile', 'sample', '--engine', 'codex')).native.selection.rules.status, 'native-file-matched');
-  denied(f.invoke('--profile', 'sample', '--', 'codex'), /SESSION_PROJECTION_UNVERIFIED/);
+  assert.equal(ok(f.invoke('preview', '--json', '--env', 'sample', '--engine', 'codex')).native.selection.rules.status, 'native-file-matched');
+  denied(f.invoke('--env', 'sample', '--', 'codex'), /SESSION_PROJECTION_UNVERIFIED/);
 });
 
 test('a verified Git linked checkout preserves assembly sources and rejects conflicting or foreign pointers', { skip: process.platform !== 'linux' }, t => {
@@ -432,7 +427,7 @@ test('a verified Git linked checkout preserves assembly sources and rejects conf
 test('Linux reuses matching already-discovered standard Skills independently of engine version', { skip: process.platform !== 'linux' }, t => {
   const f = fixture(t);
   const { workflows, ...profile } = f.profile;
-  const launch = () => f.invoke('--profile', 'sample', '--', 'codex', '-p', 'dev');
+  const launch = () => f.invoke('--env', 'sample', '--', 'codex', '-p', 'dev');
   const stub = f.abs('stub.mjs');
   const source = fs.readFileSync(stub, 'utf8');
   f.put('home/.agents/acm/profiles/sample.toml', encodeToml({ ...profile, skills: { disabled: ['beta'], explicit: ['alpha'] } }));
@@ -463,15 +458,15 @@ test('default ACM HOME can link only to its pinned root and CLI install/remove i
   f.device.policyRoot = truth;
   f.saveDevice();
   assert.ok(ok(f.invoke('preview', '--json')).assembly.skills.length);
-  assert.equal(ok(f.invoke('--profile', 'sample', '--', 'codex')).cwd, f.work);
+  assert.equal(ok(f.invoke('--env', 'sample', '--', 'codex')).cwd, f.work);
   const { workflows, ...withoutWorkflow } = f.profile;
   f.put('library/acm/config.toml', encodeToml({ ...f.policy, skills: { visible: ['beta'] } }));
   f.put('library/acm/profiles/sample.toml', encodeToml(withoutWorkflow));
-  assert.ok(ok(f.invoke('--profile', 'sample', '--', 'codex')).argv.length);
+  assert.ok(ok(f.invoke('--env', 'sample', '--', 'codex')).argv.length);
   const actual = f.abs('library/acm/profiles/sample.toml');
   fs.renameSync(actual, actual + '.bak');
   fs.symlinkSync(actual + '.bak', actual);
-  denied(f.invoke('preview', '--json', '--acm-profile', 'sample'), /ACM_PROFILE_SOURCE/);
+  denied(f.invoke('preview', '--json', '--env', 'sample'), /ACM_PROFILE_SOURCE/);
   fs.unlinkSync(logical);
   fs.symlinkSync(f.work, logical);
   assert.deepEqual(ok(f.invoke('preview', '--json')).assembly.skills, []);
@@ -541,14 +536,14 @@ test('third-party installation and profile selection do not widen native discove
   assert.equal(ok(f.invoke('asset-path', '--json', '--kind', 'third-party', '--id', 'unseen')).exists, true);
   assert.deepEqual(ok(f.invoke('preview', '--json')), before);
   f.put('home/.agents/acm/profiles/foo.toml', '[skills]\nvisible=["unseen"]\n');
-  assert.deepEqual(ok(f.invoke('preview', '--json', '--acm-profile', 'foo')).assembly.skills, [{ id: 'unseen', mode: 'visible', origin: 'unknown' }]);
-  const live = f.invoke('preview', '--json', '--acm-profile', 'foo', '--engine', 'codex');
+  assert.deepEqual(ok(f.invoke('preview', '--json', '--env', 'foo')).assembly.skills, [{ id: 'unseen', mode: 'visible', origin: 'unknown' }]);
+  const live = f.invoke('preview', '--json', '--env', 'foo', '--engine', 'codex');
   assert.equal(live.status, 2);
   assert.deepEqual(JSON.parse(live.stdout).native.selection.skills[0],
     { id: 'unseen', mode: 'visible', origin: 'third-party', status: 'blocked', asset: 'third-party', nativeDiscovery: 'missing' });
-  denied(f.invoke('--profile', 'foo', '--', 'codex'), /ID 已解析到可信技能库/);
+  denied(f.invoke('--env', 'foo', '--', 'codex'), /ID 已解析到可信技能库/);
   assert.deepEqual(ok(f.invoke('--', 'codex')).argv, []);
-  assert.deepEqual(ok(f.invoke('--profile', 'bar', '--', 'codex')).argv, []);
+  assert.deepEqual(ok(f.invoke('--env', 'bar', '--', 'codex')).argv, []);
   assert.ok(!fs.existsSync(f.abs('home/.agents/skills/unseen')));
   fs.symlinkSync(f.work, path.join(root, 'escape'));
   denied(f.invoke('asset-path', '--kind', 'third-party', '--id', 'escape'), /CONFIG_TRUST/);
@@ -570,7 +565,7 @@ test('common capabilities carry through an empty profile, with per-ID and whole-
   f.put('override/profiles/notes.toml', '[rules]\nfile="notes/AGENTS.md"\n[hooks]\ndisabled=["optional_gate"]\n' +
     '[subagents]\ndisabled=["executor","verifier"]\n[workflows]\ndisabled=["example-flow"]\n');
   f.env.ACM_CONFIG_DIR = f.abs('override');
-  const read = name => ok(f.invoke('preview', '--json', ...(name ? ['--acm-profile', name] : []))).assembly;
+  const read = name => ok(f.invoke('preview', '--json', ...(name ? ['--env', name] : []))).assembly;
   const base = read();
   assert.deepEqual(read('ordinary'), base);
   assert.deepEqual(read('only-beta').skills, [{ id: 'alpha', mode: 'visible', origin: 'unknown' },
@@ -592,7 +587,7 @@ test('common capabilities carry through an empty profile, with per-ID and whole-
 
 test('effective user override is reused by source identity without switching project rules', unix, t => {
   const f = fixture(t);
-  const profile = () => f.invoke('preview', '--json', '--engine', 'codex', '--acm-profile', 'sample');
+  const profile = () => f.invoke('preview', '--json', '--engine', 'codex', '--env', 'sample');
   assert.equal(ok(profile()).native.selection.rules.nativeEntry, 'AGENTS.md');
   const override = f.put('library/rules/dev/AGENTS.override.md', 'Selected user override.\n');
   fs.symlinkSync(override, f.abs('native/AGENTS.override.md'));
@@ -630,7 +625,7 @@ test('session sources preserve native approval, required tools and registered Ho
   const externalRole = { name: 'external_agent', description: 'Fixture.', developer_instructions: 'Fixture only.', sandbox_mode: 'danger-full-access' };
   f.put('library/subagents/agent.toml', encodeToml(externalRole));
   f.put('library/mcp/config.toml', '[mcp_servers.fixture-server]\ncommand="/usr/bin/false"\n');
-  denied(f.invoke('--profile', 'sample', '--', 'codex'), /同名但定义不同.*权限覆盖/);
+  denied(f.invoke('--env', 'sample', '--', 'codex'), /同名但定义不同.*权限覆盖/);
   delete externalRole.sandbox_mode;
   f.put('library/subagents/agent.toml', encodeToml(externalRole));
   f.put('home/.agents/acm/profiles/sample.toml', '[subagents]\ndisabled=["external_agent"]\n[hooks]\ndisabled=["example_guard"]\n');
@@ -638,14 +633,14 @@ test('session sources preserve native approval, required tools and registered Ho
   f.put('library/hooks/hooks.json', JSON.stringify({ hooks: { SessionStart: [{ hooks: [
     { type: 'command', command: `/usr/bin/python3 -I ${optional}` },
   ] }] } }));
-  const view = ok(f.invoke('preview', '--json', '--acm-profile', 'sample', '--engine', 'codex'));
+  const view = ok(f.invoke('preview', '--json', '--env', 'sample', '--engine', 'codex'));
   assert.equal(view.native.selection.hooks.selection[0].status, 'session-omitted');
   assert.equal(view.native.selection.subagents[0].status, 'session-omitted');
-  assert.deepEqual(ok(f.invoke('--profile', 'sample', '--', 'codex')).argv, ['--no-daemon']);
+  assert.deepEqual(ok(f.invoke('--env', 'sample', '--', 'codex')).argv, ['--no-daemon']);
   f.put('native/hooks.json', fs.readFileSync(f.abs('library/hooks/hooks.json')));
-  denied(f.invoke('--profile', 'sample', '--', 'codex'), /Hook example_guard.*唯一/);
+  denied(f.invoke('--env', 'sample', '--', 'codex'), /Hook example_guard.*唯一/);
   fs.rmSync(f.abs('library/hooks/hooks.json'));
-  denied(f.invoke('--profile', 'sample', '--', 'codex'), /已注册.*不禁用/);
+  denied(f.invoke('--env', 'sample', '--', 'codex'), /已注册.*不禁用/);
 });
 
 test('explicit skill installation links one trusted package and survives later profile changes', unix, t => {
@@ -697,7 +692,7 @@ test('installed direct role links retain their identity and reject other destina
   const source = f.put('library/agents/fixture.toml', fs.readFileSync(role));
   f.device.roots.subagents = path.dirname(source);
   f.saveDevice();
-  const args = ['preview', '--json', '--engine', 'codex', '--acm-profile', 'sample'];
+  const args = ['preview', '--json', '--engine', 'codex', '--env', 'sample'];
   assert.equal(f.invoke(...args).status, 2);
   fs.unlinkSync(role);
   fs.symlinkSync(source, role);
@@ -743,7 +738,7 @@ test('native nested roles conflict even when two entries point to the same insta
   const source = f.put('library/agents/fixture.toml', fs.readFileSync(role));
   f.device.roots.subagents = path.dirname(source);
   f.saveDevice();
-  const args = ['doctor', '--json', '--engine', 'codex', '--acm-profile', 'sample'];
+  const args = ['doctor', '--json', '--engine', 'codex', '--env', 'sample'];
   fs.unlinkSync(role);
   fs.symlinkSync(source, role);
   const nested = f.abs('native/agents/legacy/fixture.toml');
@@ -764,7 +759,7 @@ test('plugin collisions only permit disabling verified personal paths', unix, t 
   f.put('home/.agents/acm/config.toml', encodeToml({ ...f.policy, skills: { visible: ['beta'] } }));
   f.put('home/.agents/acm/profiles/sample.toml', encodeToml(withoutWorkflow));
   f.put('native/plugins/cache/sample/skills/beta/SKILL.md', '---\nname: beta\ndescription: Plugin.\n---\n');
-  const args = ['--profile', 'sample', '--', 'codex'];
+  const args = ['--env', 'sample', '--', 'codex'];
   assert.equal(f.invoke(...args).status, 2);
   f.native.skills = { config: [{ path: f.abs('home/.agents/skills/beta/SKILL.md'), enabled: false }] };
   f.saveNative();

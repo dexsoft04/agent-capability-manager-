@@ -34,7 +34,7 @@ hooks = "/existing/native-hook-source"
 "example.md" = "<sha256-of-the-exact-UTF-8-file>"
 ```
 
-普通 v2 env 以显式名称选择，无需为每个名称登记工作区。`allowedWorkspaces` 和 `[acmProfiles]` 在使用对应授权规则的旧版策略或专用核对中按实际路径匹配。设备 `version = 1` 独立于装配版本。仅使用规则或独立指令时才需要对应 `[roots]` 条目。只需要本机默认路径时可省略 `policyRoot`。操作者在设备配置中维护现有引擎直接入口、工作区和内容批准。Orca 的 Workspace ID 映射仅负责选择。
+普通 v2 env 以显式名称选择，无需为每个名称登记工作区。设备 `version = 1` 独立于装配版本。仅使用规则或独立指令时才需要对应 `[roots]` 条目。只需要本机默认路径时可省略 `policyRoot`。操作者在设备配置中维护现有引擎直接入口、工作区和内容批准。Orca 的 Workspace ID 映射仅负责选择。
 
 Windows 的 env 选择与其他平台一致。旧设备文件中的 `win32DailyEnv` 仅为兼容读取保留，由命令行、项目 `.env` 或调用进程选择实际 env。标准启动和选择 env 均可省略设备文件。读取受信链接根、引用本机资产或批准独立指令时，仍使用相应设备数据。
 
@@ -132,24 +132,23 @@ acm link-skill --kind third-party --id example-skill
 Windows x64 使用登录账户的用户级技能目录与 Codex 状态根下的技能目录。修改进程的 USERPROFILE 无法隔离账户级技能。显式安装使用 NTFS 目录联接。原生已有同名副本或两个不同的个人入口时，先核对来源，ACM 不覆盖旧文件。独立 Markdown 工作流需另有经验证的同名显式 Skill 入口。
 
 1. **确认原生发现。** Codex 可通过 `~/.agents/skills/<id>/SKILL.md` 发现技能，包括指向可信原件的固定目录软链。安装时核对来源和重名，切换 Profile 时保持链接不变。直接运行 `codex` 也可能发现这些技能，其行为由 Codex 管理。
-2. **重新启动会话。** 新增 Skill 或修改装配选择后，退出需要更新的会话，用 `acm -- codex` 加载公共配置，或用 `acm --profile foo -- codex` 叠加 `profiles/foo.toml`。ACM 每次启动重新计算选择，无需向运行中的会话热加载。原生目录刷新不会重新计算 ACM 的启动参数。
-3. **核对结果。** 配置可信设备文件后，用 `acm preview --engine codex --acm-profile foo` 核查来源和冲突，再在新会话核对技能是否按预期可见或可显式调用。公共层预览省略 `--acm-profile foo`。两层均未声明的技能可能沿用原生状态，需要禁用时明确列入 `skills.disabled`。
+2. **重新启动会话。** 新增 Skill 或修改装配选择后，退出需要更新的会话，用 `acm -- codex` 加载公共配置，或用 `acm --env foo -- codex` 叠加 `profiles/foo.toml`。ACM 每次启动重新计算选择，无需向运行中的会话热加载。原生目录刷新不会重新计算 ACM 的启动参数。
+3. **核对结果。** 配置可信设备文件后，用 `acm preview --engine codex --env foo` 核查来源和冲突，再在新会话核对技能是否按预期可见或可显式调用。公共层预览省略 `--env foo`。两层均未声明的技能可能沿用原生状态，需要禁用时明确列入 `skills.disabled`。
 
-**当前版本限制。** `skills.config` 只作用于已发现的技能。遇到 `nativeDiscovery: "missing"` 时，先检查原生入口及其指向的原件。仅重启或指定 `enabled=true` 无法让 Codex 扫描任意库目录。`asset-path` 只查询目标。扫描目录只接受指向可信库同名技能的已核实固定链接，整库链接、越界和指向库的异名链接仍会被拒绝。
+**当前版本限制。** ACM 只为已发现的 Codex Skill 设定会话选择。遇到 `nativeDiscovery: "missing"` 时，先检查原生入口及其指向的原件。仅重启或指定 `enabled=true` 无法让 Codex 扫描任意库目录。`asset-path` 只查询目标。扫描目录只接受指向可信库同名技能的已核实固定链接，整库链接、越界和指向库的异名链接仍会被拒绝。
 
 ```sh
 node --test test/assembly-only.test.mjs
 python3 scripts/codex-hook-workflow-probe.py
-node scripts/codex-mcp-contract-probe.mjs
 ```
 
-第一条在临时 HOME 建立合成 AGENTS、独立指令、技能及设备授权，以模拟引擎核对最终 argv、环境、越权和回收。第二条使用本机 Codex 0.178.0、Python pexpect 和 libseccomp，在临时 HOME 及禁外网进程里核对规则渲染、Hook 信任、首次选用与隔离、外置子 Agent 渲染及第三方目录的发现边界。第三条使用相同 Codex 版本和 Linux strace 连接合成 stdio 服务，验证首次会话装配、并发选择隔离、工具 schema、读取及写工具拒绝。探针不调用模型。
+第一条在临时 HOME 建立合成 AGENTS、独立指令、技能及设备授权，以模拟引擎核对最终 argv、环境、越权和回收。第二条使用本机 Codex 0.178.0、Python pexpect 和 libseccomp，在临时 HOME 及禁外网进程里核对规则渲染、Hook 信任、首次选用与隔离、外置子 Agent 渲染及第三方目录的发现边界。探针不调用模型。
 
-## 旧格式与迁移审计
+## v1 策略迁移
 
-- 旧 `version = 1` 普通策略仍按原入口工作，包括路径型 `[[skills.config]]`，它不是 v2 的写法。旧 `[codex]` 快照是独立保真审阅格式，仅可预览，启动会拒绝。其快照可能含私有正文。启用 v2 后使用文件和 ID 引用，无需完整快照或模板。
-- 旧 JSON 用 `node scripts/migrate-acm-config.mjs` 显式转换，转换保留旧语义且不替设备授权。同名旧 JSON 会阻断所选 Profile，旧 Bot/作用域输入需要逐项迁移。
-- [专用迁移策略](../policies/codex-entry-parity/config.toml) 由显式 `--policy` 读取独立根。旧合同需要指向登记的审计项目、适用工作区和专用设备授权。不能靠改名、删除必需项或选择公共基线取得迁移通过。
+公共策略使用 `version = 2`。`profiles/NAME.toml` 只写命名 env 的差异。旧的 `--project`、`--role`、`--acm-profile` 和分隔符前的 `--profile` 已退役。使用 `--env NAME` 或由调用方配置 `ACM_ENVS`。分隔符之后的 Codex `-p` 和 `--profile` 仍由 Codex 解析。设备文件的 `version = 1` 不变。
+
+项目和角色条件由调用方选择命名 env。Skill 选择使用稳定 ID，独立指令使用一个文件引用。旧依赖图、片段合并和 `codexContracts` 随 v1 停用。当前用法见 [v2 示例](../examples/config.toml)，旧政策和探针见 [v1 归档](history/v1/README.md)。旧 JSON 与同名 TOML 仍不能并用。
 
 ### Codex 角色重名排查
 

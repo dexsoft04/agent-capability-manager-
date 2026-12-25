@@ -5,5 +5,5 @@
   "type": "module",
   "engines": { "node": ">=22" },
   "bin": { "acm": "./bin/acm.mjs" },
-  "scripts": { "test": "node --test test/*.test.mjs", "probe": "node scripts/offline-probe.mjs" }
+  "scripts": { "test": "node --test test/*.test.mjs" }
 }
