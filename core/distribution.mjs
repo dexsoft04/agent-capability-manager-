@@ -221,7 +221,8 @@ export function distribute(action, opts) {
     check(!opts.npx, 'Third-party Skill installation does not use npx.');
     const source = localDirectory(opts.source ?? path.join(home, '.local/share/acm/vault/07_AI-Assets'));
     const manifest = path.join(source, skillSourcesFile);
-    check(stat(manifest)?.isFile(), 'No third-party Skill sources were declared.');
+    const info = stat(manifest);
+    check(info?.isFile() && info.size <= 256 * 1024, 'Missing or oversized third-party Skill source manifest.');
     const sha256 = digest(fs.readFileSync(manifest));
     const records = readThirdPartySources(source);
     check(records.length, 'No third-party Skill sources were declared.');
