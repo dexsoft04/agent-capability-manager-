@@ -4,17 +4,15 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { AcmError, isLocalPath, readConfig, requireThat, tomlLiteral as tomlString } from './config.mjs';
-import { mac, posixHost, pythonCommand } from './host.mjs';
-import { codexBundled, isCodexProfile } from './adapters.mjs';
+import { AcmError, isLocalPath, readConfig, tomlLiteral as tomlString } from './config.mjs';
+import { posixHost, pythonCommand } from './host.mjs';
+import { codexBundled } from './adapters.mjs';
 import { inspectCodexSelection } from './codex-assembly.mjs';
 import { hasAssemblyRequests } from './assembly.mjs';
-import { linkedWorktreeBoundary } from './git-worktree.mjs';
 import { libraryOrigin, skillIndexBytes } from './assembly-size.mjs';
 import { codexOriginSkills, explicitCodex, findSkills, parentDirs, real, stat,
   verifyNativeSource as stop } from './native-discovery.mjs';
 
-const off = '；请保留原生入口';
 const windows = process.platform === 'win32';
 const absolute = (value) => isLocalPath(value, process.platform) && path.resolve(value) === value;
 const metadataScript = fileURLToPath(new URL('./codex-metadata.py', import.meta.url));
@@ -28,14 +26,13 @@ function codexConfig(file) {
     encoding: 'utf8', timeout: 1500, maxBuffer: 512 * 1024 });
   stop(result.status === 0, 'Codex 配置仅支持可验证的 TOML 技能路径/状态（需要 Python 3.11+）');
   const parsed = JSON.parse(result.stdout);
-  requireThat(!parsed.legacyProfiles, 'Codex 默认配置仍含旧 profile/profiles 选择。先逐项迁移规则并确认普通入口，不会自动去掉旧选择；见 docs/configuration.md', 'CODEX_MIGRATION');
   if (windows) for (const row of parsed.skills) row.path = row.path.replaceAll('/', path.sep);
   stop(parsed.skills.every((row) => absolute(row.path) && path.basename(row.path) === 'SKILL.md') &&
     new Set(parsed.skills.map((row) => windows ? row.path.toLowerCase() : row.path)).size === parsed.skills.length, 'Codex 技能状态含不明确或重复路径');
   return parsed;
 }
 
-function codex(root, home, dirs, addStamp, profile, assemblyOptions, ambient, entrySetsProfile) {
+function codex(root, home, dirs, addStamp, profile, assemblyOptions, entrySetsProfile) {
   // Codex on Windows uses the account profile even with a process-local USERPROFILE.
   const account = windows ? os.userInfo().homedir : home;
   stop(absolute(account), 'Invalid account profile');
@@ -52,31 +49,8 @@ function codex(root, home, dirs, addStamp, profile, assemblyOptions, ambient, en
   if (namedStat) addStamp(named);
   const assembly = assemblyOptions?.assembly;
   if (hasAssemblyRequests(assembly)) {
-    const repositories = dirs.flatMap(dir => {
-      const file = path.join(dir, '.git');
-      const entry = stat(file, false);
-      if (!entry || entry.isDirectory()) addStamp(file);
-      stop(!entry || entry.isDirectory() || entry.isFile(), 'Codex Git 工作树入口不是普通文件或目录');
-      return entry ? [{ file, linked: entry.isFile() }] : [];
-    });
-    let primary;
-    let outsidePrimary = () => true;
-    if (repositories.some(repo => repo.linked)) {
-      stop(repositories.length === 1, 'Codex 同时发现多个 Git 根');
-      primary = linkedWorktreeBoundary(dirs[0], repositories.map(repo => repo.file), ambient, addStamp);
-      outsidePrimary = file => {
-        const relative = path.relative(primary, file);
-        return path.isAbsolute(relative) || relative.split(path.sep)[0] === '..';
-      };
-      stop([root, home, ...(assemblyOptions.configurationSources ?? [])].every(file => outsidePrimary(file) && outsidePrimary(real(file) ?? file)),
-        'Codex linked worktree 的 ACM 配置或资产根位于主检出目录');
-    }
-    const trustPaths = (verify) => (file) => {
-      stop(outsidePrimary(file) && outsidePrimary(real(file) ?? file), 'Codex 会话投递来源位于 linked worktree 的主检出');
-      return verify(file);
-    };
-    const trust = trustPaths(assemblyOptions.trust);
-    const { list, scan, nameOf } = findSkills(outsidePrimary);
+    const { trust } = assemblyOptions;
+    const { list, scan, nameOf } = findSkills();
     const delta = [];
     if (assembly.skills.length || assembly.workflows.length) {
       scan(path.join(account, '.agents/skills'), 'personal');
@@ -134,15 +108,14 @@ function codex(root, home, dirs, addStamp, profile, assemblyOptions, ambient, en
     };
     const selected = inspectCodexSelection(assembly, { ...assemblyOptions, root, dirs, config, named, addStamp, skills,
       nativeSkills: plugins => codexOriginSkills(root, rules, plugins, assembly.skills.length || assembly.workflows.length ? list : undefined),
-      trust, trustDirectory: trustPaths(assemblyOptions.trustDirectory), trustExecutable: trustPaths(assemblyOptions.trustExecutable) });
+      trust, bestEffort: true });
     const args = ['--no-daemon', ...(profile ? ['--profile', profile] : []), ...selected.args];
     if (delta.length) {
       const override = `skills.config=[${delta.map(file => `{path=${tomlString(file)},enabled=false}`).join(',')}]`;
       stop(Buffer.byteLength(override) < 100 * 1024, 'Codex 技能状态超过单个启动参数的安全长度');
       args.push('-c', override);
     }
-    return { args, selection: selected.results, selectionIssues: selected.issues, sourceDigests: selected.fingerprints,
-      ...(primary && { linkedWorktree: { primary, status: 'verified-worktree' } }) };
+    return { args, selection: selected.results, selectionIssues: selected.issues, sourceDigests: selected.fingerprints };
   }
   const args = profile ? ['--profile', profile] : [];
   const retainedRules = new Set([...base.skills, ...overlay.skills].map(row => row.path)).size;
@@ -191,52 +164,25 @@ export function checkPiSkillAddition(root, home, workspace, id) {
 }
 
 export function prepareCodexNative(workspace, { ambient = process.env, home = windows ? ambient.USERPROFILE : ambient.HOME,
-  projectOwns = () => false, profile, assemblyOptions, entrySetsProfile, entrySetsRoot = false } = {}) {
-  const view = { mode: 'codex-default', status: 'blocked',
-    ...(profile ? { engineOption: { profile } } : {}),
-    guarantee: '不迁移状态、不替换原生技能根；实机配置未启动验证' };
-  let wrapperRoot;
+  profile, assemblyOptions, entrySetsProfile } = {}) {
+  const root = ambient.CODEX_HOME ?? (home && path.join(home, '.codex'));
+  const view = { mode: 'codex-default', status: 'candidate', root,
+    ...(profile ? { engineOption: { profile } } : {}) };
   try {
-    stop((process.platform === 'linux' || mac || windows && process.arch === 'x64') &&
-      !ambient.WSL_DISTRO_NAME && !ambient.WSL_INTEROP && absolute(home), 'Unsupported native engine or home');
-    if (windows) stop(!ambient.HOME || path.resolve(ambient.HOME) === home, 'Conflicting HOME and USERPROFILE');
-    stop(!ambient.NODE_OPTIONS && !ambient.NODE_PATH, '自定义 Node 启动环境可能改变原生发现；不清除也不猜测');
-    stop(profile === undefined || isCodexProfile(profile), '无效的可选 Codex 引擎配置名');
-    const routed = ambient.CODEX_HOME;
-    const root = routed ?? path.join(home, '.codex');
-    stop(absolute(root) && root !== path.parse(root).root && real(home) === home && stat(home)?.isDirectory(), '原生 HOME 和状态根必须使用本机规范路径');
-    stop(!projectOwns(home) && !projectOwns(root), 'Codex HOME/状态根不能来自受管项目');
-    if (entrySetsRoot && assemblyOptions) {
-      wrapperRoot = root;
-      view.assemblyMode = 'best-effort';
-    }
-    // A verified wrapper owns its state root just like the engine default;
-    // the native entry may create that directory on its first invocation.
-    const missingRootAllowed = routed === undefined || entrySetsRoot;
-    if (stat(root, false) || !missingRootAllowed) {
-      stop(real(root) === root && stat(root)?.isDirectory(), '原生状态根必须是存在的本机实体目录，不允许重定向');
-    }
     const stamps = [];
     const addStamp = (file) => {
       const s = stat(file);
       stamps.push([file, s && fs.realpathSync(file), s?.ino, s?.size, s?.mtimeMs, s?.ctimeMs]);
     };
-    const dirs = parentDirs(workspace);
-    const compiled = codex(root, home, dirs, addStamp, profile,
-      wrapperRoot ? { ...assemblyOptions, bestEffort: true } : assemblyOptions, ambient, entrySetsProfile);
+    const compiled = codex(root, home, parentDirs(workspace), addStamp, profile, assemblyOptions, entrySetsProfile);
     const fingerprint = createHash('sha256').update(JSON.stringify([root, home, workspace, stamps, compiled])).digest('hex');
     const { args, selectionIssues, sourceDigests, ...inventory } = compiled;
     const issues = selectionIssues ?? [];
-    if (wrapperRoot && issues.length) view.warnings = issues;
     const profileArg = args[0] === '--no-daemon' ? 1 : 0;
     if (entrySetsProfile && args[profileArg] === '--profile') args.splice(profileArg, 2);
-    return { view: { ...view, ...inventory, root, fingerprint, status: 'candidate' }, args, home, envOverrides: {},
-      issues: wrapperRoot ? [] : issues };
+    return { view: { ...view, ...inventory, fingerprint }, args, home, envOverrides: {}, issues };
   } catch (error) {
-    const message = error instanceof AcmError ? error.message : `原生发现源不可读或不能可靠解析${off}`;
-    if (wrapperRoot) {
-      return { view: { ...view, root: wrapperRoot, status: 'candidate', warnings: [message] }, args: [], home, envOverrides: {}, issues: [] };
-    }
-    return { view, issues: [message] };
+    const message = error instanceof AcmError ? error.message : 'Could not inspect the native Codex configuration.';
+    return { view, args: [], home, envOverrides: {}, issues: [message] };
   }
 }
