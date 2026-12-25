@@ -217,7 +217,15 @@ export function distribute(action, opts) {
   check(['install', 'update'].includes(action), 'Unknown installation action');
   const home = windows ? process.env.USERPROFILE : process.env.HOME;
   check((windows || posixHost) && isLocalPath(home, process.platform) && fs.realpathSync(home) === home, 'Expected Linux, macOS or Windows with a physical home directory');
-  if (opts['third-party-only']) {
+  const store = path.join(home, '.local/share/acm');
+  const current = path.join(store, 'vault');
+  const installed = path.join(current, '07_AI-Assets');
+  const installedReceipt = stat(path.join(current, 'receipt.json'));
+  if (opts['third-party-only'] || action === 'install' && installedReceipt?.isFile()) {
+    if (!opts['third-party-only']) {
+      assertLink(path.join(home, '.agents/acm'), path.join(installed, 'acm'), true);
+      check(stat(current)?.isDirectory() && stat(installed)?.isDirectory(), 'Installed asset tree is missing.');
+    }
     check(!opts.npx, 'Third-party Skill installation does not use npx.');
     const source = localDirectory(opts.source ?? path.join(home, '.local/share/acm/vault/07_AI-Assets'));
     const manifest = path.join(source, skillSourcesFile);
@@ -226,17 +234,18 @@ export function distribute(action, opts) {
     const sha256 = digest(fs.readFileSync(manifest));
     const records = readThirdPartySources(source);
     check(records.length, 'No third-party Skill sources were declared.');
+    const verifySource = opts['verify-source'];
+    check(!verifySource || records.some(row => row.id === verifySource), 'No declaration for the requested verification target.');
     check(digest(fs.readFileSync(manifest)) === sha256, 'Source manifest changed during review.');
     check(!opts.expect || sha256 === opts.expect, 'Source manifest SHA-256 mismatch.');
     const dryRun = opts['dry-run'];
     return { source, sha256, status: dryRun ? 'preview' : 'complete',
-      thirdPartySkills: installThirdPartySources(home, records, dryRun) };
+      thirdPartySkills: installThirdPartySources(home, records, dryRun, verifySource) };
   }
   const scratch = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'acm-check-'));
   let lock, stage;
   try {
-    const store = path.join(home, '.local/share/acm'), current = path.join(store, 'vault');
-    const installed = path.join(current, '07_AI-Assets'), policyRoot = path.join(installed, 'acm');
+    const policyRoot = path.join(installed, 'acm');
     const link = path.join(home, '.agents/acm'), bin = path.join(home, windows ? '.local/bin/acm.cmd' : '.local/bin/acm');
     const deviceFile = defaultDevicePath(path.join(link, 'config.toml'));
     const update = action === 'update';
@@ -268,6 +277,8 @@ export function distribute(action, opts) {
     check(!opts.expect || sha256 === opts.expect, 'SHA-256 mismatch');
     const { policy, profiles, externalSkills } = verifyCandidate(candidate);
     const thirdPartySources = readThirdPartySources(candidate);
+    const verifySource = opts['verify-source'];
+    check(!verifySource || thirdPartySources.some(row => row.id === verifySource), 'No declaration for the requested verification target.');
     const npx = opts.npx ?? before?.npx;
     const { roots, pendingBindings } = prepareBindings(candidate, installed, npx);
     if (thirdPartySources.length && process.platform === 'linux') {
@@ -302,7 +313,7 @@ export function distribute(action, opts) {
       check(JSON.stringify(before) === JSON.stringify(receipt), 'Release changed during review');
       verifyLinkedSkills(home, installed, candidate);
     }
-    result.thirdPartySkills = installThirdPartySources(home, thirdPartySources, false);
+    result.thirdPartySkills = installThirdPartySources(home, thirdPartySources, false, verifySource);
     if (before?.sha256 === sha256 && before.tree === tree && source === before.source) return { ...result, status: 'unchanged' };
     stage = fs.mkdtempSync(path.join(store, 'release-'));
     const stagedAssets = path.join(stage, '07_AI-Assets');

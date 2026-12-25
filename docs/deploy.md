@@ -124,6 +124,8 @@ Linux 的 `acm install` 与 `acm update` 会检查来源资产树中的 `skills/
 
 只安装第三方清单中的技能时，可用 `acm install --source ./07_AI-Assets --third-party-only --json`。也可以用 `acm update --third-party-only --json` 读取本机已安装的清单。该选项只变更第三方技能库，`--expect` 比对清单文件的 SHA-256。
 
+已安装资产树时，普通 `acm install --source ./07_AI-Assets` 从指定源自动安装清单中缺失的技能，保留当前资产树和本地已有包。第一次安装仍安装整棵资产树。已有安装或使用 `--third-party-only` 时，`--expect` 核对的是清单文件。要重新获取一项供核验，可以指定 `--verify-source ID`，即使该包已安装也会下载、校验并报告实际提交及摘要。清单的可选 `repositoryFiles` 列出要从同一提交的仓库根加入包的文件，例如 `LICENSE` 和 `NOTICE`。
+
 摘要按包内相对路径排序，每行是含路径、是否可执行和文件 SHA-256 的 JSON 数组，以换行结尾。整份清单使用 SHA-256。ACM 检查 SKILL.md 名称、文件类型和摘要，把通过的包写入 `~/.agents/skill-library/third-party/`。已匹配的目录直接复用，现有内容有差异就保留。预览只报告计划，联网或校验失败会在安装结果的 `thirdPartySkills` 中单项报告。来源不明的本机技能可以随设备维护记录保留。
 
 以下记录既有 CLI 试装与设备授权的运维路径。新环境安装和搬运使用上节流程。

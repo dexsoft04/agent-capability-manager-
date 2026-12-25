@@ -20,11 +20,15 @@ export function readThirdPartySources(root) {
     Object.keys(manifest).every((key) => ['version', 'skills'].includes(key)), 'Invalid third-party source manifest.');
   const seen = new Set();
   for (const row of manifest.skills) {
-    check(row && Object.keys(row).every(key => ['id', 'repository', 'revision', 'directory', 'sha256'].includes(key)) &&
+    check(row && Object.keys(row).every(key =>
+      ['id', 'repository', 'revision', 'directory', 'repositoryFiles', 'sha256'].includes(key)) &&
       isId(row.id) && !seen.has(row.id) &&
       typeof row.repository === 'string' && /^https:\/\/[a-z0-9.-]+\/[A-Za-z0-9_.\/-]+$/i.test(row.repository) &&
       (row.revision === undefined || /^[0-9a-f]{40}$/.test(row.revision)) &&
       (row.directory === '.' || isRelative(row.directory)) &&
+      (row.repositoryFiles === undefined || Array.isArray(row.repositoryFiles) && row.repositoryFiles.length <= 8 &&
+        new Set(row.repositoryFiles).size === row.repositoryFiles.length &&
+        row.repositoryFiles.every(name => typeof name === 'string' && /^[A-Z][A-Z0-9._-]{0,63}$/.test(name))) &&
       (row.sha256 === undefined || /^[0-9a-f]{64}$/.test(row.sha256)), 'Invalid third-party skill source.');
     seen.add(row.id);
   }
@@ -65,7 +69,7 @@ function git(directory, args) {
   return result.stdout;
 }
 
-function fetchPackage(row, target) {
+function fetchPackage(row, target, publish = true) {
   const temp = fs.mkdtempSync(path.join(path.dirname(target), '.acm-source-'));
   try {
     git(temp, ['init', '--bare', '--template=']);
@@ -73,8 +77,14 @@ function fetchPackage(row, target) {
     const revision = git(temp, ['rev-parse', 'FETCH_HEAD^{commit}']).toString().trim();
     check(/^[0-9a-f]{40}$/.test(revision) && (!row.revision || revision === row.revision), 'Fetched skill revision did not match.');
     const source = row.directory === '.' ? revision + '^{tree}' : revision + ':' + row.directory;
-    const members = git(temp, ['ls-tree', '-r', '-z', source]).toString().split('\0').filter(Boolean);
+    const listTree = (...args) => git(temp, ['ls-tree', '-r', '-z', ...args]).toString().split('\0').filter(Boolean);
+    const members = listTree(source);
     check(members.length > 0 && members.length < 1000, 'Invalid recorded skill subtree.');
+    if (row.repositoryFiles?.length) {
+      const shared = listTree(revision, '--', ...row.repositoryFiles);
+      check(shared.length === row.repositoryFiles.length, 'A recorded repository file is missing.');
+      members.push(...shared);
+    }
     const staged = path.join(temp, 'package');
     fs.mkdirSync(staged, { mode: 0o700 });
     let total = 0;
@@ -91,15 +101,17 @@ function fetchPackage(row, target) {
     const sha256 = packageDigest(staged);
     check(findSkills().nameOf(path.join(staged, 'SKILL.md')) === row.id && (!row.sha256 || sha256 === row.sha256),
       'Skill package name or checksum did not match.');
-    check(!status(target), 'A local skill appeared during installation.');
-    fs.renameSync(staged, target);
+    if (publish) {
+      check(!status(target), 'A local skill appeared during installation.');
+      fs.renameSync(staged, target);
+    }
     return { revision, sha256 };
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
   }
 }
 
-export function installThirdPartySources(home, records, dryRun) {
+export function installThirdPartySources(home, records, dryRun, verifySource) {
   const results = [];
   if (!records.length) return results;
   if (process.platform !== 'linux') return records.map(({ id }) => ({ id, status: 'unsupported-platform' }));
@@ -119,14 +131,18 @@ export function installThirdPartySources(home, records, dryRun) {
       const target = path.join(library, row.id);
       if (status(target)) {
         const same = row.sha256 && status(target).isDirectory() && packageDigest(target) === row.sha256;
-        results.push({ id: row.id, status: same ? 'reused' : 'local-content-preserved' });
+        const verified = !dryRun && verifySource === row.id ? fetchPackage(row, target, false) : undefined;
+        results.push({ id: row.id, status: same ? 'reused' : 'local-content-preserved',
+          ...(verified && { verified }) });
       } else if (dryRun) results.push({ id: row.id, status: 'pending-fetch' });
       else {
         const resolved = fetchPackage(row, target);
         results.push({ id: row.id, status: 'installed', ...resolved });
       }
     } catch (error) {
-      results.push({ id: row.id, status: status(path.join(library, row.id)) ? 'local-content-preserved' : 'failed',
+      const local = Boolean(status(path.join(library, row.id)));
+      results.push({ id: row.id, status: local && verifySource !== row.id ? 'local-content-preserved' : 'failed',
+        ...(local && { localContentPreserved: true }),
         reason: error.code === 'THIRD_PARTY_SKILL' ? error.message : 'Could not read or publish this skill package.' });
     }
   }

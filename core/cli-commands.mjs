@@ -32,6 +32,7 @@ const skill = [option('kind', 'Skill library kind (personal or third-party).', {
   option('id', 'Skill ID to look up.', { required: true }), device];
 const distribution = [option('source', 'Local asset directory. Required for initial install or when updating from a new source.'),
   expect, option('npx', 'Absolute path to the approved local npx launcher.'), dryRun,
+  option('verify-source', 'Fetch and verify one declared Skill, including an already installed copy.'),
   toggle('third-party-only', 'Install declared third-party Skills without updating other assets. --expect pins the source manifest.')];
 const portableApply = [option('source', 'Required in portable mode. Read this standalone env TOML file.'),
   option('common', 'In portable mode, use this common TOML file.'),
@@ -142,12 +143,12 @@ export const commands = Object.freeze({
     ['IMPORT_ID [--locations FILE.toml]'], [positional('IMPORT_ID', 'ID returned by import.'), locations],
     ['acm undo-import 8bf70f02-63ff-4c52-809a-a39d8a260c26'], { readOnly: false, run: runPortable('undo-import'), syntax: { portable: true } }),
   install: command('install', 'Install a local ACM asset tree. Use the prebuilt installer to install the ACM program.',
-    ['--source LOCAL_DIR [--expect DIGEST] [--npx FILE] [--dry-run] [--third-party-only] [--json]'],
+    ['--source LOCAL_DIR [--expect DIGEST] [--npx FILE] [--dry-run] [--verify-source ID] [--third-party-only] [--json]'],
     [requiredSource('Read the local asset source directory.'), ...distribution.slice(1)],
     ['acm install --source ./07_AI-Assets --dry-run --json'], { readOnly: false, requiresConfig: 'required', outputFields: envCountField,
       run: runDistribution('install') }),
   update: command('update', 'Update the local ACM asset tree from a reviewed source.',
-    ['[--source LOCAL_DIR] [--expect DIGEST] [--npx FILE] [--dry-run] [--third-party-only] [--json]'], distribution,
+    ['[--source LOCAL_DIR] [--expect DIGEST] [--npx FILE] [--dry-run] [--verify-source ID] [--third-party-only] [--json]'], distribution,
     ['acm update --dry-run --json'], { readOnly: false, requiresConfig: 'required', outputFields: envCountField,
       run: runDistribution('update') }),
   'link-skill': command('link-skill', 'Link an approved Skill into the local discovery directory.',
