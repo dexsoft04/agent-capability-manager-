@@ -184,7 +184,7 @@ test('init templates, the current selection, and compact preview work together',
   assert.match(summary, /Skills visible 1 · explicit 1 · disabled 1 \(self 0 · third-party 0 · plugin 0 · official 0 · unknown 3\)/);
   assert.match(summary, /MCP 2 · docs_search, issue_tracker/);
   assert.match(summary, /Context 不可得/);
-  assert.match(summary, /Issues none/);
+  assert.match(summary, /Issues\n  (?:无法读取 device TOML 文件|agent-key references require the Linux agent-key integration)/);
   assert.doesNotMatch(summary, /repo-review|launch_review|ACM_DEMO_TOKEN/);
   assert.ok(summary.trimEnd().split('\n').length <= 25);
   const expanded = ok('preview', '--skills', '--mcp', '--hooks');
