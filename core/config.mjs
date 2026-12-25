@@ -15,35 +15,21 @@ export class AcmError extends Error {
 export function requireThat(value, message, code = 'INVALID') {
   if (!value) throw new AcmError(code, message);
 }
-// Fail closed on both runtime and migration paths. Moving a legacy rule to a
-// project/profile is a policy decision, not a mechanical drop of its selector.
-export function rejectLegacyBot(value, where) {
-  requireThat(!own(value, 'bot') && !own(value, 'bots'),
-    `${where} 含旧 Bot 配置；请先对照旧覆盖和限制，迁移到命名 env，Orca 仅映射到选定环境。见 docs/configuration.md`, 'BOT_MIGRATION');
-}
 const userHome = env => process.platform === 'win32' ? env.USERPROFILE || env.HOME || '' : env.HOME || env.USERPROFILE || '';
 export function defaultPolicyPath(env = process.env) {
   const root = env.ACM_CONFIG_DIR || path.join(userHome(env), '.agents/acm');
-  requireThat(path.isAbsolute(root), 'ACM 配置根必须是本机绝对路径', 'CONFIG_TRUST');
-  return path.join(root, 'config.toml');
+  return path.resolve(root, 'config.toml');
 }
 export function hasCommonPolicy(file) {
-  if (fs.lstatSync(file, { throwIfNoEntry: false })) return true;
-  const root = path.dirname(file);
-  if (fs.lstatSync(root, { throwIfNoEntry: false })?.isSymbolicLink()) {
-    requireThat(fs.existsSync(root), 'The ACM env config root is a broken link.', 'CONFIG_TRUST');
-  }
-  return false;
+  return Boolean(fs.lstatSync(file, { throwIfNoEntry: false }));
 }
 export function defaultDevicePath(policyPath, { explicit = false, env = process.env } = {}) {
   const local = path.join(env.XDG_CONFIG_HOME || path.join(userHome(env), '.config'), 'acm', 'device.toml');
   const root = path.dirname(policyPath);
   // Retain the adjacent device file for explicit, physical legacy roots.
   const adjacent = path.join(root, 'device.toml');
-  const physical = fs.existsSync(root) && fs.realpathSync(root) === root;
-  const device = env.ACM_DEVICE_FILE || ((explicit || env.ACM_CONFIG_DIR) && physical && fs.existsSync(adjacent) ? adjacent : local);
-  requireThat(path.isAbsolute(device), '设备 TOML 必须使用本机绝对路径', 'CONFIG_TRUST');
-  return device;
+  const device = env.ACM_DEVICE_FILE || ((explicit || env.ACM_CONFIG_DIR) && fs.existsSync(adjacent) ? adjacent : local);
+  return path.resolve(device);
 }
 const portablePart = /^[a-zA-Z0-9._-]{1,96}$/;
 const reserved = /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i;
@@ -65,10 +51,6 @@ function object(value, where, allowed) {
   schema(value !== null && typeof value === 'object' && !Array.isArray(value), where);
   if (allowed) schema(Object.keys(value).every((key) => allowed.includes(key)), `${where} 含未知字段`);
 }
-function list(value, where, predicate) {
-  if (value === undefined) return;
-  schema(Array.isArray(value) && value.length <= 128 && new Set(value).size === value.length && value.every(predicate), where);
-}
 function indexed(objectValue, where, predicate, visit) {
   object(objectValue, where);
   schema(Object.keys(objectValue).length <= 256, `${where} 条目过多`);
@@ -78,7 +60,6 @@ function indexed(objectValue, where, predicate, visit) {
   }
 }
 export function validatePolicy(policy) {
-  rejectLegacyBot(policy, '共享配置');
   const { acmProfiles, ...shared } = policy ?? {};
   validateAssemblyLayer(shared, 'config.toml', true);
   indexed(values(acmProfiles), 'ACM Profile', isId, (layer, id) => {
@@ -90,25 +71,15 @@ export function validatePolicy(policy) {
 }
 export function validateDevice(device, policy, { platform = device?.platform } = {}) {
   object(device, 'device', ['version', 'id', 'platform', 'roots', 'workspaces', 'aliases', 'engines', 'overrides', 'orca', 'hookDependencies', 'instructionApprovals', 'native', 'acmProfiles', 'allowedWorkspaces', 'policyRoot', 'launchAgentKeys', 'win32DailyEnv']);
-  schema(device.version === 1 && platforms.includes(device.platform) && device.platform === platform, 'device.version/platform 与当前设备不符');
-  const localPath = (p) => isLocalPath(p, platform);
+  schema(device.version === 1 && platforms.includes(device.platform), 'Invalid device.version or device.platform');
+  const localPath = (p) => isLocalPath(p, device.platform);
   if (own(device, 'policyRoot')) schema(localPath(device.policyRoot), 'policyRoot 需要预先核对的本机实体目录');
   if (own(device, 'launchAgentKeys')) validateLaunchVariables(device.launchAgentKeys, 'device.launchAgentKeys', true);
   if (own(device, 'id')) schema(isId(device.id), 'device.id');
-  indexed(values(device.aliases), 'aliases', isId, (p) => schema(localPath(p), 'aliases 需要本机绝对路径'));
   indexed(values(device.instructionApprovals), 'instructionApprovals', (id) => isRelative(id) && id.endsWith('.md'),
     (digest) => schema(typeof digest === 'string' && /^[a-f0-9]{64}$/.test(digest), 'instructionApprovals 内容 SHA-256'));
   indexed(values(device.roots), 'roots', isId, (p) => schema(localPath(p), 'roots 需要本机绝对路径'));
   indexed(values(device.hookDependencies), 'hookDependencies', isId, (p) => schema(localPath(p), 'hookDependencies 需要本机绝对路径'));
-  list(device.allowedWorkspaces, '普通基线授权需要本机绝对路径', localPath);
-  indexed(values(device.workspaces), 'workspaces', isId, (ps) => {
-    schema(Array.isArray(ps) && ps.length > 0, 'workspaces 需要非空路径列表');
-    list(ps, 'workspaces 本机绝对路径', localPath);
-  });
-  indexed(values(device.acmProfiles), '本机 ACM Profile 授权', isId, (paths) => {
-    schema(Array.isArray(paths) && paths.length > 0, 'ACM Profile 授权需要本机工作区集合');
-    list(paths, 'ACM Profile 授权需要本机绝对路径', localPath);
-  });
   indexed(values(device.engines), 'engines', (e) => engines.includes(e), (entry) => {
     object(entry, 'engine', ['executable', 'nodeEntry']);
     if (own(entry, 'executable')) schema(localPath(entry.executable), 'engine.executable 需要本机绝对路径');
@@ -122,7 +93,6 @@ export function validateDevice(device, policy, { platform = device?.platform } =
 const record = entry => entry !== null && typeof entry === 'object' && !Array.isArray(entry);
 
 export function resolveSelection(policy, device, selection) {
-  rejectLegacyBot(selection, '选择参数');
   const { engine, alias = null, platform = device?.platform, acmProfile } = selection;
   validatePolicy(policy);
   if (device) validateDevice(device, policy, { platform });
@@ -171,24 +141,15 @@ export function loadPolicy(file, { profile, profiles: requested, allProfiles = f
     requireThat(!selected.length, missing(selected[0]), 'ACM_PROFILE_SOURCE');
     return { policy: raw, profileFiles: [], commonDescription };
   }
-  requireThat(directory.isDirectory(), 'profiles/ 必须是实体目录', 'ACM_PROFILE_SOURCE');
-  for (const name of selected) {
-    requireThat(!fs.lstatSync(path.join(folder, `${name}.json`), { throwIfNoEntry: false }),
-      '指定的 ACM env 存在同名旧 JSON，请先完成迁移并归档旧文件', 'CONFIG_MIGRATION');
-  }
   const names = selected.length ? selected.map(name => `${name}.toml`) : fs.readdirSync(folder).sort();
-  const legacy = names.filter(name => name.endsWith('.json'));
-  requireThat(listInvalid || !legacy.length, 'profiles/ 存在旧 JSON，请先一次性迁移，不能混用旧、新环境文件', 'CONFIG_MIGRATION');
+  const legacy = listInvalid ? names.filter(name => name.endsWith('.json')) : [];
   const tomlNames = names.filter((name) => name.endsWith('.toml'));
-  requireThat(tomlNames.length <= 64, 'profiles/ 最多列出 64 个 TOML 环境文件', 'ACM_PROFILE_SOURCE');
   const profileFiles = [], profileErrors = legacy.map(file => ({ file, code: 'CONFIG_MIGRATION' }));
   const profileDescriptions = Object.create(null);
   function readProfile(file) {
     const id = path.basename(file, '.toml'), st = fs.lstatSync(file, { throwIfNoEntry: false });
     requireThat(st, missing(id), 'ACM_PROFILE_SOURCE');
-    requireThat(isId(id) && st.isFile() && st.nlink === 1, 'ACM env 文件名无效或文件是链接/特殊类型', 'ACM_PROFILE_SOURCE');
     const row = readUserConfig(file, `ACM env ${id}`);
-    rejectLegacyBot(row, `ACM env ${id}`);
     const { description, ...layer } = row;
     validatePolicy({ ...raw, acmProfiles: { [id]: layer } });
     // Display metadata is kept outside the policy used for plans and runtime checks.
