@@ -30,7 +30,6 @@ function parse(command, args, launch = false) {
     const option = optionFor(options, token);
     const key = option?.name.slice(2);
     const multiple = key === 'env' && (launch || option.repeatable);
-    requireThat(!/^--bot(?:=|$)/.test(token), '不再接受 --bot；请审阅旧 Bot 覆盖/限制后改选 --env。见 docs/configuration.md', 'BOT_MIGRATION');
     requireThat(token.startsWith('--') && option && (multiple || !Object.hasOwn(opts, key)), '不支持或重复的命令参数', 'USAGE');
     if (option.type === 'boolean') opts[key] = true;
     else {
