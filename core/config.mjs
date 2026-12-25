@@ -160,7 +160,6 @@ export function loadPolicy(file, { profile, profiles: requested, allProfiles = f
   const profiles = Object.fromEntries(tomlNames.flatMap(name => {
     const file = path.join(folder, name);
     try {
-      requireThat(!legacy.includes(name.replace(/\.toml$/, '.json')), 'Profile 存在同名旧 JSON', 'CONFIG_MIGRATION');
       const entry = readProfile(file);
       profileFiles.push(file);
       return [entry];
