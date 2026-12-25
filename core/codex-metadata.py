@@ -9,9 +9,6 @@ try:
     if len(raw) > 512 * 1024:
         raise ValueError
     config = tomllib.loads(raw.decode('utf-8'))
-    if 'profile' in config or 'profiles' in config:
-        print(json.dumps({'legacyProfiles': True}))
-        sys.exit(0)
     settings = config.get('skills', {})
     if set(settings) - {'config'}:
         raise ValueError
