@@ -3,7 +3,7 @@ import { pythonCommand } from './host.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { mergeAssembly, mergeAssemblyLayers, mergeLaunchVariables, selectedEnvLayers, validateAssemblyLayer, validateLaunchVariables } from './assembly.mjs';
+import { mergeAssembly, mergeAssemblyLayers, mergeLaunchVariables, orderedEnvNames, selectedEnvLayers, validateAssemblyLayer, validateLaunchVariables } from './assembly.mjs';
 
 export const engines = ['codex', 'pi', 'claude', 'dsh'];
 export const platforms = ['linux', 'darwin', 'win32'];
@@ -157,18 +157,36 @@ export function loadPolicy(file, { profile, profiles: requested, allProfiles = f
     if (label) profileDescriptions[id] = label;
     return [id, layer];
   }
-  const profiles = Object.fromEntries(tomlNames.flatMap(name => {
+  const profiles = Object.create(null);
+  const queued = new Set(tomlNames);
+  for (const name of tomlNames) {
     const file = path.join(folder, name);
     try {
-      const entry = readProfile(file);
+      const [id, layer] = readProfile(file);
       profileFiles.push(file);
-      return [entry];
+      profiles[id] = layer;
+      if (selected.length) {
+        for (const dependency of layer.include ?? []) {
+          const child = dependency + '.toml';
+          if (queued.has(child)) continue;
+          queued.add(child);
+          tomlNames.push(child);
+        }
+      }
     } catch (error) {
       if (!listInvalid || selected.length) throw error;
       profileErrors.push({ file: name, code: error instanceof AcmError ? error.code : 'IO' });
-      return [];
     }
-  }));
+  }
+  if (listInvalid && !selected.length) {
+    for (const id of Object.keys(profiles)) {
+      try { orderedEnvNames(profiles, [id]); }
+      catch (error) {
+        delete profiles[id];
+        profileErrors.push({ file: id + '.toml', code: error instanceof AcmError ? error.code : 'IO' });
+      }
+    }
+  } else orderedEnvNames(profiles, selected.length ? selected : Object.keys(profiles));
   return { policy: validatePolicy({ ...raw, acmProfiles: profiles }), profileFiles, profileErrors, commonDescription, profileDescriptions };
 }
 

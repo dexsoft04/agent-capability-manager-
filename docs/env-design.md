@@ -9,6 +9,8 @@
 
 在项目 `.env` 中写 `ACM_ENVS=NAME`。单独运行 `acm` 会显示找到的 `.env`、它选择的 env、本机 env 和三条下一步命令。用 `acm preview` 查看摘要，或用 `acm preview --env NAME` 临时改选。摘要默认折叠 Skill、MCP 和 Hook 的明细，分别用 `--skills`、`--mcp` 和 `--hooks` 按来源展开。上下文缺少估算依据的分项显示为「不可得」。完整预览使用 `--json` 或 `--porcelain=v1`。
 
+命名 env 可在 TOML 顶层用 `include = ["base-client", "engine-tools"]` 引用同目录的其他 env。先按列表顺序展开引用，再合并当前 env 的选择，同 ID 仍由最后一层决定。在命令行重复选中已被引用的 env 时，它只出现一次。引用缺失和循环会报告配置错误。预览 JSON 的 `selection.resolvedEnvs` 显示发生展开时的合并顺序。
+
 ## 目的
 
 ACM 用于减少每次 Agent 会话默认进入模型上下文的内容。env 按工作场景选择当前所需的 Skill、Hook、MCP 和规则，目录 `.env` 让项目声明默认选择，按需覆盖即可复用同一原生入口。能力隔离服务于减少上下文占用。增加默认内容的改动须记录理由与占用数据。

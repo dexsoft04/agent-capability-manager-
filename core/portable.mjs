@@ -3,7 +3,8 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
-import { validateAssemblyLayer, mergeAssembly, mergeLaunchVariables } from './assembly.mjs';
+import { isDeepStrictEqual } from 'node:util';
+import { validateAssemblyLayer, mergeAssembly, mergeAssemblyLayers, mergeLaunchVariables, orderedEnvNames, selectedEnvLayers } from './assembly.mjs';
 import { launchDeclarations, launchKeyHelper, launchVariableView, overlayLaunchVariables,
   readLaunchDevice, readLaunchPolicy } from './program-launch.mjs';
 import { AcmError, configDescription, defaultDevicePath, defaultPolicyPath, isId, isLocalPath, parseUserToml,
@@ -76,29 +77,43 @@ function entries(assembly) {
     ? (assembly[kind] ? [assembly[kind]] : []) : kind === 'hooks' ? assembly.hooks.selection ?? [] : assembly[kind]]));
 }
 
-function required(common, profile) {
-  mergeLaunchVariables(common, profile);
-  return Object.entries(entries(mergeAssembly(common, profile))).flatMap(([kind, rows]) => rows
+function references(assembly) {
+  return Object.entries(entries(assembly)).flatMap(([kind, rows]) => rows
     .filter(row => row.mode !== 'disabled').map(row => ({ kind, name: row.id ?? row.file })));
 }
+
+function required(common, profile) {
+  mergeLaunchVariables(common, profile);
+  return references(mergeAssembly(common, profile));
+}
+
+const envMap = rows => Object.fromEntries(rows.filter(row => row.layer).map(row => [row.name, row.layer]));
 
 function activeProfiles(dir, browseCommon) {
   if (!stat(dir.profiles)) return [];
   const names = fs.readdirSync(dir.profiles).filter(file => file.endsWith('.toml') && isId(file.slice(0, -5)));
   fail(names.length <= 64, 'Too many local profiles.');
-  return names.sort().map(file => {
+  const profiles = names.sort().map(file => {
     const name = file.slice(0, -5);
     const snapshot = resourceSnapshot(dir, 'profile', name);
     try {
       const selected = profileLayer(snapshot.files, name, !browseCommon);
-      if (browseCommon) {
-        mergeAssembly(browseCommon, selected.layer);
-        launchDeclarations({ ...browseCommon, acmProfiles: { [name]: selected.layer } }, name);
-      }
       return { name, files: snapshot.files, ...selected };
     }
     catch (error) { return { name, invalid: true, ...(error instanceof AcmError && { detail: error.message }) }; }
   });
+  const acmProfiles = envMap(profiles);
+  for (const row of profiles) {
+    if (row.invalid) continue;
+    try {
+      orderedEnvNames(acmProfiles, [row.name]);
+      if (browseCommon) launchDeclarations({ ...browseCommon, acmProfiles }, row.name);
+    } catch (error) {
+      row.invalid = true;
+      if (error instanceof AcmError) row.detail = error.message;
+    }
+  }
+  return profiles;
 }
 
 function commonSnapshot(dir, forTransfer = true) {
@@ -182,11 +197,12 @@ function checkProfile(dir, opts) {
   const profile = capture(dir, 'profile', name);
   fail(profile, `Unknown local ACM env: ${name}.`, 'PORTABLE_CONFIG');
   const common = commonSnapshot(dir, false).layer;
-  const layer = profileLayer(profile, name, false).layer;
-  const selection = required(common, layer);
+  const policy = { ...common, acmProfiles: envMap(activeProfiles(dir, common)) };
+  const assembly = mergeAssemblyLayers(selectedEnvLayers(policy, [name]));
+  const selection = references(assembly);
   const policyPath = defaultPolicyPath();
   const dotenv = projectLaunchSelection([name]).launchVariables;
-  const variables = launchDeclarations({ ...common, acmProfiles: { [name]: layer } }, name, dotenv);
+  const variables = launchDeclarations(policy, name, dotenv);
   const ambient = overlayLaunchVariables(overlayLaunchVariables(process.env, variables), dotenv);
   const missing = [];
   let hooksVerified;
@@ -214,22 +230,25 @@ function checkProfile(dir, opts) {
   const status = missing.length ? 'incomplete' : 'ready';
   return { name, status, missing, verdict: { basis: 'local-launch', status },
     ...(variables.length && { launchVariables: launchVariableView(variables) }),
-    ...((common.hooks?.require_native || layer.hooks?.require_native || selection.some(({ kind }) => kind === 'hooks')) &&
+    ...((assembly.hooks.require_native || selection.some(({ kind }) => kind === 'hooks')) &&
       { nativeHookRegistration: hooksVerified ? 'verified' : 'not-checked' }) };
 }
 
 function describe(dir, opts) {
   const profile = capture(dir, 'profile', opts.name);
   fail(profile, `Unknown local ACM env: ${opts.name}.`, 'PORTABLE_CONFIG');
-  const { layer, description } = profileLayer(profile, opts.name, false);
-  const common = commonSnapshot(dir, false).layer, merged = mergeAssembly(common, layer);
-  const variables = launchDeclarations({ ...common, acmProfiles: { [opts.name]: layer } }, opts.name);
+  const { description } = profileLayer(profile, opts.name, false);
+  const common = commonSnapshot(dir, false).layer;
+  const policy = { ...common, acmProfiles: envMap(activeProfiles(dir, common)) };
+  const layers = selectedEnvLayers(policy, [opts.name]);
+  const merged = mergeAssemblyLayers(layers);
+  const variables = launchDeclarations(policy, opts.name);
   const selected = entries(merged);
   const origin = opts.origin && libraryOrigin(opts.origin);
   for (const [kind, rows] of Object.entries(selected)) {
     selected[kind] = rows.flatMap(row => {
-      const source = row.file ? (layer[kind] ? 'profile' : 'common') :
-        layer[kind]?.[row.required ? 'required' : row.mode]?.includes(row.id) ? 'profile' : 'common';
+      const source = layers.findLast(([, layer]) => row.file ? layer[kind]?.file === row.file :
+        layer[kind]?.[row.required ? 'required' : row.mode]?.includes(row.id))?.[0] ? 'profile' : 'common';
       const metadata = kind === 'skills' || !opts.json && opts[kind] ? describeAsset(dir, kind, row) : {};
       if (origin && (kind !== 'skills' || libraryOrigin(metadata.origin) !== origin)) return [];
       return [{ ...row, source, ...(kind === 'skills' && { origin: libraryOrigin(metadata.origin) }), ...(!opts.json && { metadata }) }];
@@ -246,7 +265,7 @@ function describe(dir, opts) {
     ...(!opts.origin && variables.length && { launchVariables: launchVariableView(variables) }),
     entries: selected, requireNativeHooks: {
     value: !opts.origin && merged.hooks.require_native,
-    sources: opts.origin ? [] : [...(common.hooks?.require_native ? ['common'] : []), ...(layer.hooks?.require_native ? ['profile'] : [])],
+    sources: opts.origin ? [] : [...new Set(layers.filter(([, layer]) => layer.hooks?.require_native).map(([name]) => name ? 'profile' : 'common'))],
   } };
 }
 
@@ -306,7 +325,9 @@ function apply(dir, opts) {
   fail(!ordinary || fingerprint(ordinary) === fingerprint(profile.files), 'Profile already exists with different content. Edit it directly or remove it first.', 'PORTABLE_CONFLICT');
   const sources = opts.assets && physicalDirectory(path.resolve(opts.assets));
   const sourceDir = { ...dir, roots: dir.sources, skills: sources || dir.skills, writeLocations: false };
-  const selection = [...required(common.layer, {}), ...required(common.layer, profile.layer)];
+  const acmProfiles = { ...envMap(activeProfiles(dir)), [name]: profile.layer };
+  const assembled = mergeAssemblyLayers(selectedEnvLayers({ ...common.layer, acmProfiles }, [name]));
+  const selection = [...required(common.layer, {}), ...references(assembled)];
   const decisions = new Map(), changes = [], reused = [];
   const read = boundedReader(({ kind, name }) => {
     const key = assetKey({ kind, name });
@@ -427,6 +448,7 @@ function unpack(source) {
     }
   }
   fail(common && profiles.size <= 64, 'ZIP must contain one common TOML and at most 64 profiles.', 'PORTABLE_ZIP');
+  orderedEnvNames(Object.fromEntries([...profiles].map(([id, profile]) => [id, profile.layer])), [...profiles.keys()]);
   const chosen = [required(common.layer, {}), ...[...profiles.values()].map(({ layer }) => required(common.layer, layer))].flat();
   const referenced = new Set();
   for (const ref of chosen) {
@@ -480,8 +502,15 @@ function importPackage(dir, incoming, force) {
   } else record(common);
   const plannedCommon = common.change && !missingCommon.length ? incoming.common.layer : current;
   const published = new Map();
-  for (const [name, profile] of incoming.profiles) {
+  const definitions = Object.fromEntries([...incoming.profiles].map(([id, profile]) => [id, profile.layer]));
+  for (const name of orderedEnvNames(definitions, [...incoming.profiles.keys()])) {
+    const profile = incoming.profiles.get(name);
     const { missing } = availability(required(incoming.common.layer, profile.layer), projected);
+    for (const dependency of orderedEnvNames(definitions, [name]).slice(0, -1)) {
+      if (!isDeepStrictEqual(published.get(dependency) ?? prior.get(dependency), definitions[dependency])) {
+        missing.push({ kind: 'env', name: dependency, reason: 'missing-or-conflicting-include' });
+      }
+    }
     if (!plannedCommon || fingerprintAssembly(plannedCommon, profile.layer) !== fingerprintAssembly(incoming.common.layer, profile.layer)) {
       missing.push({ kind: 'common', name: 'common', reason: 'missing-or-conflicting-common-config' });
     }
@@ -524,8 +553,8 @@ function fingerprintAssembly(common, profile) {
 }
 
 function neededElsewhere(dir, kind, name) {
-  if (kind === 'profile') return false;
   const profiles = activeProfiles(dir);
+  if (kind === 'profile') return profiles.some(row => row.name !== name && row.layer?.include?.includes(name));
   if (profiles.some(row => row.invalid)) return true;
   if (kind === 'common') return profiles.length > 0;
   const common = commonSnapshot(dir).layer;
@@ -567,12 +596,14 @@ export function portable(action, opts) {
     const target = resourcePath(dir, 'profile', opts.name);
     const exists = Boolean(capture(dir, 'profile', opts.name));
     return { name: opts.name, status: exists ? 'would-remove' : 'unchanged', path: target,
-      references: exists ? dotenvReferences(opts.name, process.cwd(), dir.home) : [] };
+      references: exists ? [...dotenvReferences(opts.name, process.cwd(), dir.home),
+        ...activeProfiles(dir).filter(row => row.layer?.include?.includes(opts.name)).map(row => resourcePath(dir, 'profile', row.name))] : [] };
   }
   return withDeviceLock(dir, () => {
     if (action === 'apply') return apply(dir, opts);
     if (action === 'undo-import') return undoImport(dir, opts.name, (kind, name) => neededElsewhere(dir, kind, name));
     const before = capture(dir, 'profile', opts.name);
+    fail(!before || !neededElsewhere(dir, 'profile', opts.name), `ACM env is included by another env: ${opts.name}.`, 'PORTABLE_CONFIG');
     if (before) replace(dir, { kind: 'profile', name: opts.name, before, after: null });
     return { name: opts.name, status: before ? 'removed' : 'unchanged', path: resourcePath(dir, 'profile', opts.name) };
   });

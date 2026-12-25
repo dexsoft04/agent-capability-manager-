@@ -37,6 +37,7 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
   const { policy, commonPresent, commonDescription, profileDescriptions } = readLaunchPolicy(names, policyPath, loadOptions);
   const conflicts = action === 'preview' ? [] : undefined;
   const layers = selectedEnvLayers(policy, names);
+  const resolvedEnvs = layers.slice(1).map(([name]) => name);
   const assembly = mergeAssemblyLayers(layers, conflicts);
   const output = opts.json ? data => outputJson(data, io.redact) : (report, device) => {
     if (action === 'registry') return printRegistry(report, launchVariables, io.redact);
@@ -63,6 +64,7 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
     ...(launchVariables.length && { launchVariables }),
     ...(previewArgv !== undefined && { nativeArguments: describeNativeArgs(opts.engine, previewArgv) }),
     ...(conflicts && { selection: { envs: names.map(name => ({ name, source: projectEnv?.source ?? 'cli' })),
+      ...((resolvedEnvs.length !== names.length || resolvedEnvs.some((name, index) => name !== names[index])) && { resolvedEnvs }),
       dotenvPath: projectEnv?.dotenvPath ?? null, conflicts } }),
   };
   const deviceInput = opts.device ? readLaunchDevice(devicePath) : undefined;

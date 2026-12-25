@@ -49,6 +49,25 @@ const observe = ['--', process.execPath, '-e', `console.log(JSON.stringify([
   process.env.EXAMPLE_MODE, process.env.EXAMPLE_ORIGIN, process.env.EXAMPLE_DEV, process.env.EXAMPLE_COMMON,
 ]))`];
 
+test('named includes load transitively, preserve local overrides and coalesce explicit repeats', t => {
+  const f = fixture(t);
+  f.put('config/profiles/feature.toml', 'include = ["another"]\n[skills]\nvisible = ["skill-a"]\n');
+  f.put('config/profiles/another.toml', '[skills]\nvisible = ["skill-b"]\n');
+  f.put('config/profiles/platform.toml', 'include = ["feature", "empty"]\n[skills]\nexplicit = ["skill-b"]\n');
+  f.put('config/profiles/empty.toml', 'description = "A selectable increment"\n');
+  const run = envs => f.json(['preview', '--env', envs, '--json']);
+  const one = run('platform');
+  assert.deepEqual(one.selection.resolvedEnvs, ['another', 'feature', 'empty', 'platform']);
+  assert.deepEqual(run('empty,feature,platform,another').assembly, one.assembly);
+  assert.deepEqual(one.assembly.skills.map(({ id, mode }) => [id, mode]), [['skill-a', 'visible'], ['skill-b', 'explicit']]);
+  f.put('config/profiles/empty.toml', '[skills]\nvisible = ["skill-c"]\n');
+  assert.deepEqual(run('platform').assembly.skills.map(({ id }) => id), ['skill-a', 'skill-b', 'skill-c']);
+  f.put('config/profiles/another.toml', 'include = ["nonexistent"]\n');
+  assert.match(f.invoke(['preview', '--env', 'platform', '--json']).stderr, /does not exist: nonexistent/);
+  f.put('config/profiles/another.toml', 'include = ["platform"]\n');
+  assert.match(f.invoke(['preview', '--env', 'platform', '--json']).stderr, /include cycle/);
+});
+
 test('the nearest dotenv wins without merging, and CLI selection does not skip dotenv variables', t => {
   const f = fixture(t);
   const inherited = { ACM_ENVS: 'example-dev', EXAMPLE_ORIGIN: 'process' };

@@ -42,7 +42,32 @@ export function mergeLaunchVariables(shared, profile) {
 }
 
 export function selectedEnvLayers(policy, names) {
-  return [[null, policy], ...names.map(name => [name, policy.acmProfiles[name]])];
+  return [[null, policy], ...orderedEnvNames(policy.acmProfiles, names).map(name => [name, policy.acmProfiles[name]])];
+}
+
+export function orderedEnvNames(profiles, names) {
+  const active = new Set(), added = new Set(), included = new Set(), order = [];
+  function visit(name) {
+    requireThat(own(profiles, name), `ACM env does not exist: ${name}.`, 'ACM_PROFILE_SOURCE');
+    requireThat(!active.has(name), `ACM env include cycle: ${[...active, name].join(' → ')}.`, 'ACM_PROFILE_SOURCE');
+    if (added.has(name)) return;
+    active.add(name);
+    for (const dependency of profiles[name].include ?? []) {
+      included.add(dependency);
+      visit(dependency);
+    }
+    active.delete(name);
+    added.add(name);
+    order.push(name);
+  }
+  for (const name of names) visit(name);
+  // An explicit repeat of an included env has the same place as the include.
+  if (names.some(name => included.has(name))) {
+    added.clear();
+    order.length = 0;
+    for (const name of names.filter(name => !included.has(name))) visit(name);
+  }
+  return order;
 }
 
 export function mergeLaunchVariableLayers(layers, conflicts) {
@@ -62,8 +87,12 @@ export function mergeLaunchVariableLayers(layers, conflicts) {
 }
 
 export function validateAssemblyLayer(data, label, shared = false) {
-  keys(data, [...Object.keys(states), 'rules', 'instructions', 'launch', ...(shared ? ['version'] : [])], label);
+  keys(data, [...Object.keys(states), 'rules', 'instructions', 'launch', ...(shared ? ['version'] : ['include'])], label);
   if (shared) requireThat(data.version === 2, '装配配置需要 version = 2', 'ASSEMBLY_CONFIG');
+  if (own(data, 'include')) {
+    requireThat(Array.isArray(data.include) && data.include.length <= 64 && data.include.every(isId) &&
+      new Set(data.include).size === data.include.length, `${label}.include requires distinct env names.`, 'ASSEMBLY_CONFIG');
+  }
   if (own(data, 'launch')) {
     keys(data.launch, ['env'], `${label}.launch`);
     if (own(data.launch, 'env')) validateLaunchVariables(data.launch.env, `${label}.launch.env`);
