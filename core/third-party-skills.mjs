@@ -20,11 +20,12 @@ export function readThirdPartySources(root) {
     Object.keys(manifest).every((key) => ['version', 'skills'].includes(key)), 'Invalid third-party source manifest.');
   const seen = new Set();
   for (const row of manifest.skills) {
-    check(row && Object.keys(row).length === 5 && isId(row.id) && !seen.has(row.id) &&
+    check(row && Object.keys(row).every(key => ['id', 'repository', 'revision', 'directory', 'sha256'].includes(key)) &&
+      isId(row.id) && !seen.has(row.id) &&
       typeof row.repository === 'string' && /^https:\/\/[a-z0-9.-]+\/[A-Za-z0-9_.\/-]+$/i.test(row.repository) &&
-      /^[0-9a-f]{40}$/.test(row.revision) &&
+      (row.revision === undefined || /^[0-9a-f]{40}$/.test(row.revision)) &&
       (row.directory === '.' || isRelative(row.directory)) &&
-      /^[0-9a-f]{64}$/.test(row.sha256), 'Invalid pinned third-party skill source.');
+      (row.sha256 === undefined || /^[0-9a-f]{64}$/.test(row.sha256)), 'Invalid third-party skill source.');
     seen.add(row.id);
   }
   return manifest.skills;
@@ -68,9 +69,10 @@ function fetchPackage(row, target) {
   const temp = fs.mkdtempSync(path.join(path.dirname(target), '.acm-source-'));
   try {
     git(temp, ['init', '--bare', '--template=']);
-    git(temp, ['fetch', '--depth=1', '--no-tags', '--', row.repository, row.revision]);
-    check(git(temp, ['rev-parse', 'FETCH_HEAD']).toString().trim() === row.revision, 'Fetched skill revision did not match.');
-    const source = row.directory === '.' ? row.revision + '^{tree}' : row.revision + ':' + row.directory;
+    git(temp, ['fetch', '--depth=1', '--no-tags', '--', row.repository, row.revision ?? 'HEAD']);
+    const revision = git(temp, ['rev-parse', 'FETCH_HEAD^{commit}']).toString().trim();
+    check(/^[0-9a-f]{40}$/.test(revision) && (!row.revision || revision === row.revision), 'Fetched skill revision did not match.');
+    const source = row.directory === '.' ? revision + '^{tree}' : revision + ':' + row.directory;
     const members = git(temp, ['ls-tree', '-r', '-z', source]).toString().split('\0').filter(Boolean);
     check(members.length > 0 && members.length < 1000, 'Invalid recorded skill subtree.');
     const staged = path.join(temp, 'package');
@@ -86,10 +88,12 @@ function fetchPackage(row, target) {
       fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
       fs.writeFileSync(file, data, { flag: 'wx', mode: mode === '100755' ? 0o700 : 0o600 });
     }
-    check(findSkills().nameOf(path.join(staged, 'SKILL.md')) === row.id && packageDigest(staged) === row.sha256,
+    const sha256 = packageDigest(staged);
+    check(findSkills().nameOf(path.join(staged, 'SKILL.md')) === row.id && (!row.sha256 || sha256 === row.sha256),
       'Skill package name or checksum did not match.');
     check(!status(target), 'A local skill appeared during installation.');
     fs.renameSync(staged, target);
+    return { revision, sha256 };
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
   }
@@ -114,12 +118,12 @@ export function installThirdPartySources(home, records, dryRun) {
     try {
       const target = path.join(library, row.id);
       if (status(target)) {
-        const same = status(target).isDirectory() && packageDigest(target) === row.sha256;
+        const same = row.sha256 && status(target).isDirectory() && packageDigest(target) === row.sha256;
         results.push({ id: row.id, status: same ? 'reused' : 'local-content-preserved' });
       } else if (dryRun) results.push({ id: row.id, status: 'pending-fetch' });
       else {
-        fetchPackage(row, target);
-        results.push({ id: row.id, status: 'installed' });
+        const resolved = fetchPackage(row, target);
+        results.push({ id: row.id, status: 'installed', ...resolved });
       }
     } catch (error) {
       results.push({ id: row.id, status: status(path.join(library, row.id)) ? 'local-content-preserved' : 'failed',

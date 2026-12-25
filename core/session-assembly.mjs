@@ -280,17 +280,24 @@ function assemblePi(stage, plan, servers, argv) {
     if (row.discoverAfterNative) skillPaths.push(file);
     else args.push('--skill', file);
   }
-  if (Object.keys(plan.documents).length || plan.filters.length || servers.length || skillPaths.length) {
+  if (Object.keys(plan.documents).length || plan.filters.length || plan.bindings.manualSkills.length || servers.length || skillPaths.length) {
     const file = path.join(stage, 'guidance.mjs');
     fs.writeFileSync(file, `import { realpathSync } from 'node:fs';
 const documents = ${JSON.stringify(plan.documents, (name, value) => name === 'approval' ? undefined : value)};
 const filters = new Map(${JSON.stringify(plan.filters.map(row => [row.id, row]))});
+const manualSkills = new Map(${JSON.stringify(plan.bindings.manualSkills)});
 const servers = ${JSON.stringify(servers)};
 const skillPaths = ${JSON.stringify(skillPaths)};
+const namespace = name => name.toLowerCase().replaceAll('-', '_');
 export default function (pi) {
-  for (const { id, ...server } of servers) pi.registerMcpServer?.(id, server);
   if (skillPaths.length) pi.on('resources_discover', () => ({ skillPaths }));
   pi.on('before_agent_start', (event) => {
+    const registered = pi.getMcpServers?.() ?? [];
+    for (const { id, ...server } of servers) {
+      if (!registered.some(entry => namespace(entry.name) === namespace(id))) {
+        pi.registerMcpServer?.(id, server);
+      }
+    }
     const context = event.systemPromptOptions;
     const pending = Object.entries(documents).filter(([, ref]) =>
       !context?.contextFiles?.some(file => {
@@ -304,6 +311,10 @@ export default function (pi) {
       return;
     }
     context.skills = context.skills.filter(skill => {
+      const source = manualSkills.get(skill.name);
+      if (source) {
+        try { if (realpathSync(skill.filePath) === source) return false; } catch {}
+      }
       const match = filters.get(skill.name);
       if (!match || skill.sourceInfo?.scope !== 'user' || skill.sourceInfo?.origin !== 'top-level' ||
           !['auto', 'local'].includes(skill.sourceInfo?.source) ||
@@ -360,7 +371,7 @@ export function probeNativeSession(target, engine, ambient) {
 
 export async function launchNativeSession(plan, engine, argv, ambient, launch) {
   const { servers } = plan.bindings;
-  const staged = plan.additions.length || plan.filters.length || Object.keys(plan.documents).length ||
+  const staged = plan.additions.length || plan.filters.length || plan.bindings.manualSkills.length || Object.keys(plan.documents).length ||
     Object.keys(plan.claudeOverrides ?? {}).length || servers.length;
   if (!staged) return launch(argv, ambient);
   let stage, invocation;
@@ -491,7 +502,8 @@ function sessionBindings(assembly, device, { engine, workspace }, { root, home, 
     assets.trust(file);
     const data = parseUserToml(boundedFile(file, 64 * 1024), 'native session binding');
     check(data.version === 1 && (data.engine_version === undefined || typeof data.engine_version === 'string') && Object.keys(data).every(k =>
-      ['version', 'engine_version', 'mcp', 'hooks'].includes(k)) && ['mcp', 'hooks'].every(k => !own(data, k) || object(data[k])),
+      ['version', 'engine_version', 'mcp', 'hooks', 'manual_skills'].includes(k)) &&
+      ['mcp', 'hooks', 'manual_skills'].every(k => !own(data, k) || object(data[k])),
       'Invalid session binding schema.');
     return mapped = data;
   };
@@ -515,6 +527,27 @@ function sessionBindings(assembly, device, { engine, workspace }, { root, home, 
     check(object(data.mcp_servers), 'Trusted MCP definition table is missing.');
     return source = data.mcp_servers;
   };
+  const manualSkills = [];
+  if (engine === 'pi') {
+    let entries;
+    try { entries = contract().manual_skills; } catch {}
+    for (const [id, binding] of Object.entries(entries ?? {})) {
+      try {
+        check(/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id) && object(binding) &&
+          Object.keys(binding).length === 3 && typeof binding.workspace === 'string' &&
+          path.isAbsolute(binding.workspace) && typeof binding.file === 'string' &&
+          path.isAbsolute(binding.file) && digest(binding.sha256), 'Invalid Pi manual skill binding.');
+        if (binding.workspace !== workspace) continue;
+        const file = binding.file;
+        check(file === path.join(workspace, 'skills', id, 'SKILL.md') &&
+          snapshot.inspect(file)?.isFile() && hash(boundedFile(file, 1024 * 1024)) === binding.sha256 &&
+          skillMetadata(file).name === id, 'The reviewed Pi project skill path or content changed.');
+        manualSkills.push([id, file]);
+      } catch (error) {
+        problems.push(`Pi project Skill ${id}: ${error instanceof AcmError ? error.message : 'Source is unreadable.'}`);
+      }
+    }
+  }
   function resolveMcp(id, target, bindings) {
     const aliases = Object.keys(bindings).filter(name => nameKey(name) === nameKey(id));
     check(aliases.length === 1, 'MCP binding name is ambiguous.');
@@ -522,11 +555,12 @@ function sessionBindings(assembly, device, { engine, workspace }, { root, home, 
       (target.exposure === undefined || engine === 'pi' && ['deferred', 'direct', 'codemode'].includes(target.exposure)), 'Invalid native MCP target binding.');
     let actual;
     try { actual = sources(); } catch (error) {
-      return { status: 'native-unverified', reason: error instanceof AcmError ? error.message : 'Native discovery remains with the engine.' };
+      if (engine !== 'pi') return { status: 'native-unverified', reason: error instanceof AcmError ? error.message : 'Native discovery remains with the engine.' };
+      actual = { names: {} };
     }
     const nativeScopes = Object.keys(actual.names).filter(scope => actual.names[scope].some(name => nameKey(name) === nameKey(id)));
     if (nativeScopes.length) return { status: 'native-conflict-kept', nativeScopes, reason: 'An independent native MCP declaration has priority.' };
-    if (actual.dynamic || actual.opaque) {
+    if (actual.opaque) {
       return { status: 'native-unverified', reason: actual.opaque ?? 'Pi native extensions may own this MCP ID.' };
     }
     const definitionsById = definitions();
@@ -586,5 +620,5 @@ function sessionBindings(assembly, device, { engine, workspace }, { root, home, 
       return { ...row, ...result };
     });
   }
-  return { ...results, problems, servers };
+  return { ...results, problems, servers, manualSkills };
 }
