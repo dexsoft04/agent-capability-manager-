@@ -109,12 +109,13 @@ function codex(root, home, dirs, addStamp, profile, assemblyOptions, entrySetsPr
     const selected = inspectCodexSelection(assembly, { ...assemblyOptions, root, dirs, config, named, addStamp, skills,
       nativeSkills: plugins => codexOriginSkills(root, rules, plugins, assembly.skills.length || assembly.workflows.length ? list : undefined),
       trust, bestEffort: true });
-    const args = ['--no-daemon', ...(profile ? ['--profile', profile] : []), ...selected.args];
+    const args = [...(profile ? ['--profile', profile] : []), ...selected.args];
     if (delta.length) {
       const override = `skills.config=[${delta.map(file => `{path=${tomlString(file)},enabled=false}`).join(',')}]`;
       stop(Buffer.byteLength(override) < 100 * 1024, 'Codex 技能状态超过单个启动参数的安全长度');
       args.push('-c', override);
     }
+    if (selected.args.length || delta.length) args.unshift('--no-daemon');
     return { args, selection: selected.results, selectionIssues: selected.issues, sourceDigests: selected.fingerprints };
   }
   const args = profile ? ['--profile', profile] : [];
