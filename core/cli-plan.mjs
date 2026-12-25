@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { defaultDevicePath, defaultPolicyPath, requireThat, resolveSelection, validateDevice } from './config.mjs';
 import { contamination, executable } from './adapters.mjs';
-import { compare, doctor, prepare, requireTrustedConfiguration, withWorkspaceTrust } from './plan.mjs';
+import { compare, doctor, prepare } from './plan.mjs';
 import { run } from './run.mjs';
 import { managedPiDevice, prepareNativeSession, probeNativeSession } from './session-assembly.mjs';
 import { SessionStore } from './store.mjs';
@@ -30,18 +30,10 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
   const entryName = parsedEntry?.program ?? opts.entry;
   const possibleEntry = entryName ?? (nativeLaunch && !opts.engine ? program : undefined);
   const policyPath = opts.policy ? path.resolve(opts.policy) : defaultPolicyPath();
-  const resolveEntry = ambient => {
-    if (!possibleEntry) return;
-    const entry = engineEntry(possibleEntry, ambient);
-    if (entryName) requireThat(entry && (!opts.engine || entry.engine === opts.engine), opts.entry
-      ? 'The selected entry could not be verified as this engine.'
-      : 'The native wrapper could not be verified in the launch environment.', 'ENGINE_ENTRY');
-    return entry;
-  };
   const devicePath = opts.device ? path.resolve(opts.device) : defaultDevicePath(policyPath, { explicit: Boolean(opts.policy) });
   const hasDevice = Boolean(fs.lstatSync(devicePath, { throwIfNoEntry: false }));
   const loadOptions = { devicePath, explicitPolicy: Boolean(opts.policy), allProfiles: action === 'registry' };
-  const { policy, profileFiles, resolvedPolicy, commonPresent, commonDescription, profileDescriptions } = readLaunchPolicy(names, policyPath, loadOptions);
+  const { policy, commonPresent, commonDescription, profileDescriptions } = readLaunchPolicy(names, policyPath, loadOptions);
   const conflicts = action === 'preview' ? [] : undefined;
   const layers = selectedEnvLayers(policy, names);
   const assembly = mergeAssemblyLayers(layers, conflicts);
@@ -53,13 +45,15 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
   };
   const variables = launchDeclarations(policy, names, dotenv, conflicts);
   const ambient = overlayLaunchVariables(overlayLaunchVariables(process.env, variables), dotenv);
-  const entry = resolveEntry(ambient);
+  const entry = possibleEntry ? engineEntry(possibleEntry, ambient) : undefined;
+  const entryIssues = opts.entry && !entry ? ['The selected wrapper could not be identified.'] : [];
   if (entry) opts.engine = entry.engine;
   const nativeAmbient = entry?.root ? overlayLaunchVariables(ambient, [[entry.key, entry.root]]) : ambient;
   const beforeLaunch = nativeLaunch ? launchBanner(opts.engine ?? program, agentArgv, projectEnv, opts.quiet) : undefined;
   io.redact = launchPathRedactor([...variables, ...dotenv]);
   const launchVariables = launchVariableView(variables, projectEnv?.variables ?? dotenv);
   const variableView = {
+    ...(entryIssues.length && { issues: entryIssues }),
     ...(entry && { entry: { program: entry.program, engine: entry.engine } }),
     ...(launchVariables.length && { launchVariables }),
     ...(previewArgv !== undefined && { nativeArguments: describeNativeArgs(opts.engine, previewArgv) }),
@@ -69,9 +63,8 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
   const deviceInput = opts.device ? readLaunchDevice(devicePath, 'DEVICE_REQUIRED') : undefined;
   const sessionEngine = ['pi', 'claude'].includes(opts.engine);
   const nativeAdapter = sessionEngine && !opts.simulate &&
-    (inspecting || nativeLaunch && !opts.native && !opts.auth);
-  const explicitPlan = opts.policy || opts.device || opts.workspace || opts.expect ||
-    opts.auth || opts.native || opts['allow-limited'];
+    (inspecting || nativeLaunch);
+  const explicitPlan = opts.policy || opts.device || opts.workspace;
   const directEngine = opts.engine && opts.engine !== 'dsh' &&
     !hasAssemblyRequests(assembly) && !explicitPlan && (nativeLaunch || action === 'preview');
   const readDevice = () => hasDevice ? readLaunchDevice(devicePath, 'DEVICE_REQUIRED') : undefined;
@@ -104,7 +97,6 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
   }
   if (opts.expect) requireThat(/^[a-f0-9]{64}$/.test(opts.expect), '--expect 需要预览中的 64 位 SHA-256');
   const staticOnly = opts.simulate || (['resolve', 'preview'].includes(action) && !opts.engine);
-  requireThat(staticOnly || !opts.alias, '--alias 仅用于静态模拟；本机真实工作区按规范路径匹配');
   const context = { acmProfile: profile, ...(names.length > 1 && { acmEnvs: names }), engine: opts.engine,
     workspace: path.resolve(opts.workspace ?? process.cwd()),
     ...(entry?.profile && { entryProfile: entry.profile }) };
@@ -123,18 +115,14 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
   }
   requireThat(opts.engine, '装配/运行需要 --engine 和可信设备 TOML', 'DEVICE_REQUIRED');
   const localDevice = deviceInput ?? declaredDevice ?? readDevice();
-  const device = withWorkspaceTrust(validateDevice(localDevice ?? { version: 1, platform: process.platform }, policy,
-    { platform: process.platform }), context);
-  const configRoot = path.dirname(resolvedPolicy);
-  const configurationSources = [...(commonPresent ? [policyPath] : []), ...(localDevice ? [devicePath] : []), ...profileFiles];
-  requireTrustedConfiguration(device, ...configurationSources);
+  const device = validateDevice(localDevice ?? { version: 1, platform: process.platform }, policy);
   managedLaunchVariables(variables);
   const helper = launchKeyHelper(variables, policyPath, devicePath);
   const launchEnvironment = env => applyLaunchKeys(dotenv.length
     ? overlayLaunchVariables(Object.fromEntries(dotenv), Object.entries(env)) : env, variables, helper);
   const target = nativeAdapter && !entry && opts.engine === 'pi' ? managedPiDevice(device, ambient) : { device };
   const callerEnv = target.installRoot ? { ...ambient, PI_MANAGED_INSTALL_ROOT: target.installRoot } : ambient;
-  const planOptions = { configRoot, configurationSources, ambient: nativeAmbient, entryRoot: Boolean(entry?.root) };
+  const planOptions = { ambient: nativeAmbient, entryRoot: Boolean(entry?.root) };
   const plan = nativeAdapter ? prepareNativeSession(policy, device, context, target.installRoot ? callerEnv : nativeAmbient)
     : prepare(policy, device, context, { ...planOptions, inspectNativeSources: !nativeLaunch && action !== 'run' });
   if (nativeAdapter && inspecting) {
@@ -147,23 +135,8 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
     return view.issues.length ? 2 : undefined;
   }
   if (action === 'run') {
-    const checkConfiguration = () => {
-      const next = readLaunchPolicy(names, policyPath, loadOptions);
-      const nextDevice = fs.lstatSync(devicePath, { throwIfNoEntry: false }) ? readLaunchDevice(devicePath, 'DEVICE_REQUIRED') : undefined;
-      requireThat(next.resolvedPolicy === resolvedPolicy && next.commonPresent === commonPresent &&
-        JSON.stringify(nextDevice) === JSON.stringify(localDevice),
-        '启动前配置根或设备授权已改变', 'CONFIG_DRIFT');
-      requireTrustedConfiguration(device, ...configurationSources);
-      requireThat(JSON.stringify(next.policy) === JSON.stringify(policy), '启动前公共或命名配置已改变', 'CONFIG_DRIFT');
-      if (projectEnv) requireThat(JSON.stringify(projectLaunchSelection(requestedEnvs)) === JSON.stringify(projectEnv),
-        'The project launch environment changed before launch.', 'CONFIG_DRIFT');
-      if (entry) requireThat(JSON.stringify(resolveEntry(ambient)) === JSON.stringify(entry),
-        'The native wrapper changed before launch.', 'CONFIG_DRIFT');
-    };
-    if (nativeAdapter) requireThat(!opts.workspace && !opts.expect && !opts['allow-limited'],
-      'The native Pi and Claude entry uses the current directory and accepts --env.', 'LAUNCH_SYNTAX');
-    return [policy, device, context, { auth: opts.auth, native: opts.native, expect: opts.expect, allowLimited: opts['allow-limited'],
-      prompt, agentArgv, plan, configRoot, configurationSources, checkConfiguration, ambient, nativeAmbient, entry, launchEnvironment, beforeLaunch,
+    return [policy, device, context, { auth: opts.auth, expect: opts.expect,
+      prompt, agentArgv, program, plan, ambient, nativeAmbient, entry, launchEnvironment, beforeLaunch,
       ...(nativeAdapter && { sessionTarget: target, callerEnv }) }];
   }
   if (action === 'doctor') {
