@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { defaultDevicePath, defaultPolicyPath, isId, readUserConfig, requireThat } from './config.mjs';
+import { defaultDevicePath, defaultPolicyPath, isId, readUserConfig, requireThat, validateDevice } from './config.mjs';
 import { linkSkill, requireTrustedConfiguration, skillDestination } from './plan.mjs';
 import { distribute } from './distribution.mjs';
 import { portable } from './portable.mjs';
@@ -34,8 +34,7 @@ export function rollback({ opts }) {
 const runSkill = (action, operation) => ({ opts }) => {
   const devicePath = opts.device ? path.resolve(opts.device) : defaultDevicePath(defaultPolicyPath(), { explicit: Boolean(opts.policy) });
   requireThat(isId(opts.id), '技能 ID 需要安全的目录名');
-  const device = readUserConfig(devicePath, 'device');
-  requireThat(device?.version === 1 && device.platform === process.platform, '设备 TOML 版本或平台无效');
+  const device = validateDevice(readUserConfig(devicePath, 'device'));
   requireTrustedConfiguration(device, devicePath);
   const result = operation(device, opts.kind, opts.id);
   return opts.json ? outputJson(result) : printOperation(action, result);
