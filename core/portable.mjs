@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { validateAssemblyLayer, mergeAssembly, mergeLaunchVariables } from './assembly.mjs';
-import { launchDeclarations, launchKeyHelper, launchVariableView, managedLaunchVariables, overlayLaunchVariables,
+import { launchDeclarations, launchKeyHelper, launchVariableView, overlayLaunchVariables,
   readLaunchDevice, readLaunchPolicy } from './program-launch.mjs';
 import { AcmError, configDescription, defaultDevicePath, defaultPolicyPath, isId, isLocalPath, parseUserToml,
   readUserConfig, validateDevice } from './config.mjs';
@@ -20,7 +20,7 @@ import { libraryOrigin } from './assembly-size.mjs';
 import { codexOriginSkills } from './native-discovery.mjs';
 import { dotenvReferences, projectLaunchSelection } from './project-env.mjs';
 import { executable } from './adapters.mjs';
-import { prepare, requireExecutableOutsideWorkspace, requireTrustedConfiguration, withWorkspaceTrust } from './plan.mjs';
+import { prepare } from './plan.mjs';
 import { codexProjectionIssue } from './run.mjs';
 import { prepareNativeSession, managedPiDevice } from './session-assembly.mjs';
 
@@ -156,21 +156,17 @@ function checkEngine(name, requestedEngine, policyPath, ambient) {
   const engine = requestedEngine ?? ['codex', 'pi', 'claude'].find(engine =>
     configured?.engines?.[engine]?.executable || hasExecutable(engine, ambient));
   if (!engine) return;
-  const { policy, resolvedPolicy, profileFiles, commonPresent } = readLaunchPolicy(name, policyPath, { devicePath });
+  const { policy } = readLaunchPolicy(name, policyPath);
   const context = { engine, workspace: process.cwd(), acmProfile: name };
-  const device = withWorkspaceTrust(validateDevice(configured ?? { version: 1, platform: process.platform }, policy,
-    { platform: process.platform }), context);
-  const configurationSources = [...(commonPresent ? [policyPath] : []), ...(configured ? [devicePath] : []), ...profileFiles];
-  requireTrustedConfiguration(device, ...configurationSources);
+  const device = validateDevice(configured ?? { version: 1, platform: process.platform }, policy);
   const target = engine === 'pi' ? managedPiDevice(device, ambient) : { device };
-  const spec = executable(target.device, engine, ambient, { nativeCodex: process.platform === 'win32' && engine === 'codex' });
-  requireExecutableOutsideWorkspace(device, spec.file, ...spec.prefix, ...(spec.sources ?? []));
+  executable(target.device, engine, ambient, { nativeCodex: process.platform === 'win32' && engine === 'codex', probe: false });
   if (engine !== 'codex' && process.platform === 'linux') {
     const callerEnv = target.installRoot ? { ...ambient, PI_MANAGED_INSTALL_ROOT: target.installRoot } : ambient;
     return { issues: prepareNativeSession(policy, device, context, callerEnv).view.issues };
   }
   const missingPrograms = [];
-  const { view } = prepare(policy, device, context, { ambient, configRoot: path.dirname(resolvedPolicy), configurationSources,
+  const { view } = prepare(policy, device, context, { ambient,
     inspectNativeSources: false, checkNativeMcp: (id, command) => {
       if (!hasExecutable(command, ambient, context.workspace)) {
         missingPrograms.push({ kind: 'mcp', name: id, reason: 'missing-mcp-executable', detail: path.basename(command) });
@@ -202,7 +198,6 @@ function checkProfile(dir, opts) {
   try {
     const report = checkEngine(name, opts.engine, policyPath, ambient);
     if (report) {
-      managedLaunchVariables(variables);
       hooksVerified = report.hooksVerified;
       for (const issue of report.issues) missing.push(typeof issue === 'string' ?
         { kind: 'launch', name, reason: 'assembly-blocked', detail: issue } : issue);
