@@ -44,7 +44,7 @@ test('the native Linux entries preserve cwd and argv and report unmapped selecti
   const guide = put('guidance/AGENTS.md', 'Isolated guidance.\n');
   const command = put('fixture-service', '#!/bin/sh\nexit 0\n');
   fs.chmodSync(command, 0o700);
-  put('mcp/config.toml', `[mcp_servers.fixture-service]\ncommand=${JSON.stringify(command)}\n`);
+  put('mcp/config.toml', `[mcp_servers.fixture-service]\ncommand=${JSON.stringify(command)}\nenv_vars=["FIXTURE_TOKEN"]\n`);
   const commandHash = createHash('sha256').update(fs.readFileSync(command)).digest('hex');
   const entries = ['pi', 'claude'].map(engine => {
     const version = engine === 'pi' ? '1.11.0' : '2.1.356 (Claude Code)';
@@ -142,6 +142,7 @@ test('the native Linux entries preserve cwd and argv and report unmapped selecti
     const projected = invoke('--env', 'projected', '--', engine, ...args);
     assert.equal(projected.status, 0, projected.stderr);
     const [, , argv, content] = JSON.parse(projected.stdout);
+    assert.ok(!content.includes('FIXTURE_TOKEN'));
     const flagIndex = argv.indexOf(engine === 'pi' ? '--extension' : '--mcp-config');
     assert.ok(flagIndex >= 0);
     if (engine === 'pi') {
@@ -181,7 +182,7 @@ test('the native Linux entries preserve cwd and argv and report unmapped selecti
       const unverified = spawnSync(process.execPath, [cli, 'preview', '--json', '--engine', engine, '--env', 'projected'],
         { cwd, env: unset, encoding: 'utf8' });
       assert.equal(unverified.status, 0);
-      assert.match(JSON.parse(unverified.stdout).mcp[0].reason, /native Claude connector catalog/);
+      assert.match(JSON.parse(unverified.stdout).mcp[0].reason, /native configuration names JSON/);
       fs.unlinkSync(unreadableState);
     }
     const binding = path.join(root, `bindings/linux-${engine}.toml`);

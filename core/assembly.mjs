@@ -61,11 +61,13 @@ export function orderedEnvNames(profiles, names) {
     order.push(name);
   }
   for (const name of names) visit(name);
+  if (!included.size) return [...names];
   // An explicit repeat of an included env has the same place as the include.
-  if (names.some(name => included.has(name))) {
-    added.clear();
-    order.length = 0;
-    for (const name of names.filter(name => !included.has(name))) visit(name);
+  added.clear();
+  order.length = 0;
+  for (const name of names.filter(name => !included.has(name))) {
+    if (added.has(name)) order.push(name);
+    else visit(name);
   }
   return order;
 }

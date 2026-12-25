@@ -512,11 +512,12 @@ function sessionBindings(assembly, device, { engine, workspace }, { root, home, 
     check(snapshot.inspect(file), 'Trusted MCP definition file is missing.');
     assets.trust(file);
     const bytes = boundedFile(file, 64 * 1024);
-    // Disallow other transport fields before decoding their values. This root is for operator-reviewed command declarations.
+    // This root contains operator-reviewed commands and optional variable names, never credential values.
     check(bytes.toString('utf8').split(/\r?\n/).every(line => /^[ \t]*(?:#.*)?$/.test(line) ||
       /^[ \t]*\[mcp_servers\.(?:[A-Za-z0-9_-]+|"[A-Za-z0-9_-]+")\][ \t]*(?:#.*)?$/.test(line) ||
-      /^[ \t]*command[ \t]*=[ \t]*"(?:[^"\\]|\\.)*"[ \t]*(?:#.*)?$/.test(line)),
-    'First-use registration requires a command-only stdio definition file.');
+      /^[ \t]*command[ \t]*=[ \t]*"(?:[^"\\]|\\.)*"[ \t]*(?:#.*)?$/.test(line) ||
+      /^[ \t]*env_vars[ \t]*=[ \t]*\[[A-Za-z0-9_", \t]*\][ \t]*(?:#.*)?$/.test(line)),
+    'First-use registration requires stdio commands and optional environment variable names.');
     const data = parseUserToml(bytes, 'native MCP definitions');
     check(object(data.mcp_servers), 'Trusted MCP definition table is missing.');
     return source = data.mcp_servers;
@@ -556,8 +557,12 @@ function sessionBindings(assembly, device, { engine, workspace }, { root, home, 
     if (nativeScopes.length) return { status: 'native-conflict-kept', nativeScopes, reason: 'An independent native MCP declaration has priority.' };
     const definitionsById = definitions();
     const server = own(definitionsById, id) && definitionsById[id];
-    check(object(server) && Object.keys(server).length === 1 && typeof server.command === 'string' && path.isAbsolute(server.command),
+    check(object(server) && Object.keys(server).every(key => ['command', 'env_vars'].includes(key)) &&
+      typeof server.command === 'string' && path.isAbsolute(server.command),
       'First-use registration requires an absolute stdio command with device-owned defaults.');
+    check(server.env_vars === undefined || (Array.isArray(server.env_vars) &&
+      server.env_vars.every(name => typeof name === 'string' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(name))),
+      'MCP environment forwarding accepts variable names only.');
     assets.trust(server.command);
     check(snapshot.inspect(server.command)?.isFile(), 'MCP command is not a verified regular file.');
     fs.accessSync(server.command, fs.constants.X_OK);
