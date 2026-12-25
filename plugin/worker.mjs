@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AcmError, defaultDevicePath, defaultPolicyPath, engines, isLocalPath, own, readUserConfig, requireThat, validateDevice } from '../core/config.mjs';
+import { AcmError, defaultDevicePath, defaultPolicyPath, engines, isLocalPath, own, readUserConfig, validateDevice } from '../core/config.mjs';
 import { readLaunchPolicy } from '../core/program-launch.mjs';
 import { availableAcmProfiles, compare, doctor, prepare } from '../core/plan.mjs';
 
@@ -82,7 +82,6 @@ export default function activate(orca) {
       const { binding } = config;
       const acmProfiles = availableAcmProfiles(config.policy);
       if (!input?.action || input.action === 'registry') return { ...all, binding, acmProfiles, workspaceId: row.id };
-      requireThat(['preview', 'doctor', 'diff', 'local-command'].includes(input.action) && engines.includes(input.engine), '未知面板操作');
       const context = { acmProfile: input.acmProfile || config.mapped, engine: input.engine, workspace: row.path };
       const planOptions = {};
       const view = ['doctor', 'local-command'].includes(input.action) ? doctor(config.policy, config.device, context, planOptions) :
