@@ -301,6 +301,7 @@ export function doctor(policy, device, context, options) {
       ...options, nativeCodex: process.platform === 'win32' && context.engine === 'codex',
     });
     engine = { version, expected, compatible };
+    if (!compatible) view.issues.push(`Installed ${context.engine} ${version} is outside the verified range (${expected}).`);
   } catch (error) {
     engine = { compatible: false, code: error instanceof AcmError ? error.code : 'ENGINE_PROBE' };
     view.issues.push(error instanceof AcmError ? error.message : '隔离探测失败');
