@@ -92,7 +92,7 @@ acm list --names
 acm desc demonotes
 ```
 
-`list` 显示环境名称与英文简介，`--names` 每行只输出名称。把名称原样交给 `desc`，即可按类别查看能力、资产来源、日期和公开简介。用 `--origin self-developed` 或 `--origin third-party` 筛选可核实来源。两个命令都可加相同的 `--source /path/to/07_AI-Assets` 浏览尚未部署的本地配置。脚本可显式使用 `--json`，`describe` 仍是 `desc` 的别名。
+`list` 显示环境名称与英文简介，`--names` 每行只输出名称。`desc NAME` 按类别显示能力计数，`--skills`、`--mcp` 和 `--hooks` 展开所选清单。用 `--origin self-developed` 或 `--origin third-party` 筛选可核实的 Skill 来源。两个命令都可加相同的 `--source /path/to/07_AI-Assets` 浏览尚未部署的本地配置。脚本可显式使用 `--json`，`describe` 仍是 `desc` 的别名。
 
 脚本可像使用 Git 一样固定机器输出版本。
 
@@ -111,9 +111,10 @@ acm export --output ./envs.zip
 acm import --source ./envs.zip
 acm undo-import IMPORT_ID
 acm remove demodev
+acm remove demodev --yes
 ```
 
-`apply` 安装指定 TOML，对缺少明确来源的资产报告缺项。Skill 使用 `~/.agents/skills/NAME`。规则、独立指令、Workflow、支持的 MCP 定义、角色与受限 Hook 资料可通过本机 `--locations FILE.toml` 搬运；`remove` 只撤本机环境 TOML。可移植范围、冲突处理和撤销见[配置与搬运](deploy.md#配置与搬运)。
+`apply` 安装指定 TOML，对缺少明确来源的资产报告缺项。Skill 使用 `~/.agents/skills/NAME`。`check` 核对本机启动依赖。`export` 核对规则、独立指令、Workflow、支持的 MCP 定义、角色与受限 Hook 的可搬运资料，可用 `--locations FILE.toml` 指定资料位置。`remove` 默认显示计划，确认后用 `--yes` 撤下本机环境 TOML。可移植范围、冲突处理和撤销见[配置与搬运](deploy.md#配置与搬运)。
 
 ## 文档索引
 

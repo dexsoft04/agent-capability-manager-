@@ -22,10 +22,11 @@ acm apply --source ./demodev.toml --assets ./skills
 acm list
 acm desc demodev
 acm check demodev
-acm remove demodev --dry-run
+acm remove demodev
+acm remove demodev --yes
 ```
 
-`./skills/release-notes/SKILL.md` 声明同名 Skill。已有同一份定义及包内资料便复用；只有缺少且用户提供 `--assets` 时才从该来源安装。首次可用 `--common ./config.toml` 提供公共 TOML；省略则建最小 `version = 2`。已有不同环境文件或公共文件时，`apply` 拒绝覆盖。`remove demodev` 只移除本机同名 TOML。
+`./skills/release-notes/SKILL.md` 声明同名 Skill。已有同一份定义及包内资料便复用；只有缺少且用户提供 `--assets` 时才从该来源安装。首次可用 `--common ./config.toml` 提供公共 TOML；省略则建最小 `version = 2`。已有不同环境文件或公共文件时，`apply` 拒绝覆盖。`remove demodev` 显示同名 TOML 路径和当前项目及其父目录中发现的 `.env` 引用。加 `--yes` 才移除本机 TOML，`.env` 引用仍由项目维护。
 
 ```sh
 acm export --output ./environments.zip
@@ -105,17 +106,17 @@ IFS= read -r payload < "${PLUGIN_ROOT}/data/start-message.json" || exit 1
 printf '%s\n' "$payload"
 ```
 
-读取单一包内依赖与输出通知均由脚本字面结构核对。其他事件、任意命令、额外文件、动态依赖、原生注册及授信资料超出此子集。ZIP 保留原始定义和内容，以及脚本可执行标志。导入只向显式绑定的独立资料根写文件，拒绝原生状态目录和含已知插件清单的目录。`check` 的 `nativeHookRegistration: not-checked` 表示就绪结果只覆盖资料。此流程不会安装插件、改写命令路径、接入会话、注册 Hook 或授信。
+读取单一包内依赖与输出通知均由脚本字面结构核对。其他事件、任意命令、额外文件、动态依赖、原生注册及授信资料超出此子集。ZIP 保留原始定义和内容，以及脚本可执行标志。导入只向显式绑定的独立资料根写文件，拒绝原生状态目录和含已知插件清单的目录。`doctor` 报告可核对的原生 Hook 注册。
 
 Codex 0.179.0 的插件 Hook 来源单独提供 `PLUGIN_ROOT`，并将原生信任与定义及插件内容关联。普通 Hook 的命令使用会话工作目录，直接复用相对路径无法表明脚本依赖于哪套资料。参见 [0.179.0 Hook 发现](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/hooks/src/engine/discovery.rs)、[命令运行](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/hooks/src/engine/command_runner.rs)与[原生 Hook 文档](https://learn.chatgpt.com/docs/hooks)。
 
-各接收位置必须独立、无重叠、可校验，写入拒绝原生状态、敏感目录、当前工作位置和 Git 工作树。规则及定义放在操作者指定的独立资料目录，既有原生配置、发现入口、注册与审批由原 owner 维护。导出只检查可移植文件闭包；缺少目标本机程序会在导入和 `check` 单列，尚不可用的环境不发布。软件程序本体、认证、动态脚本依赖均由设备自行配置。
+各接收位置必须独立、无重叠、可校验，写入拒绝原生状态、敏感目录、当前工作位置和 Git 工作树。规则及定义放在操作者指定的独立资料目录，既有原生配置、发现入口、注册与审批由原 owner 维护。`export` 核对可搬运文件闭包并报告缺项。`check` 按本机启动判定，缺少本机 MCP 程序会单列。软件程序本体、认证、动态脚本依赖均由设备自行配置。
 
 普通导入报告内容冲突并继续处理其他项。`-f` 可覆盖可验证的 ACM TOML、同名 Skill 包或已绑定的资料与定义。依赖缺失或公共选择冲突的环境在报告中列出，导入不会为它写入新环境 TOML。账户、凭证、会话、审批和原生记忆均不在 ZIP。拒绝非文件归档项、重复或非法路径、无法确认的本机目标和可识别的私有文件。包内素材仍应由操作者审阅。
 
 编号、备份与撤回结果在 `$XDG_STATE_HOME/acm/imports`，缺省为 `~/.local/state/acm/imports`。撤回只处理本批新增和覆盖，对保留的环境引用、后续编辑和中断时无法确认的资源留出保护；可再次运行相同编号。涉及绑定资产时，撤回须提供导入时相同的本机目标目录；绑定变化会在改动任何资料前拒绝。系统强停可能留下写锁或暂存文件，收据标注可辨认的执行状态。跨文件断电恢复及无人工介入的强停恢复未验证。
 
-`check` 成功只覆盖资料检查。Linux 的 Codex 0.179.0 可复用原生已发现的 `~/.agents/skills/NAME` 实体 Skill，要求唯一原件、原生调用模式与声明一致、无原生禁用和来源冲突。`disabled` 只对显式列出的可核对原件生效。未写入 `disabled` 的其他原生能力沿用原生配置。库外 Skill、独立 Workflow 和环境专用规则仍缺经验证的会话投影，选择它们会拒绝启动。设备授权与原生门禁继续单独核验。
+`check` 使用本机装配结果。省略 `--engine` 时，依次查找 Codex、Pi、Claude 的设备配置或程序入口。没有可选引擎时只检查可定位的本机原件与命令，`--locations` 可为这类检查提供独立资料根。Linux 的 Codex 0.179.0 可复用原生已发现的 `~/.agents/skills/NAME` 实体 Skill，要求唯一原件、原生调用模式与声明一致、无原生禁用和来源冲突。`disabled` 只对显式列出的可核对原件生效。未写入 `disabled` 的其他原生能力沿用原生配置。库外 Skill、独立 Workflow 和环境专用规则仍缺经验证的会话投影，选择它们会拒绝启动。设备授权与原生门禁继续单独核验。
 
 ## 既有本地分发流程
 

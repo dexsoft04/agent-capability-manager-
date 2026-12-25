@@ -110,8 +110,8 @@ ZIP 可包含公共配置、一个或多个 ACM env 定义及其引用资产。�
 | 操作 | 策略 |
 | --- | --- |
 | `apply` | 安装一个 env 的本地 TOML 和所需、获准的缺失资产；已经匹配的文件复用，冲突或缺依赖明示，不静默替换，也不启动 Agent。 |
-| `check` | 只读核对 TOML、有效引用和依赖，列出缺失或冲突；不安装，不承诺原生新会话已加载。 |
-| `remove` | 只撤下指定 env 的本机定义，不删除公共层、共享原件、其他 env 或原生配置。不用它回退包导入。 |
+| `check` | 核对当前设备的实际启动依赖，默认显示 `ready` 或逐项列出启动阻碍。可搬运资料的闭包由 `export` 核对并报告。 |
+| `remove` | 默认预览本机 env 定义的路径及当前项目范围内已发现的 `.env` 引用。`--yes` 才删除该定义。 |
 | `export` | 输出配置及其引用资产的可移植包；只写指定输出，不改变已安装状态。 |
 | `import` | 验证包与依赖后写入所需受管部分，匹配则复用；默认不覆盖冲突，不发布依赖不全的 env。经确认的覆盖先备份，并记录批次及影响的共享引用。整包导入与从包选装是不同能力。 |
 | 回退 | 单项新增只撤本次 env 定义，有旧版本则从保留的原件恢复；共享资产不随 `remove` 清除。用 `undo-import` 和该次导入 ID 撤回受管批次；不能覆盖后续改动或删掉仍被引用的资产。启动投影随 Agent 退出回收，保留原生入口、账号和状态。 |
@@ -156,7 +156,7 @@ Linux 从 `~/.local/bin/agent-key` 解析已安装的取值程序，并核验真
 
 Pi 的原生认证或模型配置也可按需调用 `!agent-key`。同一入口的同名变量选用一种取值方式。用户可在原生引擎中分别维护 `SessionStart` 事件、匹配器及 Hook 信任，事件发生在目标进程启动后。
 
-`list` 与 `desc` 查看配置及合并后的选择。`desc`、`check` 和 `preview` 只显示启动变量名与声明类型。`check` 核对可移植资料和本机取钥审批，`preview --engine` 报告 ACM 装配结果及错误，并可标注 `--` 后的原生参数来源。实际加载由原生引擎决定。两者均不会向取钥程序索值。缺失公共文件时，`preview` 可展示空公共层。具备受信来源的 v2 能力装配不要求登记当前目录，旧的项目审计接口仍使用其独立的目录授权。
+`list` 与 `desc` 查看配置及合并后的选择。`desc`、`check` 和 `preview` 只显示启动变量名与声明类型。`desc` 默认按节显示计数，可用 `--skills`、`--mcp` 和 `--hooks` 查看清单。`check` 核对本机原件、程序和取钥审批，JSON 的 `verdict` 标明按本机判定。`preview --engine` 报告 ACM 装配结果及错误，并可标注 `--` 后的原生参数来源。`doctor` 增加原生版本探测与可核对的 Hook 注册数。实际加载由原生引擎决定。诊断过程不会向取钥程序索值。缺失公共文件时，`preview` 可展示空公共层。具备受信来源的 v2 能力装配不要求登记当前目录，旧的项目审计接口仍使用其独立的目录授权。
 
 ## 帮助、输出与退出码
 
@@ -166,7 +166,7 @@ Pi 的原生认证或模型配置也可按需调用 `!agent-key`。同一入口�
 
 帮助 JSON 的 `schemaVersion` 为 `1`。`name`、`summary`、`usage`、`parameters`、`readOnly`、`requiresConfig`、`requiresKeyAuthorization`、`aliases`、`exitCodes`、`examples`、`commands` 和 `outputFields` 始终存在。`commands` 列出可发现的子命令及其简介、别名。每个参数有 `name`、`type`、`description`、`required`、`default`、`aliases`；`null` 表示无固定默认值，别名项有 `name` 和 `deprecated`。`outputFields` 列出有兼容别名的结果字段及其 `name`、`aliases`。两个 `requires*` 字段取 `never`、`conditional` 或 `required`，描述命令执行条件。每个 `exitCodes` 项有 `code`、`kind` 和 `description`，原生透传的 `code` 为 `null`。示例可以直接复制，命名 env 等输入按示例准备。
 
-所有只读命令和预览模式接受 `--json`，包括 `check`、`resolve`、`doctor`、`diff`、`asset-path`，以及 `install`、`update` 和 `remove` 的 `--dry-run`。`acm init` 也支持此选项。成功和含检查发现的报告在 stdout。无法生成报告时 stdout 为空，机器模式在 stderr 输出单行 `{"error":{"code":"...","message":"..."}}`，`init` 和 `preview` 的默认模式显示文本错误。非 TTY 不输出颜色、进度或启动提示。启动以后两个流由原生程序直接使用。脚本应依据退出状态和机器字段判断，文案可变。
+默认使用简明人读输出。`acm --help --advanced` 按日常、配置、搬运和诊断分组，用 `acm COMMAND --help` 查看用法和示例。自动化显式使用 `--json` 或 `--porcelain=v1`。成功和含检查发现的报告在 stdout。无法生成机器报告时 stdout 为空，stderr 输出单行 `{"error":{"code":"...","message":"..."}}`。非 TTY 不输出颜色、进度或启动提示。启动以后两个流由原生程序直接使用。脚本应依据退出状态和机器字段判断，文案可变。
 
 选择名用 `--env`；旧 `--acm-profile` 和引擎启动位置的 `--profile` 是弃用别名，目标程序自己的 `-p` 保持原生含义。结果内优先读取 `env` / `context.env`、`list`、`registry` 和 `export` 的 `envs`，以及资产 `install`、`update` 的 `envCount`。已有的 `context.acmProfile`、`profiles`、`acmProfiles` 保留为弃用兼容字段，底层配置目录仍叫 `profiles/`。
 
