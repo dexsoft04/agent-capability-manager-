@@ -206,13 +206,17 @@ export function prepareNativeSession(policy, device, context, ambient = process.
 export function managedPiDevice(device, ambient) {
   if (process.platform !== 'linux' || device.engines?.pi?.executable) return { device };
   for (const dir of (ambient.PATH ?? '').split(path.delimiter).filter(p => path.isAbsolute(p))) {
-    const launcher = real(path.join(dir, 'pi'));
+    let launcher;
+    try { launcher = real(path.join(dir, 'pi')); }
+    catch { return { device, issue: 'The managed Pi entry is unreadable.' }; }
     if (!launcher) continue;
     const marker = path.join(path.dirname(launcher), '../install/current-version');
-    const metadata = present(marker);
-    if (path.basename(path.dirname(launcher)) !== 'bin' || !metadata?.isFile()) return { device };
     let version;
-    try { version = fs.readFileSync(marker, 'utf8').trim(); }
+    try {
+      const metadata = present(marker);
+      if (path.basename(path.dirname(launcher)) !== 'bin' || !metadata?.isFile()) return { device };
+      version = fs.readFileSync(marker, 'utf8').trim();
+    }
     catch { return { device, issue: 'The managed Pi version marker is unreadable.' }; }
     if (!/^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(version)) {
       return { device, issue: 'The managed Pi version marker is invalid.' };
@@ -321,13 +325,25 @@ export async function launchNativeSession(plan, engine, argv, ambient, launch) {
   const { servers } = plan.bindings;
   const staged = plan.additions.length || plan.filters.length || Object.keys(plan.documents).length || servers.length;
   if (!staged) return launch(argv, ambient);
-  const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'acm-native-'));
+  let stage, invocation;
+  const cleanup = () => {
+    if (stage) {
+      try { fs.rmSync(stage, { recursive: true, force: true }); }
+      catch { /* Session staging is disposable. */ }
+    }
+  };
   try {
-    const { args, env } = engine === 'pi' ? { args: [...assemblePi(stage, plan, servers), ...argv], env: ambient }
+    stage = fs.mkdtempSync(path.join(os.tmpdir(), 'acm-native-'));
+    invocation = engine === 'pi' ? { args: [...assemblePi(stage, plan, servers), ...argv], env: ambient }
       : assembleClaude(stage, plan, ambient, servers, argv);
-    return await launch(args, env);
+  } catch {
+    cleanup();
+    return launch(argv, ambient);
+  }
+  try {
+    return await launch(invocation.args, invocation.env);
   } finally {
-    fs.rmSync(stage, { recursive: true, force: true });
+    cleanup();
   }
 }
 
