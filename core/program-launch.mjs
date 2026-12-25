@@ -75,4 +75,3 @@ export function overlayLaunchVariables(ambient, variables) {
   }
   return env;
 }
-
