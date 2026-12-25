@@ -48,7 +48,7 @@ Windows 的 env 选择与其他平台一致。旧设备文件中的 `win32DailyE
 | `roots.rules` | `rules/`，公共 `rules.file = "AGENTS.md"`，工程指南在 `rules/guides/software-engineering.md` |
 | `roots.instructions` | `instructions/` 中的独立 Markdown。批准依据为文件原始字节 |
 | `roots.skills-personal`、`roots.skills-third-party` | `skills/personal/` 和 `skills/third-party/`，按 ID 定位整包 |
-| `roots.subagents` | `agents/codex/` 的直接子文件，按原生 name 核对。含未支持权限的外置角色仍阻断 |
+| `roots.subagents` | `agents/codex/` 的直接子文件，按原生 name 核对。含无法核对权限的外置角色列入问题清单并跳过装配 |
 | `roots.mcp`、`roots.hooks` | 从 `mcp/codex/`、`hooks/codex/` 经 ACM 安装或更新时绑定设备路径，指向 `bindings/mcp/` 和 `bindings/hooks/`。强制 Hook 沿用原生注册和信任 |
 | 工作流 | `workflows/task-execution/` 保存原件和依赖。独立 Markdown 暂无参数装配入口，不能当成已注册 Skill |
 
@@ -56,13 +56,13 @@ Windows 的 env 选择与其他平台一致。旧设备文件中的 `win32DailyE
 
 ## 维护和命令
 
-共享 TOML 声明 `version = 2`。用 `acm init` 生成公共模板，用 `acm init --env NAME` 生成命名模板。两层都可在文件顶部填写用于预览的 `description`。命名 TOML 继承公共层的版本，只写需要覆盖的能力。同类同 ID 由命名层覆盖，空列表不会清除公共项。同层重复 ID 及坏名称报错。公共层与名为 `default` 的文件需要分别选择。兄弟文件错误不会阻断按单个名称加载。必需 Hook 从公共层继承后不能取消。两层均未声明的能力可继续按原生机制发现。
+共享 TOML 声明 `version = 2`。用 `acm init` 生成公共模板，用 `acm init --env NAME` 生成命名模板。两层都可在文件顶部填写用于预览的 `description`。命名 TOML 继承公共层的版本，只写需要覆盖的能力。同类同 ID 由命名层覆盖，空列表不会清除公共项。同 ID 的重复声明按出现顺序由最后一项决定。配置中无效的名称格式会报告解析错误。公共层与名为 `default` 的文件需要分别选择。兄弟文件错误不会阻断按单个名称加载。必需 Hook 从公共层继承后不能取消。两层均未声明的能力可继续按原生机制发现。
 
 | 意图 | 操作 |
 | --- | --- |
 | 查询或比较声明 | `acm preview`、`acm preview --env foo`。静态预览标记 `simulation: true`、`executionAllowed: false`。|
 | 核对来源及适配结果 | `acm preview --env foo --engine codex --json -- -p dev`。检查 `assembly`、`native.selection`、`issues` 和 `digest`。无问题的 `native.status: candidate` 表示静态装配候选。 `doctor` 额外调用隔离的 `--version`。|
-| 用同一摘要启动已授权的新会话 | `acm --env foo --expect DIGEST -- codex -p dev`。启动前复核源、设备授权、装配摘要及引擎版本。引擎退出后回收 ACM 投影。|
+| 使用当前 env 开启会话 | `acm --env foo -- codex -p dev`。ACM 使用已核对的装配项，原生引擎处理 profile 与工作区。要用摘要保护显式会话写入，可运行 `acm apply --engine codex --env foo --expect DIGEST`。|
 | 采用、覆盖或禁用能力 | 编辑公共文件或选定命名文件的对应状态列表。更换规则或显式指令时分别编辑 `rules.file` 或 `instructions.file`。|
 | 更新同一资产 | 维护其既有原件。ID 和引用路径稳定时无需改 Profile。独立指令新增投影或内容变更需要按原始字节更新设备批准。原生 Hook 定义变化由原生信任机制处理。|
 | 查询技能安装目标 | `acm asset-path --kind third-party --id example-skill` 或 `--kind personal`。响应含 `kind`、`id`、`root`、`destination`、`exists`，查询自身不写文件。|
@@ -85,13 +85,13 @@ Codex 资产分发中的 Hook 模板可用 `command = 'python3 "__NATIVE_HOOK_SC
 
 | 请求 | 当前适配 |
 | --- | --- |
-| `rules.file` | 以设备 `[roots].rules` 指向的既有根为基准，核对引用的整份 AGENTS.md 与 Codex 原生用户规则入口是同一文件，并检查 override、预算及重复。规则由 Codex 原生加载。引用另一份尚未处于有效入口的 AGENTS.md 时拒绝。|
-| `instructions.file` | 独立 Markdown 以 `[roots].instructions` 为基准。原生 `developer_instructions` 和文件完全一致时复用；无冲突时，逐内容批准后用原生开发者指令通道传递原始文本。本地进程参数中可见该文本，应只引用指令。遇到已有指令冲突、缺文件或与 AGENTS 重复时拒绝。知识库提供三份独立原件，设备内容审批另行核对。|
-| `skills.visible/explicit/disabled` | 核对唯一、可信、原生已发现的个人入口与原生路径禁用、显式 sidecar 规则。禁用支持安全的会话级路径增量。原生禁用、明确启用冲突、官方或插件同名、来源歧义及调用模式不匹配会阻断。|
+| `rules.file` | 以设备 `[roots].rules` 指向的既有根为基准，核对引用的整份 AGENTS.md 与 Codex 原生用户规则入口是同一文件，并检查 override、预算及重复。规则由 Codex 原生加载。引用另一份尚未处于有效入口的 AGENTS.md 时，preview 和 doctor 标注该装配缺口。|
+| `instructions.file` | 独立 Markdown 以 `[roots].instructions` 为基准。原生 `developer_instructions` 和文件完全一致时复用；无冲突时，逐内容批准后用原生开发者指令通道传递原始文本。本地进程参数中可见该文本，应只引用指令。遇到已有指令冲突、缺文件或与 AGENTS 重复时，跳过该指令并报告。知识库提供三份独立原件，设备内容审批另行核对。|
+| `skills.visible/explicit/disabled` | 核对唯一、可信、原生已发现的个人入口与原生路径禁用、显式 sidecar 规则。禁用支持安全的会话级路径增量。原生禁用、明确启用冲突、官方或插件同名、来源歧义及调用模式不匹配均列入诊断，跳过对应 ACM 装配。|
 | `mcp.enabled/disabled` | 可复用有效原生定义，也可从设备 `[roots].mcp` 下既有原生 `config.toml` 的 `mcp_servers` 按 ID 装配会话级 stdio 服务。所选启用服务由 Codex 按 `required=true` 做会话启动核对。首次装配支持绝对命令、环境变量名称和工具限制，不接受内联凭据或未验证的传输/策略字段。未原生加载的可选服务可在命名层省略；已有原生启用服务不会被 ACM 压制。|
 | `subagents.enabled/disabled` | 可复用原生 `agents/*.toml` 或 `agents.<id>.config_file` 定义，也可从设备 `[roots].subagents` 的既有原生角色 TOML 按 `name` 投影单次会话引用。外置角色限于模型、描述和指令字段。未原生加载的外置角色可省略；已有原生角色不强制禁用。|
-| `workflows.explicit/disabled` | 当前只支持已有同 ID、由原生显式 Skill 提供入口的工作流。单独的 Markdown 工作流没有等价的 Codex CLI 按名加载入口，计划会阻断。|
-| `hooks.require_native` | 核对本机原生用户层 hooks.json 和当前默认/命名 TOML 的现有命令 Hook 注册，以及按定义、事件、匹配器和位置验证的原生信任。无法核对的定义、变更、禁用或重复注册会阻断。ACM 保留原生注册、审批和加载顺序。|
+| `workflows.explicit/disabled` | 当前只支持已有同 ID、由原生显式 Skill 提供入口的工作流。单独的 Markdown 工作流没有等价的 Codex CLI 按名加载入口，预览和 doctor 会标注该装配缺口。|
+| `hooks.require_native` | 核对本机原生用户层 hooks.json 和当前默认/命名 TOML 的现有命令 Hook 注册，以及按定义、事件、匹配器和位置验证的原生信任。无法核对的定义、变更、禁用或重复注册列入诊断。ACM 保留原生注册、审批和加载顺序。|
 | `hooks.enabled/disabled` | ID 对应既有原生命令中唯一绝对脚本路径的 basename 去扩展名。设备 `[roots].hooks` 指向既有原生 `config.toml` 或 `hooks.json` 的父目录。只有确认原生命令脚本身份、事件、分组及现有会话信任的可选项才投影，命名 `disabled` 省略尚未原生注册的可选项。原生已注册保护始终保留。|
 
 下面的合成公共配置从已存在的 Hook 源选择 `example_gate.py`。命名配置可独立省略该项，公共层约束继续生效。
@@ -110,7 +110,7 @@ enabled = ["example_gate"]
 disabled = ["example_gate"]
 ```
 
-新增可选 Hook 的会话投影由 Codex 的 SessionFlags 源发现，信任绑定其精确事件、组位置和定义。第一次出现、变化或重排时，受管启动会在原生信任缺失的情况下拒绝。`native.selection.hooks.nativeReview` 标记需审阅的事件和位置。含多个处理器的可选分组和同名定义会拒绝，避免改变信任位置。正常审阅、退出、重新预览和一次性迁出见 [Codex 迁出演练](codex-native-migration.md)。
+新增可选 Hook 的会话投影由 Codex 的 SessionFlags 源发现，信任绑定其精确事件、组位置和定义。第一次出现、变化或重排时，如果缺少原生信任，ACM 会跳过该项投影并继续启动。`native.selection.hooks.nativeReview` 标记需审阅的事件和位置。含多个处理器的可选分组和同名定义会被标注，原生注册位置由 Codex 管理。正常审阅、退出、重新预览和一次性迁出见 [Codex 迁出演练](codex-native-migration.md)。
 
 ACM 装配计划按调用目录定位引用和同名资产，Linux Codex 适配支持标准 linked worktree。原生参数仍按原样传给 Codex，由 Codex 解析工作目录、配置层与目录信任。参见 [会话绑定](native-session-bindings.md)。插件、项目及其他独立发现的能力继续由引擎管理。原生入口参考 [Codex AGENTS.md](https://learn.chatgpt.com/docs/agent-configuration/agents-md)、[Codex 原生 Hook](https://learn.chatgpt.com/docs/hooks)、[Codex 配置参考](https://learn.chatgpt.com/docs/config-file/config-reference)。
 
@@ -160,4 +160,4 @@ Windows 从技能目录联接读取跨目录的相对文件链接时，可能在
 
 在 Windows x64 上使用 Codex CLI 0.179.0（兼容已验证的 0.177.4）。用 `node --test test/distribution.test.mjs` 检查本地安装、目录联接和回退。用 `node scripts/windows-native-probe.mjs C:\` 在指定的可写父目录下创建随机测试目录。可以替换为其他本机目录，祖先路径应无额外 Codex 配置。测试需要本机 Python 3.11+，审计脚本使用的解释器绝对路径不能含空格。
 
-探针以临时配置启动真实 CLI，用原生提示词渲染核对公共层、命名层与独立 `-p`。它通过本机诊断接口读取角色定义、检查技能列表、触发临时 Hook、调用本地测试 MCP。仅测试目录内模拟已审批状态，改动定义后再次确认阻断。登录账户已有的 Skill 仍可能被发现。该测试不替用户批准真实 Hook，也不执行真实子任务、连接业务 MCP 或请求模型。
+探针以临时配置启动真实 CLI，用原生提示词渲染核对公共层、命名层与独立 `-p`。它通过本机诊断接口读取角色定义、检查技能列表、触发临时 Hook、调用本地测试 MCP。仅测试目录内模拟已审批状态，改动定义后再次确认该项投影被省略。登录账户已有的 Skill 仍可能被发现。该测试不替用户批准真实 Hook，也不执行真实子任务、连接业务 MCP 或请求模型。

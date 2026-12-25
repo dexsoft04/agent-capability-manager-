@@ -39,7 +39,7 @@ acm --env network-diagnostics -- codex-notebook --version
 
 ACM 按 `codex-`、`pi-`、`claude-` 匹配命令前缀，并核对目标是否为相应引擎的会话入口。可核对的入口沿用裸引擎的 `--env`、`.env` 和 `ACM_ENVS` 选择及装配，随后启动原入口并保留原生参数。前缀相同的管理工具，例如 `codex-mode`，继续使用普通程序路径。`acm preview --entry codex-notebook -- --version` 标记实际入口和引擎，并针对入口所选的根核对配置。已核对的格式包括同一原生可执行文件的别名、末尾以 `exec ENGINE "$@"` 透传的受支持 POSIX 脚本，以及 Windows Codex 的已知配置入口。ACM 不试运行任意包装脚本来推断其账号目录。
 
-`codex-notebook` 继续由 wrapper 选择独立的 `CODEX_HOME`。首次使用时该目录可以尚不存在，ACM 不代为创建，由原生入口按自身行为初始化；已存在的目录仍须是无重定向的本机实体目录。wrapper 自行选择的原生 profile 采用相同规则，ACM 不重复注入该参数；其配置文件可以尚不存在，但已存在的非普通文件或重定向仍会被拒绝。ACM 使用实际目录核对规则、指令、Skills、Hooks 和信任，账号及凭据保持由原生入口处理。启动变量在 ACM 中先按 `.env`、`[launch.env]`、调用进程的顺序选取，同名 `.env` 值优先于 ACM 取钥项。入口随后自行 `export` 的变量以入口为准，例如 `CODEX_HOME` 或 `ANTHROPIC_AUTH_TOKEN`。ACM 在装配时不会执行入口的取钥步骤，也不读取或输出账号凭据。
+`codex-notebook` 继续由 wrapper 选择独立的 `CODEX_HOME`。首次使用时该目录可以尚不存在，由原生入口按自身行为初始化。ACM 在诊断中标注不可读取的来源。wrapper 自行选择的原生 profile 采用相同规则，ACM 不重复注入该参数；无法核对的 wrapper 配置只影响 ACM 装配。ACM 使用实际目录核对规则、指令、Skills、Hooks 和信任，账号及凭据保持由原生入口处理。启动变量在 ACM 中先按 `.env`、`[launch.env]`、调用进程的顺序选取，同名 `.env` 值优先于 ACM 取钥项。入口随后自行 `export` 的变量以入口为准，例如 `CODEX_HOME` 或 `ANTHROPIC_AUTH_TOKEN`。ACM 在装配时不会执行入口的取钥步骤，也不读取或输出账号凭据。
 
 Windows 10 与 Linux 使用相同的 env 选择和 Pi、Claude 装配入口。公共层和命名层均可在没有设备文件时选择。旧设备文件中的 `win32DailyEnv` 可保留，启动选择忽略这个字段。设备文件仍可为实际引用的资产和独立指令提供来源及内容批准。Pi、Claude 和 Codex 均从已解析的原生入口启动，版本探针仅用于诊断，不影响启动。
 
@@ -150,9 +150,9 @@ ACM_DEMO_TOKEN = { agent_key = "env/acm-example" }
 ACM_DEMO_TOKEN = "env/acm-example"
 ```
 
-启动前用现有受信任的 `agent-key --strict` 按显式条目从 KeePassXC 取值。缺授权、缺值或取值失败即停止启动。ACM 不执行配置提供的脚本、shell 表达式，不扫 shell 或整个密码本。值通过进程环境交给目标及其子进程。父 Shell、版本探针、命令行、日志、配置和导出均无取值结果。原生认证、原生 Hook 与受管引擎启动继续沿用各自机制。本轮使用隔离的假值验收。
+启动前用现有受信任的 `agent-key --strict` 按显式条目从 KeePassXC 取值。缺授权时诊断列明原因。缺授权、缺值或取值失败时，省略该凭据并继续启动。ACM 不执行配置提供的脚本、shell 表达式，不扫 shell 或整个密码本。值通过进程环境交给目标及其子进程。父 Shell、版本探针、命令行、日志、配置和导出均无取值结果。原生认证、原生 Hook 与受管引擎启动继续沿用各自机制。本轮使用隔离的假值验收。
 
-Linux 从 `~/.local/bin/agent-key` 解析已安装的取值程序，并核验真实文件及父目录的属主与写权限。装配后生效的 `[launch.env]` 声明须满足 64 KiB 的启动数据限制。Unix 通用启动使用 Node.js 22.15+ 和 ACM 已依赖的 Python 3.11+。
+Linux 从 `~/.local/bin/agent-key` 解析已安装的取值程序，并核验真实文件及父目录的属主与写权限。Unix 启动桥分段传递生效的环境声明，由系统执行目标程序。Unix 通用启动使用 Node.js 22.15+ 和 ACM 已依赖的 Python 3.11+。
 
 Pi 的原生认证或模型配置也可按需调用 `!agent-key`。同一入口的同名变量选用一种取值方式。用户可在原生引擎中分别维护 `SessionStart` 事件、匹配器及 Hook 信任，事件发生在目标进程启动后。
 
@@ -172,10 +172,10 @@ Pi 的原生认证或模型配置也可按需调用 `!agent-key`。同一入口�
 
 | 退出码 | 含义及机器判定 |
 | --- | --- |
-| `0` | 帮助、命令或无阻断的检查成功。 |
+| `0` | 帮助、命令、预览或无问题的检查成功。预览的 `issues` 可包含装配缺口。 |
 | `2` | CLI 用法错误，例如 `USAGE`、`LAUNCH_SYNTAX`。 |
 | `2` | 缺少或无法读取 ACM 配置、env 或设备输入，例如 `ACM_PROFILE_SOURCE`、`CONFIG_TOML`、`DEVICE_REQUIRED`、`PORTABLE_CONFIG`。 |
-| `2` | 检查、预览、安装操作或启动被阻断。检查报告通过 `issues`、`launchBlocked`、`installed.compatible` 或 `status` 标明发现；无法生成报告时读取 `error.code`，例如 `PLAN_BLOCKED`、`LAUNCH_SECRET`。 |
+| `2` | `check` 或 `doctor` 报告问题，或者 ACM 参数、配置解析或安装操作失败。读取诊断的 `issues` 或 `status`，以及失败回执中的 `error.code`。 |
 | `126` | 找到目标程序但无法执行，`PROGRAM_EXEC`。 |
 | `127` | 通用启动找不到目标程序，`PROGRAM_NOT_FOUND`。 |
 | 原生退出码 | 启动成功后透传程序的退出状态；同一数字可能与 ACM 状态重叠。 |
