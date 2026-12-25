@@ -72,7 +72,7 @@ export function printPreview(report, { flags, layers, assembly, device, descript
   const skillModeCounts = modes.map(mode => `${mode} ${skills.filter(row => row.mode === mode).length}`).join(' · ');
   const skillOriginCounts = origins.map(origin =>
     `${origin} ${skills.filter(row => libraryOrigin(row.origin) === origin).length}`).join(' · ');
-  const issues = [...new Set([...(report.issues ?? []), ...(report.native?.warnings ?? []), report.launchBlocked].filter(Boolean))];
+  const issues = [...new Set([...(report.issues ?? []), ...(report.native?.warnings ?? [])].filter(Boolean))];
   const lines = [
     `Env ${names.join(', ') || 'common'}${description ? ` · ${description}` : ''}`,
     `Rules ${fileNames('rules')}`,
@@ -85,7 +85,7 @@ export function printPreview(report, { flags, layers, assembly, device, descript
   if (action === 'doctor') {
     const installed = report.installed ?? report.engine;
     const engine = report.context?.engine ?? report.engine;
-    const status = !installed?.version || report.issues?.length || report.launchBlocked ? 'blocked' :
+    const status = !installed?.version || report.issues?.length ? 'issues reported' :
       installed.compatible === false ? 'version outside verified range' : 'ready';
     const hookCount = native?.hooks?.bindings ? registrations.length : 'unverified';
     lines.push(`Native ${engine} · ${status} · version ${installed?.version ?? unavailable} · Hook registrations ${hookCount}`);
