@@ -124,6 +124,23 @@ test('assembly v2 merges IDs and uses one controlled native invocation without c
   assert.notEqual(ok(f.invoke('preview', '--json', ...v2)).digest, supported.digest);
 });
 
+test('local readiness checks native MCP executables and doctor summarizes native registrations', unix, t => {
+  const f = fixture(t);
+  assert.match(f.invoke('check', 'sample').stdout, /^Env sample · ready on this device/m);
+  const diagnosis = f.invoke('doctor', '--engine', 'codex', '--env', 'sample');
+  assert.equal(diagnosis.status, 0, diagnosis.stderr);
+  assert.match(diagnosis.stdout, /^Native codex · ready · version 0\.178\.0 · Hook registrations 1$/m);
+  assert.ok(diagnosis.stdout.trim().split('\n').length <= 25);
+
+  f.native.mcp_servers['fixture-server'].command = f.abs('missing-acm-fixture-mcp');
+  f.saveNative();
+  const check = f.invoke('check', 'sample', '--json');
+  assert.equal(check.status, 2, check.stderr);
+  assert.deepEqual(JSON.parse(check.stdout).missing, [{ kind: 'mcp', name: 'fixture-server',
+    reason: 'missing-mcp-executable', detail: 'missing-acm-fixture-mcp' }]);
+  assert.deepEqual(ok(f.invoke('doctor', '--engine', 'codex', '--env', 'sample', '--json')).issues, []);
+});
+
 test('a verified prefixed entry checks the wrapper’s Codex home and preserves native arguments', unix, t => {
   const f = fixture(t);
   f.put('home/.agents/acm/config.toml', 'version = 2\n');
@@ -249,12 +266,12 @@ test('v2 diff compares saved TOML selections independently of generated files', 
   const engine = ['--engine', 'codex'];
   const named = [...engine, '--acm-profile', 'sample'];
   const desired = ok(f.invoke('preview', '--json', ...named));
-  const initial = ok(f.invoke('diff', ...named)).assembly;
+  const initial = ok(f.invoke('diff', '--json', ...named)).assembly;
   assert.deepEqual(initial.mcp, [{ id: 'fixture-server', from: null, to: 'enabled' }]);
   assert.deepEqual(initial.requireNativeHooks, { from: false, to: true });
-  const session = ok(f.invoke('apply', ...named, '--expect', desired.digest));
-  assert.deepEqual(ok(f.invoke('diff', '--against', session.id, ...named)).assembly, {});
-  const compared = ok(f.invoke('diff', '--against', session.id, ...engine));
+  const session = ok(f.invoke('apply', '--json', ...named, '--expect', desired.digest));
+  assert.deepEqual(ok(f.invoke('diff', '--json', '--against', session.id, ...named)).assembly, {});
+  const compared = ok(f.invoke('diff', '--json', '--against', session.id, ...engine));
   assert.deepEqual(compared.files, []);
   assert.deepEqual(compared.assembly, {
     rules: { from: 'dev/AGENTS.md', to: null },
@@ -267,8 +284,8 @@ test('v2 diff compares saved TOML selections independently of generated files', 
   const previousFormat = JSON.parse(fs.readFileSync(manifest, 'utf8'));
   delete previousFormat.assembly;
   fs.writeFileSync(manifest, JSON.stringify(previousFormat));
-  assert.deepEqual(ok(f.invoke('diff', '--against', session.id, ...engine)).assembly, { previous: 'unrecorded' });
-  assert.equal(ok(f.invoke('rollback', '--session', session.id)).removed, true);
+  assert.deepEqual(ok(f.invoke('diff', '--json', '--against', session.id, ...engine)).assembly, { previous: 'unrecorded' });
+  assert.equal(ok(f.invoke('rollback', '--json', '--session', session.id)).removed, true);
 });
 
 test('missing, colliding, untrusted and unsupported required selections fail closed', unix, t => {
@@ -451,9 +468,9 @@ test('default ACM HOME can link only to its pinned root and CLI install/remove i
   f.device.roots['skills-personal'] = path.dirname(path.dirname(xc));
   f.device.roots['skills-third-party'] = path.dirname(path.dirname(tc));
   f.saveDevice();
-  assert.deepEqual(ok(f.invoke('asset-path', '--kind', 'third-party', '--id', 'new-skill')),
+  assert.deepEqual(ok(f.invoke('asset-path', '--json', '--kind', 'third-party', '--id', 'new-skill')),
     { kind: 'third-party', id: 'new-skill', root: path.dirname(path.dirname(tc)), destination: f.abs('library/third-party/new-skill'), exists: false });
-  assert.equal(ok(f.invoke('asset-path', '--kind', 'personal', '--id', 'example')).exists, true);
+  assert.equal(ok(f.invoke('asset-path', '--json', '--kind', 'personal', '--id', 'example')).exists, true);
   const command = ok(f.call(installer, 'install'));
   assert.equal(command.path, f.abs('home/.local/bin/acm'));
   assert.equal(spawnSync(command.path, ['--help'], { cwd: f.work, env: { HOME: f.home, PATH: process.env.PATH }, encoding: 'utf8' }).status, 0);
@@ -505,10 +522,10 @@ test('third-party installation and profile selection do not widen native discove
   f.put('home/.agents/acm/config.toml', 'version = 2\n');
   f.put('home/.agents/acm/profiles/bar.toml', '');
   const before = ok(f.invoke('preview', '--json'));
-  const target = ok(f.invoke('asset-path', '--kind', 'third-party', '--id', 'unseen'));
+  const target = ok(f.invoke('asset-path', '--json', '--kind', 'third-party', '--id', 'unseen'));
   assert.equal(target.exists, false);
   f.put('library/third-party/unseen/SKILL.md', '---\nname: unseen\ndescription: Fixture.\n---\nUnseen.\n');
-  assert.equal(ok(f.invoke('asset-path', '--kind', 'third-party', '--id', 'unseen')).exists, true);
+  assert.equal(ok(f.invoke('asset-path', '--json', '--kind', 'third-party', '--id', 'unseen')).exists, true);
   assert.deepEqual(ok(f.invoke('preview', '--json')), before);
   f.put('home/.agents/acm/profiles/foo.toml', '[skills]\nvisible=["unseen"]\n');
   assert.deepEqual(ok(f.invoke('preview', '--json', '--acm-profile', 'foo')).assembly.skills, [{ id: 'unseen', mode: 'visible', origin: 'unknown' }]);
@@ -624,12 +641,12 @@ test('explicit skill installation links one trusted package and survives later p
   const source = f.put('library/vendor/new-skill/SKILL.md', '---\nname: new-skill\ndescription: Demo.\n---\n');
   f.device.roots['skills-third-party'] = f.abs('library/vendor');
   f.saveDevice();
-  const link = name => f.invoke('link-skill', '--kind', 'third-party', '--id', name);
+  const link = name => f.invoke('link-skill', '--json', '--kind', 'third-party', '--id', name);
   const entry = f.abs('home/.agents/skills/new-skill');
   assert.equal(ok(link(id)).created, true);
   assert.equal(fs.realpathSync(entry), path.dirname(source));
   assert.equal(ok(link(id)).created, false);
-  assert.equal(ok(f.invoke('asset-path', '--kind', 'third-party', '--id', 'more')).exists, false);
+  assert.equal(ok(f.invoke('asset-path', '--json', '--kind', 'third-party', '--id', 'more')).exists, false);
   for (const mode of ['disabled', 'visible']) {
     f.put('home/.agents/acm/config.toml', encodeToml({ version: 2, skills: { [mode]: [id] } }));
     const result = f.invoke('--', 'codex');
@@ -713,7 +730,7 @@ test('native nested roles conflict even when two entries point to the same insta
   const source = f.put('library/agents/fixture.toml', fs.readFileSync(role));
   f.device.roots.subagents = path.dirname(source);
   f.saveDevice();
-  const args = ['doctor', '--engine', 'codex', '--acm-profile', 'sample'];
+  const args = ['doctor', '--json', '--engine', 'codex', '--acm-profile', 'sample'];
   fs.unlinkSync(role);
   fs.symlinkSync(source, role);
   const nested = f.abs('native/agents/legacy/fixture.toml');

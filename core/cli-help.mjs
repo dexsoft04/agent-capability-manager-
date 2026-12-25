@@ -39,7 +39,7 @@ export function helpRequest(argv, root, commands, fail, { helpCommand = false, a
   return { command, json: optionTokens.includes('--json'), advanced: Boolean(advanced) };
 }
 
-export function printHelp({ command, json, advanced }, { root, commands, exitCodes }) {
+export function printHelp({ command, json, advanced }, { root, commands, exitCodes, advancedGroups }) {
   const page = {
     schemaVersion: 1,
     ...command,
@@ -49,6 +49,11 @@ export function printHelp({ command, json, advanced }, { root, commands, exitCod
     commands: command === root ? Object.values(commands).map(({ name, summary, aliases = [] }) => ({ name, summary, aliases })) : [],
   };
   if (json) return console.log(JSON.stringify(page, null, 2));
+  if (advanced && advancedGroups) {
+    return console.log([...Object.entries(advancedGroups).flatMap(([group, names]) => [group,
+      ...names.map(name => `  ${name.padEnd(13)} ${commands[name].summary}`)]),
+    'Run acm COMMAND --help for usage and examples.'].join('\n'));
+  }
   const lines = [page.summary, '', 'Usage', ...page.usage.map(line => '  ' + line)];
   if (page.aliases.length) lines.push('', 'Aliases', ...page.aliases.map(item =>
     '  ' + item.name + (item.deprecated ? ' (deprecated)' : '')));

@@ -81,12 +81,14 @@ export const commands = Object.freeze({
     option('origin', 'Select envs with Skill origin self, third-party, plugin or official.'),
     toggle('names', 'Write one bare name per line.'), toggle('long', 'Select the default table format.')],
   ['acm list', 'acm list --names', 'acm list --json'], { outputFields: envListField }),
-  desc: command('desc', 'Describe an env and its configured capabilities.', ['NAME [--source LOCAL_DIR] [--origin ORIGIN] [--json]'],
-    [name, source, option('origin', 'Filter Skills by self, third-party, plugin or official. self-developed is an alias for self.')],
+  desc: command('desc', 'Summarize an env and its configured capabilities.', ['NAME [--skills] [--mcp] [--hooks] [--source LOCAL_DIR] [--origin ORIGIN] [--json]'],
+    [name, source, option('origin', 'Filter Skills by self, third-party, plugin or official. self-developed is an alias for self.'),
+      toggle('skills', 'Expand the Skill list.'), toggle('mcp', 'Expand the MCP list.'), toggle('hooks', 'Expand the Hook list.')],
     ['acm desc demodev --json', 'acm desc demodev --origin third-party'],
     { requiresConfig: 'required', aliases: [alias('describe')] }),
-  check: command('check', 'Check portable dependencies and launch key approvals.', ['NAME [--locations FILE.toml] [--json]'],
-    [name, locations], ['acm check demodev --json'], { requiresConfig: 'required', requiresKeyAuthorization: 'conditional' }),
+  check: command('check', 'Check whether an env is ready to launch on this device.', ['NAME [--engine ENGINE] [--locations FILE.toml] [--json]'],
+    [name, option('engine', 'Check a specific engine: codex, pi, or claude.'), locations], ['acm check demodev'],
+    { requiresConfig: 'required', requiresKeyAuthorization: 'conditional' }),
   preview: command('preview', 'Show how ACM resolves envs and report launch blockers.', ['[--env NAME[,NAME...]]... [--skills] [--mcp] [--hooks] [--engine ENGINE | --entry PROGRAM] [--json] [-- NATIVE_ARGS...]'],
     [...context.map(item => item === env ? projectEnv : item), option('entry', 'Preview a verified native engine wrapper from PATH.'),
       toggle('skills', 'Expand the Skill list grouped by origin.'), toggle('mcp', 'Expand the MCP list grouped by source.'),
@@ -121,8 +123,9 @@ export const commands = Object.freeze({
       ...context.map(item => item === engine ? { ...item, description: 'Required for engine session mode. ' + item.description } : item), expect],
     ['acm apply --source ./demodev.toml --assets ./skills', 'acm apply --engine codex --env demodev'],
     { readOnly: false, requiresConfig: 'required', requiresKeyAuthorization: 'conditional' }),
-  remove: command('remove', 'Remove a local env definition or preview which definition would be removed.',
-    ['NAME [--dry-run] [--json]'], [name, dryRun], ['acm remove demodev --dry-run --json'], { readOnly: false }),
+  remove: command('remove', 'Plan the removal of a local env definition.',
+    ['NAME [--yes | --dry-run] [--json]'], [name, toggle('yes', 'Delete the env definition.'), dryRun],
+    ['acm remove demodev', 'acm remove demodev --yes'], { readOnly: false }),
   export: command('export', 'Export portable configuration and referenced assets to ZIP.', ['--output ARCHIVE.zip [--locations FILE.toml]'],
     [option('output', 'Write the archive to this path.', { required: true }), locations],
     ['acm export --output ./envs.zip'], { readOnly: false, requiresConfig: 'required', outputFields: envListField }),
@@ -151,6 +154,13 @@ export const commands = Object.freeze({
     [...withEngine, expect, auth, native, limited, positional('PROMPT', 'A single prompt after -- in headless mode.', false)],
     ['acm run --engine codex --env demodev'], { readOnly: false, requiresConfig: 'conditional', requiresKeyAuthorization: 'conditional', json: false }),
 });
+
+export const advancedGroups = {
+  Daily: ['init', 'list', 'desc', 'preview', 'help'],
+  Configuration: ['registry', 'apply', 'remove', 'link-skill', 'asset-path'],
+  Transfer: ['export', 'import', 'undo-import', 'install', 'update'],
+  Diagnostics: ['check', 'doctor', 'resolve', 'diff', 'run', 'rollback'],
+};
 
 export const root = {
   name: 'acm',

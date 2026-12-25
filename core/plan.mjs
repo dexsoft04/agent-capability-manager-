@@ -542,7 +542,7 @@ export function assemblyAssets(device) {
   return { trust, readReference, locateSkill, sourceRoot };
 }
 
-export function prepare(policy, device, context, { ambient, home, configRoot, configurationSources = [], inspectNativeSources = true, entryRoot = false } = {}) {
+export function prepare(policy, device, context, { ambient, home, configRoot, configurationSources = [], inspectNativeSources = true, entryRoot = false, checkNativeMcp } = {}) {
   // Validate the device before interpreting local path data.
   resolveSelection(policy, device, { ...context, alias: null, platform: process.platform });
   requireThat(context.engine, '装配需要明确 --engine', 'ENGINE_REQUIRED');
@@ -591,6 +591,7 @@ export function prepare(policy, device, context, { ambient, home, configRoot, co
   };
   const nativeStateRoot = isCodex && entryRoot ? codexRoot : undefined;
   const assemblyOptions = selection.assembly ? { assembly: selection.assembly, ...assemblyAssets(device),
+    checkNativeMcp,
     configurationSources: [...configurationSources, ...Object.values(device.roots ?? {}), ...(configRoot ? [configRoot] : [])],
     approveSkillLink: (root, directory, candidate) => approvedSkillLink(device, root, directory, candidate),
     trust: file => requireTrustedPath(device, false, [file], nativeStateRoot),

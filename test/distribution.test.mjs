@@ -41,7 +41,7 @@ function fixture(t) {
         encoding: 'utf8', timeout: 16000 });
     }
     return { home, invoke, run(...args) {
-      const result = invoke(...args);
+      const result = invoke(...args.filter(arg => arg !== '--json'), '--json');
       assert.equal(result.status, 0, result.stderr);
       return JSON.parse(result.stdout);
     }, refuse(...args) {

@@ -49,7 +49,7 @@ function bindingSource(kind, layers, row) {
   return declaration ? (declaration[0] ?? 'common') : 'unknown';
 }
 
-export function printPreview(report, { flags, layers, assembly, device, description, redact }) {
+export function printPreview(report, { flags, layers, assembly, device, description, action = 'preview', redact }) {
   const native = report.native?.selection;
   const metadata = !report.engine && !report.context?.engine && assembly && device ? staticMetadata(assembly, device) : undefined;
   const skills = report.assembly?.skills && native ? report.assembly.skills :
@@ -78,16 +78,24 @@ export function printPreview(report, { flags, layers, assembly, device, descript
     `Rules ${fileNames('rules')}`,
     `Instructions ${fileNames('instructions')}`,
     `Skills ${skillModeCounts} (${skillOriginCounts})`,
-    `MCP ${mcpNames.length}${mcpNames.length ? ` · ${mcpNames.join(', ')}` : ''}`,
+    `MCP ${mcpNames.length}${mcpNames.length ? ` · ${mcpNames.slice(0, 5).join(', ')}` : ''}${mcpNames.length > 5 ? ` (+${mcpNames.length - 5})` : ''}`,
     `Hooks ${hookCount} selected${required ? ' · native required' : ''}${registrations.length ? ` · ${registrations.length} native registrations` : ''}`,
     `Context ${typeof estimate.contextBytes === 'number' ? '~' : ''}${byteLabel(estimate.contextBytes)} (Skill index ${byteLabel(estimate.skillIndexBytes)} · instructions ${byteLabel(estimate.instructionBytes)} · MCP schema ${byteLabel(estimate.mcpSchemaBytes)})`,
-    issues.length ? 'Issues' : 'Issues none',
   ];
+  if (action === 'doctor') {
+    const installed = report.installed ?? report.engine;
+    const engine = report.context?.engine ?? report.engine;
+    const status = !installed?.version || report.issues?.length || report.launchBlocked ? 'blocked' :
+      installed.compatible === false ? 'version outside verified range' : 'ready';
+    const hookCount = native?.hooks?.bindings ? registrations.length : 'unverified';
+    lines.push(`Native ${engine} · ${status} · version ${installed?.version ?? unavailable} · Hook registrations ${hookCount}`);
+  }
+  lines.push(issues.length ? 'Issues' : 'Issues none');
   if (issues.length) {
     const limit = 25 - lines.length;
     const shown = issues.length > limit ? issues.slice(0, limit - 1) : issues;
     lines.push(...shown.map(issue => `  ${label(issue)}`));
-    if (shown.length < issues.length) lines.push(`  ${issues.length - shown.length} more. See acm preview --json.`);
+    if (shown.length < issues.length) lines.push(`  ${issues.length - shown.length} more. Run ${action} with --json.`);
   }
   if (flags.skills) lines.push('Skill list', ...expand(skills, row => libraryOrigin(row.origin)));
   if (flags.mcp) lines.push('MCP list', ...expand(mcp, row => bindingSource('mcp', layers, row)));

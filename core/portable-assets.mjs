@@ -158,12 +158,16 @@ export function inspectBoundAsset(kind, name, files) {
   return {};
 }
 
-function hasExecutable(name) {
+export function hasExecutable(name, ambient = process.env, workspace = process.cwd()) {
   const suffixes = process.platform === 'win32' ? ['', '.exe', '.com', '.cmd', '.bat'] : [''];
-  return (process.env.PATH ?? '').split(path.delimiter).filter(folder => isLocalPath(folder, process.platform)).some(folder =>
+  const searchPath = ambient.PATH ?? ambient.Path ?? '';
+  const explicit = /[\\/]/.test(name) || path.isAbsolute(name);
+  const candidates = explicit ? [path.resolve(workspace, name)] : searchPath.split(path.delimiter)
+    .filter(folder => isLocalPath(folder, process.platform)).map(folder => path.join(folder, name));
+  return candidates.some(candidate =>
     suffixes.some(suffix => {
       try {
-        const file = path.join(folder, name + suffix);
+        const file = candidate + suffix;
         if (!fs.statSync(file).isFile()) return false;
         fs.accessSync(file, process.platform === 'win32' ? fs.constants.F_OK : fs.constants.X_OK);
         return true;

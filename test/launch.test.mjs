@@ -45,7 +45,7 @@ const err = (result, code) => {
 
 test('config-only resolve/preview, logical file name, unknown names, and no authority with no device', linux, t => {
   const f = setup(t);
-  assert.deepEqual(ok(f.invoke('resolve')).items, []);
+  assert.deepEqual(ok(f.invoke('resolve', '--json')).items, []);
   assert.equal(ok(f.invoke('preview', '--json')).executionAllowed, false);
   const foo = ok(f.invoke('preview', '--json', '--acm-profile', 'foo'));
   assert.equal(foo.context.acmProfile, 'foo');
@@ -57,13 +57,13 @@ test('config-only resolve/preview, logical file name, unknown names, and no auth
   f.put('config/profiles/broken.toml', 'invalid');
   assert.deepEqual(ok(f.invoke('preview', '--json', '--acm-profile', 'foo')), foo);
   assert.deepEqual(ok(f.invoke('preview', '--json')).skillConfig.profile, []);
-  err(f.invoke('registry'), 'CONFIG_MIGRATION');
+  err(f.invoke('registry', '--json'), 'CONFIG_MIGRATION');
   fs.copyFileSync(f.profile, path.join(path.dirname(f.profile), 'default.toml'));
   assert.deepEqual(ok(f.invoke('preview', '--json', '--acm-profile', 'default')).skillConfig, foo.skillConfig);
   fs.symlinkSync(f.profile, path.join(path.dirname(f.profile), 'alias.toml'));
   for (const name of ['missing', '../foo', 'foo.toml', '/tmp/foo', 'alias']) err(f.invoke('preview', '--json', '--acm-profile', name), 'ACM_PROFILE_SOURCE');
   err(f.invoke('--profile', 'foo', '--', 'codex'), 'DEVICE_REQUIRED');
-  err(f.invoke('apply', '--engine', 'codex'), 'DEVICE_REQUIRED');
+  err(f.invoke('apply', '--engine', 'codex', '--json'), 'DEVICE_REQUIRED');
   f.put('config/profiles/foo.json', '{"project":"legacy"}');
   err(f.invoke('preview', '--json', '--acm-profile', 'foo'), 'CONFIG_MIGRATION');
 });

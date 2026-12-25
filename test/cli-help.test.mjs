@@ -17,8 +17,8 @@ test('public help and read-only JSON modes work through the CLI with a zero-conf
     ...(process.platform === 'win32' && { SystemRoot: process.env.SystemRoot }),
   };
   const invoke = (...args) => process.env.ACM_HELP_TEST_ENTRY
-    ? spawnSync(cli, args, { env, encoding: 'utf8' })
-    : spawnSync(process.execPath, [cli, ...args], { env, encoding: 'utf8' });
+    ? spawnSync(cli, args, { cwd: home, env, encoding: 'utf8' })
+    : spawnSync(process.execPath, [cli, ...args], { cwd: home, env, encoding: 'utf8' });
   const readJson = (args, status = 0) => {
     const result = invoke(...args);
     assert.equal(result.status, status, result.stderr || result.stdout);
@@ -42,7 +42,9 @@ test('public help and read-only JSON modes work through the CLI with a zero-conf
   assert.match(quickStart, /acm init.*\n  acm +.*\n  acm -- PROGRAM/);
   assert.match(quickStart, /acm preview/);
   assert.doesNotMatch(quickStart, /\brollback\b|\bdoctor\b/);
-  assert.match(invoke('--help', '--advanced').stdout, /\brollback\b/);
+  const advanced = invoke('--help', '--advanced').stdout;
+  assert.match(advanced, /^Daily\n[\s\S]+^Configuration\n[\s\S]+^Transfer\n[\s\S]+^Diagnostics\n/m);
+  assert.doesNotMatch(advanced, /^(Usage|Examples|Parameters)$/m);
   assert.deepEqual(readJson(['--json', '-h']), root);
   for (const flag of ['--porcelain', '--porcelain=v1', '--porcelain=1']) {
     assert.deepEqual(readJson(['--help', flag]), root);
@@ -113,11 +115,18 @@ test('public help and read-only JSON modes work through the CLI with a zero-conf
   fs.writeFileSync(path.join(profiles, 'example.toml'), '[skills]\nvisible = ["missing-skill"]\n', { mode: 0o600 });
   const checked = readJson(['check', 'example', '--json'], 2);
   assert.equal(checked.status, 'incomplete');
-  assert.deepEqual(checked.missing.map(({ name }) => name), ['missing-skill']);
+  assert.deepEqual(checked.verdict, { basis: 'local-launch', status: 'incomplete' });
+  assert.match(invoke('check', 'example').stdout, /missing-skill/);
   const selected = readJson(['preview', '--env', 'example', '--json']);
   assert.equal(selected.context.env, 'example');
   assert.deepEqual(readJson(['preview', '--acm-profile', 'example', '--json']), selected);
   assert.equal(readJson(['desc', 'example', '--json']).name, 'example');
+  for (const [args, pattern] of [[['desc', 'example'], /^Env example/], [['registry'], /^Envs 1/]]) {
+    const { stdout } = invoke(...args);
+    assert.match(stdout, pattern);
+    assert.ok(stdout.trim().split('\n').length <= 25);
+    assert.doesNotMatch(stdout, /^\s*\{/);
+  }
 });
 
 test('init templates, the current selection, and compact preview work together', t => {

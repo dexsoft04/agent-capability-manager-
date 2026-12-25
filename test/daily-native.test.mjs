@@ -172,7 +172,7 @@ test('the native Linux entries preserve cwd and argv and report unmapped selecti
       assert.equal(mismatched.status, 0, mismatched.stderr);
       const match = path.join(root, 'bindings/linux-claude.toml');
       fs.writeFileSync(match, fs.readFileSync(match, 'utf8').replace('2.1.356', '2.1.357'));
-      const ready = invoke('doctor', '--engine', engine, '--env', 'projected');
+      const ready = invoke('doctor', '--engine', engine, '--env', 'projected', '--json');
       assert.equal(ready.status, 0, ready.stderr);
       assert.deepEqual(JSON.parse(ready.stdout).installed, { version: '2.1.357', compatible: true });
       assert.equal(invoke('--env', 'projected', '--', engine, ...args).status, 0);

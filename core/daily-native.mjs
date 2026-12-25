@@ -194,7 +194,7 @@ export function dailyPlan(policy, device, context, ambient = process.env) {
   return { view, additions: skills.filter(row => row.source), filters: skills.flatMap(row => row.filter ? [row.filter] : []), documents, bindings };
 }
 
-function managedPiDevice(device, ambient) {
+export function managedPiDevice(device, ambient) {
   if (process.platform !== 'linux' || device.engines?.pi?.executable) return { device };
   for (const dir of (ambient.PATH ?? '').split(path.delimiter).filter(p => path.isAbsolute(p))) {
     const launcher = real(path.join(dir, 'pi'));

@@ -31,6 +31,38 @@ function readDotenv(file) {
   }
 }
 
+export function dotenvReferences(name, cwd, home) {
+  const candidates = new Set();
+  let project;
+  for (let directory = cwd;; directory = path.dirname(directory)) {
+    candidates.add(path.join(directory, '.env'));
+    if (!project && fs.existsSync(path.join(directory, '.git'))) project = directory;
+    if (directory === path.dirname(directory)) break;
+  }
+  project ??= cwd;
+  const homeFromProject = path.relative(project, home);
+  if (project !== path.parse(project).root && (path.isAbsolute(homeFromProject) || homeFromProject.split(path.sep)[0] === '..')) {
+    const pending = [project];
+    while (pending.length) {
+      const directory = pending.pop();
+      candidates.add(path.join(directory, '.env'));
+      try {
+        for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+          if (!entry.isDirectory() || entry.name.startsWith('.') || entry.name === 'node_modules') continue;
+          pending.push(path.join(directory, entry.name));
+        }
+      } catch { /* Unreadable directories cannot provide a verified reference. */ }
+    }
+  }
+  return [...candidates].sort().filter(file => {
+    try {
+      if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) return false;
+      const selection = readDotenv(file).findLast(([key]) => envKey(key) === selector)?.[1];
+      return selection?.split(',').some(item => item.trim() === name);
+    } catch { return false; }
+  });
+}
+
 export function projectLaunchSelection(cli, cwd = process.cwd(), ambient = process.env) {
   const match = findDotenv(cwd);
   const dotenvPath = match?.file ?? null;

@@ -47,7 +47,7 @@ function document(file, limit = 1024 * 1024) {
   } finally { fs.closeSync(fd); }
 }
 
-export function inspectCodexSelection(assembly, { root, dirs, config, named, addStamp, trust, readReference, skills, locateSkill, nativeSkills, sourceRoot, trustDirectory, trustExecutable, bestEffort }) {
+export function inspectCodexSelection(assembly, { root, dirs, config, named, addStamp, trust, readReference, skills, locateSkill, nativeSkills, sourceRoot, trustDirectory, trustExecutable, bestEffort, checkNativeMcp }) {
   const results = {}, args = [], issues = [], fingerprints = [];
   function inspect(group, fn) {
     const argCount = args.length;
@@ -181,6 +181,7 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
       check(enabled === (mode === 'enabled'), enabled ?
         '当前适配器不能可靠禁用已有 MCP（可能约束原生 Hook 或策略）' : '服务被原生禁用，不重新启用');
       if (fromNative) {
+        if (enabled && server.command) checkNativeMcp?.(id, server.command);
         if (enabled && server.required !== true) args.push('-c', `mcp_servers.${id}.required=true`);
         return { status: enabled ? 'native-configured' : 'native-disabled' };
       }

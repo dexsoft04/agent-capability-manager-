@@ -258,7 +258,7 @@ function spawnResult(f, args) {
 
 test('并发独立 CLI 装配/回滚，每份清单只持有各自会话', async (t) => {
   const f = fixture(t);
-  const results = await Promise.all(Array.from({ length: 6 }, () => spawnResult(f, command(f, 'apply'))));
+  const results = await Promise.all(Array.from({ length: 6 }, () => spawnResult(f, command(f, 'apply', '--json'))));
   assert.ok(results.every((r) => r.status === 0), JSON.stringify(results));
   const sessions = results.map((r) => JSON.parse(r.out));
   assert.equal(new Set(sessions.map((s) => s.id)).size, 6);
@@ -271,7 +271,7 @@ test('同一项目不同角色并发：独立 AGENTS.md、层次稳定、仓库�
   const f = fixture(t);
   fs.writeFileSync(path.join(f.context.workspace, 'AGENTS.md'), 'NATIVE-REPO-FIXTURE\n');
   const roles = ['reviewer', 'developer'];
-  const results = await Promise.all(roles.map((role) => spawnResult(f, command(f, 'apply', '--role', role))));
+  const results = await Promise.all(roles.map((role) => spawnResult(f, command(f, 'apply', '--role', role, '--json'))));
   assert.ok(results.every((r) => r.status === 0), JSON.stringify(results));
   const sessions = results.map((r) => JSON.parse(r.out));
   assert.notEqual(sessions[0].digest, sessions[1].digest);

@@ -14,7 +14,7 @@ import { hasAssemblyRequests, mergeAssemblyLayers, selectedEnvLayers } from '../
 import { applyLaunchKeys, launchDeclarations, launchKeyHelper, launchVariableView, managedLaunchVariables,
   overlayLaunchVariables, readLaunchDevice, readLaunchPolicy, runProgram } from '../core/program-launch.mjs';
 import { helpRequest, normalizeOutputArgs, printHelp } from '../core/cli-help.mjs';
-import { commands, exitCodes, quickStart, root } from '../core/cli-commands.mjs';
+import { advancedGroups, commands, exitCodes, quickStart, root } from '../core/cli-commands.mjs';
 import { initConfiguration, printCurrentSelection } from '../core/cli-start.mjs';
 import { printPreview } from '../core/cli-preview.mjs';
 import { launchPathRedactor, projectLaunchSelection } from '../core/project-env.mjs';
@@ -73,8 +73,9 @@ function parse([action, ...args], launch = false) {
 function parseDeviceEntry([action, ...args]) {
   if (action === 'desc') action = 'describe';
   const allowed = {
-    list: ['source', 'names', 'long', 'origin', 'json'], describe: ['source', 'origin', 'json'], check: ['locations', 'json'],
-    apply: ['source', 'common', 'assets', 'locations', 'json'], remove: ['dry-run', 'json'], export: ['output', 'locations', 'json'],
+    list: ['source', 'names', 'long', 'origin', 'json'], describe: ['source', 'origin', 'skills', 'mcp', 'hooks', 'json'],
+    check: ['engine', 'locations', 'json'],
+    apply: ['source', 'common', 'assets', 'locations', 'json'], remove: ['yes', 'dry-run', 'json'], export: ['output', 'locations', 'json'],
     import: ['source', 'force', 'locations', 'json'], 'undo-import': ['locations', 'json'],
   }[action];
   const opts = {};
@@ -88,7 +89,7 @@ function parseDeviceEntry([action, ...args]) {
     const key = token === '-f' ? 'force' : token.slice(2);
     requireThat((token.startsWith('--') || token === '-f') && allowed.includes(key) && !Object.hasOwn(opts, key),
       'Unsupported or repeated option', 'USAGE');
-    if (['json', 'names', 'long', 'force', 'dry-run'].includes(key)) opts[key] = true;
+    if (booleans.has(key) || ['names', 'long', 'force', 'yes'].includes(key)) opts[key] = true;
     else {
       requireThat(args.length && args[0] && !args[0].startsWith('-'), `--${key} requires an argument`, 'USAGE');
       opts[key] = args.shift();
@@ -97,6 +98,9 @@ function parseDeviceEntry([action, ...args]) {
   requireThat(['json', 'names', 'long'].filter(key => opts[key]).length <= 1, '--names, --long and --json cannot be used together', 'USAGE');
   requireThat(opts.origin === undefined || [...skillOrigins, 'self-developed'].includes(opts.origin),
     '--origin must be self, third-party, plugin, or official', 'USAGE');
+  requireThat(opts.engine === undefined || ['codex', 'pi', 'claude'].includes(opts.engine),
+    'Check accepts codex, pi, or claude.', 'USAGE');
+  requireThat(!opts.yes || !opts['dry-run'], '--yes and --dry-run cannot be used together', 'USAGE');
   if (['apply', 'import'].includes(action)) requireThat(opts.source, `${action} requires --source`, 'USAGE');
   if (action === 'export') requireThat(opts.output, 'export requires --output', 'USAGE');
   return { action, opts: { ...opts, dryRun: opts['dry-run'] }, deviceAction: true };
@@ -175,8 +179,8 @@ function engineView(view, engine, variableView) {
       ...(advisory ? { warnings: [...(view.native.warnings ?? []), issue] } : { status: 'blocked' }) } }) };
 }
 const capabilityLabels = {
-  rules: 'Rules', instructions: 'Instructions', skills: 'Skills', workflows: 'Workflows',
-  subagents: 'Roles', mcp: 'MCP', hooks: 'Hooks',
+  rules: 'Rules', instructions: 'Instructions', skills: 'Skills', mcp: 'MCP', hooks: 'Hooks',
+  subagents: 'Subagents', workflows: 'Workflows',
 };
 
 function table(headers, rows) {
@@ -189,9 +193,8 @@ const graphemes = new Intl.Segmenter('en', { granularity: 'grapheme' });
 const wide = /[\p{Emoji_Presentation}\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe10-\ufe6f\uff01-\uff60\uffe0-\uffe6\u{20000}-\u{3ffff}]/u;
 const widthOf = segment => /[\uFE0F]/u.test(segment) || wide.test(segment) ? 2 : 1;
 function clip(text, limit) {
-  const segments = [...graphemes.segment(text)];
   let width = 0, value = '';
-  for (const { segment } of segments) {
+  for (const { segment } of graphemes.segment(text)) {
     width += widthOf(segment);
     if (width > limit - 1) {
       if (width === limit && value.length + segment.length === text.length) return text;
@@ -208,10 +211,11 @@ function nameCell(text, width) {
   return value + ' '.repeat(width - used);
 }
 
-function capabilityTable(result, terminalWidth) {
+function capabilityTable(result, terminalWidth, expanded) {
   const gap = terminalWidth < 85 ? ' ' : '  ';
   const sections = [];
   for (const [kind, entries] of Object.entries(result.entries)) {
+    if (!expanded[kind]) continue;
     const hasMode = entries.some(({ mode }) => mode);
     const visible = kind === 'skills';
     const headers = ['NAME', 'SOURCE', ...(hasMode ? ['MODE'] : []), ...(visible ? ['VISIBLE'] : []),
@@ -244,10 +248,128 @@ function capabilityTable(result, terminalWidth) {
   });
 }
 
+const oneLine = value => String(value).replace(/[\p{Cc}\u2028\u2029]+/gu, ' ').trim();
+
+function printSummary(lines, action, { clipWidth = true } = {}) {
+  const limit = 25;
+  const shown = lines.length > limit ? [...lines.slice(0, limit - 1), `${lines.length - limit + 1} more. See acm ${action} --json.`] : lines;
+  const width = process.stdout.columns || 120;
+  console.log(shown.map(line => {
+    const safe = oneLine(redactLaunchPath(line));
+    return (line.startsWith('  ') ? '  ' : '') + (clipWidth ? clip(safe, width - (line.startsWith('  ') ? 2 : 0)) : safe);
+  }).join('\n'));
+}
+
+function countNames(label, rows, qualifier = '') {
+  const names = rows.map(row => typeof row === 'string' ? row : row.file ?? row.id ?? row.name);
+  const width = process.stdout.columns || 120;
+  const prefix = `${label} ${names.length}${qualifier}`;
+  for (let count = Math.min(5, names.length); count > 0; count--) {
+    const extra = names.length > count ? ` (+${names.length - count})` : '';
+    const line = `${prefix} · ${names.slice(0, count).join(', ')}${extra}`;
+    if (line === clip(line, width)) return line;
+  }
+  return prefix;
+}
+
+function printDescription(result, opts) {
+  const { entries } = result;
+  const lines = [`Env ${result.name}${result.description ? ` · ${result.description}` : ''}`];
+  for (const [kind, title] of Object.entries(capabilityLabels)) {
+    const rows = entries[kind] ?? [];
+    if (kind === 'skills') {
+      const origins = [...skillOrigins, 'unknown'].map(origin => `${origin} ${rows.filter(row => row.origin === origin).length}`);
+      lines.push(`${title} ${rows.length} · ${origins.join(' · ')}`);
+    } else {
+      lines.push(countNames(title, rows, kind === 'hooks' && result.requireNativeHooks.value ? ' (native required)' : ''));
+    }
+  }
+  lines.push(countNames('launch.env', result.launchVariables ?? []));
+  printSummary(lines, `desc ${result.name}`);
+  const details = capabilityTable(result, process.stdout.columns || 120, opts);
+  if (details.length) console.log(details.join('\n'));
+}
+
+function printRegistry(result, variables) {
+  const { assembly } = result;
+  const lines = [countNames('Envs', result.envs)];
+  if (!assembly) lines.push(countNames('Skills', Object.keys(result.registry)), countNames('Hooks', Object.keys(result.hooks)),
+    countNames('Tools', Object.keys(result.tools)), countNames('Instructions', Object.keys(result.instructions)));
+  lines.push(countNames('Projects', result.projects), countNames('Roles', result.roles));
+  if (result.codexContracts) lines.push(countNames('Codex contracts', result.codexContracts));
+  if (assembly) {
+    lines.push('Common env');
+    for (const [kind, title] of Object.entries(capabilityLabels)) {
+      const rows = ['rules', 'instructions'].includes(kind) ? [assembly[kind]].filter(Boolean) :
+        kind === 'hooks' ? assembly.hooks.selection : assembly[kind];
+      lines.push(countNames(title, rows ?? [], kind === 'hooks' && assembly.hooks.require_native ? ' (native required)' : ''));
+    }
+    lines.push(countNames('launch.env', variables));
+  }
+  printSummary(lines, 'registry');
+}
+
+function describeIssue({ kind, name, reason, file, detail, profile }) {
+  const subject = [profile, `${kind} ${name}`].filter(Boolean).join(' · ');
+  const description = {
+    missing: `${file ?? 'source file'} is missing`,
+    'missing-mcp-executable': `program ${detail} is missing or not executable`,
+    'no-verified-portable-location': 'no portable location is configured',
+    'nonportable-dependency': 'dependency falls outside the exportable files',
+  }[reason] ?? detail ?? reason.replaceAll('-', ' ');
+  return `  ${subject} · ${description}`;
+}
+
+function printDeviceReport(action, opts, result) {
+  if (action === 'check') {
+    const lines = [`Env ${result.name} · ${result.status === 'ready' ? 'ready' : 'blocked'} on this device`,
+      ...result.missing.map(describeIssue)];
+    if (result.launchVariables?.length) lines.push(countNames('launch.env', result.launchVariables));
+    return printSummary(lines, `check ${result.name}`);
+  }
+  if (action === 'remove') {
+    if (result.status === 'removed') return console.log(`Removed env ${result.name} · ${result.path}`);
+    if (result.status === 'unchanged') return console.log(`Env ${result.name} is already absent · ${result.path}`);
+    const references = result.references.slice(0, 20).map(file => `  ${file}`);
+    if (result.references.length > references.length) {
+      references.push(`  ${result.references.length - references.length} more. See acm remove ${result.name} --json.`);
+    }
+    if (!references.length) references.push('  No matching .env found');
+    return printSummary([`Plan to remove env ${result.name}`, `  ${result.path}`,
+      '.env references in the current project and its parent directories', ...references,
+      `Run acm remove ${result.name} --yes to delete the file.`], `remove ${result.name}`, { clipWidth: false });
+  }
+  if (action === 'export') {
+    const lines = result.status === 'exported' ? [`Exported ${opts.output} · ${result.profiles.length} envs · ${result.skills.length} Skills · ${result.files} files`] :
+      ['Export blocked by portable asset requirements', ...result.missing.map(describeIssue)];
+    return printSummary(lines, 'export');
+  }
+  printOperation(action, result);
+}
+
+function printOperation(action, result) {
+  const lines = [[action, result.status ?? (result.removed ? 'removed' : result.created ? 'created' : ''), result.name ?? result.id].filter(Boolean).join(' ')];
+  for (const key of ['directory', 'destination', 'entry', 'backup', 'digest', 'sha256']) {
+    if (typeof result[key] === 'string') lines.push(`${key} · ${result[key]}`);
+  }
+  for (const [key, title] of [['envCount', 'Envs'], ['installed', 'Installed'], ['reused', 'Reused'], ['results', 'Results'], ['incomplete', 'Incomplete envs']]) {
+    if (typeof result[key] === 'number') lines.push(`${title} ${result[key]}`);
+    if (Array.isArray(result[key])) lines.push(`${title} ${result[key].length}`);
+  }
+  if (Array.isArray(result.missing)) lines.push(...result.missing.map(describeIssue));
+  if (Array.isArray(result.issues)) lines.push(...result.issues.map(issue => `  ${issue}`));
+  if (action === 'diff') {
+    lines.push(`Previous ${result.previous ?? 'empty plan'}`, `Desired ${result.desired}`,
+      `Changes · ${result.files.length} files · ${result.modes.length} Skill modes · ${result.hooks.length} Hooks`);
+    if (result.assembly) lines.push(countNames('Changed configuration sections', Object.keys(result.assembly)));
+  }
+  printSummary(lines, action);
+}
+
 function outputDevice(action, opts) {
   const result = portable(action, opts);
   if (result.status === 'incomplete' || result.status === 'interrupted') process.exitCode = 2;
-  if (['list', 'export'].includes(action) && result.profiles && (opts.json || action === 'export')) {
+  if (['list', 'export'].includes(action) && result.profiles && opts.json) {
     return outputJson({ ...result, envs: result.profiles });
   }
   if (opts.json) return outputJson(result);
@@ -256,23 +378,12 @@ function outputDevice(action, opts) {
     if (opts.names) {
       for (const { name } of profiles) console.log(name);
     } else if (profiles.length) {
-      console.log(table(['NAME', 'DESCRIPTION'], profiles.map(({ name, description }) => [name, description])).join('\n'));
+      printSummary(table(['NAME', 'DESCRIPTION'], profiles.map(({ name, description }) => [name, description])), 'list');
     }
     return;
   }
-  if (action !== 'describe') return outputJson(result);
-
-  const lines = [`Name: ${result.name}`];
-  if (result.description) lines.push(`Description: ${result.description}`);
-  const capabilities = capabilityTable(result, process.stdout.columns || 120);
-  lines.push(...capabilities);
-  if (result.launchVariables?.length) {
-    lines.push('Launch variables', ...table(['NAME', 'SOURCE'], result.launchVariables.map(({ name, source }) => [name, source])));
-  }
-  if (!capabilities.length && !result.launchVariables?.length) {
-    lines.push(opts.origin ? `No capabilities match origin: ${opts.origin}.` : 'No capability declarations.');
-  }
-  console.log(lines.join('\n'));
+  if (action === 'describe') return printDescription(result, opts);
+  return printDeviceReport(action, opts, result);
 }
 
 let humanErrors = false;
@@ -281,7 +392,8 @@ async function main() {
   const args = normalizeOutputArgs(process.argv.slice(2), requireThat);
   const boundary = args.indexOf('--');
   const prefix = boundary === -1 ? args : args.slice(0, boundary);
-  humanErrors = (!args.length || ['init', 'preview'].includes(args[0])) && !prefix.includes('--json');
+  humanErrors = (!args.length || args[0] === 'describe' || Object.hasOwn(commands, args[0]) && !['run', 'help'].includes(args[0])) &&
+    !prefix.includes('--json');
   if (!args.length) return printCurrentSelection();
   if (args.length === 1 && args[0] === '--version') {
     const version = readAcmVersion();
@@ -290,7 +402,7 @@ async function main() {
   const help = helpRequest(args, root, commands, requireThat, { advancedHelp: true, helpCommand: true });
   if (help) {
     if (help.command === root && !help.json && !help.advanced) return console.log(quickStart);
-    return printHelp(help, { root, commands, exitCodes });
+    return printHelp(help, { root, commands, exitCodes, advancedGroups });
   }
   const { action, opts: { skills, mcp, hooks, ...opts }, prompt, previewArgv, agentArgv,
     deviceAction, program, programArgs, entry: parsedEntry } = parseEntry(args);
@@ -306,7 +418,7 @@ async function main() {
     process.exitCode = await runProgram(program, programArgs, selection.names, { dotenv: selection.launchVariables, beforeLaunch });
     return;
   }
-  if (deviceAction) return outputDevice(action, opts);
+  if (deviceAction) return outputDevice(action, { ...opts, skills, mcp, hooks });
   const useProjectEnv = agentArgv !== undefined || (action === 'preview' && !opts.project);
   const projectEnv = useProjectEnv ? projectLaunchSelection(opts.env) : undefined;
   const names = projectEnv?.names ?? (Array.isArray(opts.env) ? opts.env : opts.env === undefined ? [] : [opts.env]);
@@ -326,9 +438,12 @@ async function main() {
 
   if (['install', 'update'].includes(action)) {
     const result = distribute(action, opts);
-    return outputJson({ ...result, envCount: result.profiles });
+    return (opts.json ? outputJson : data => printOperation(action, data))({ ...result, envCount: result.profiles });
   }
-  if (action === 'rollback') return outputJson(new SessionStore().rollback(opts.session));
+  if (action === 'rollback') {
+    const result = new SessionStore().rollback(opts.session);
+    return opts.json ? outputJson(result) : printOperation(action, result);
+  }
   const policyPath = opts.policy ? path.resolve(opts.policy) : defaultPolicyPath();
   const beforeLaunch = agentArgv === undefined ? undefined : launchBanner(opts.engine, agentArgv, projectEnv, opts.quiet);
   const engineSelectionOnly = ['codex', 'pi', 'claude'].includes(opts.engine) &&
@@ -352,16 +467,19 @@ async function main() {
     const device = readUserConfig(devicePath, 'device');
     requireThat(device?.version === 1 && device.platform === process.platform, '设备 TOML 版本或平台无效');
     requireTrustedConfiguration(device, devicePath);
-    return outputJson((action === 'asset-path' ? skillDestination : linkSkill)(device, opts.kind, opts.id));
+    const result = (action === 'asset-path' ? skillDestination : linkSkill)(device, opts.kind, opts.id);
+    return opts.json ? outputJson(result) : printOperation(action, result);
   }
   const loadOptions = { devicePath, explicitPolicy: Boolean(opts.policy), allProfiles: action === 'registry' };
   const { policy, profileFiles, resolvedPolicy, commonPresent, commonDescription, profileDescriptions } = readLaunchPolicy(names, policyPath, loadOptions);
   const conflicts = action === 'preview' ? [] : undefined;
   const layers = policy.version === 2 ? selectedEnvLayers(policy, names) : [];
   const assembly = layers.length ? mergeAssemblyLayers(layers, conflicts) : undefined;
-  const output = action !== 'preview' || opts.json ? outputJson : (report, device) => {
+  const output = opts.json ? outputJson : (report, device) => {
+    if (action === 'registry') return printRegistry(report, launchVariables);
+    if (!['preview', 'doctor', 'resolve'].includes(action)) return printOperation(action, report);
     const description = names.length ? names.map(name => profileDescriptions?.[name]).filter(Boolean).join(' · ') : commonDescription;
-    printPreview(report, { flags: { skills, mcp, hooks }, layers, assembly, device, description, redact: redactLaunchPath });
+    printPreview(report, { flags: { skills, mcp, hooks }, layers, assembly, device, description, action, redact: redactLaunchPath });
   };
   const variables = launchDeclarations(policy, names, dotenv, conflicts);
   const ambient = overlayLaunchVariables(overlayLaunchVariables(process.env, variables), dotenv);

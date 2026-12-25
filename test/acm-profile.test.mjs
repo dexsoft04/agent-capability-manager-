@@ -78,8 +78,8 @@ test('same-workspace ACM switching, TOML copy without automatic permission, inde
   const integrated = view(f.invoke('preview', '--json', '--acm-profile', 'reading', '-p', 'independent'));
   assert.equal(integrated.native.engineOption.profile, 'independent');
   assert.notEqual(integrated.digest, reading.digest);
-  const a = view(f.invoke('apply', '--acm-profile', 'coding', '--expect', coding.digest));
-  const b = view(f.invoke('apply', '--acm-profile', 'reading', '-p', 'independent', '--expect', integrated.digest));
+  const a = view(f.invoke('apply', '--json', '--acm-profile', 'coding', '--expect', coding.digest));
+  const b = view(f.invoke('apply', '--json', '--acm-profile', 'reading', '-p', 'independent', '--expect', integrated.digest));
   const store = new SessionStore(f.temp);
   assert.notEqual(a.id, b.id);
   assert.equal(store.verify(a.id).context.acmProfile, 'coding');

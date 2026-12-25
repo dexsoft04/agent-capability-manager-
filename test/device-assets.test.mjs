@@ -38,9 +38,9 @@ function fixture(t) {
       assert.equal(got.status, 0, got.stderr || got.stdout);
       return got.stdout;
     };
-    const run = (...args) => JSON.parse(text(...args));
+    const run = (...args) => JSON.parse(text(...args.filter(arg => arg !== '--json'), '--json'));
     const incomplete = (...args) => {
-      const got = invoke(...args);
+      const got = invoke(...args, '--json');
       assert.equal(got.status, 2, got.stderr || got.stdout);
       const report = JSON.parse(got.stdout);
       assert.equal(report.status, 'incomplete');
@@ -124,13 +124,22 @@ test('apply requires a named TOML, reuses a standard Skill and removes only the 
   assert.equal(d.run('check', 'alpha').status, 'ready');
   assert.equal(d.text('list', '--names'), 'alpha\nbeta\n');
   assert.match(d.text('list'), /alpha +Profile alpha/);
-  assert.match(d.text('desc', 'alpha'), /shared +profile +explicit +0/);
-  assert.equal(d.run('remove', 'alpha').status, 'removed');
+  assert.doesNotMatch(d.text('desc', 'alpha'), /shared/);
+  assert.match(d.text('desc', 'alpha', '--skills'), /shared +profile +explicit +0/);
+  const installed = path.join(d.control, 'profiles/alpha.toml');
+  const dotenv = f.put(path.join(f.root, '.env'), 'ACM_ENVS="beta, alpha"\nPRIVATE_VALUE=fixture-secret\n');
+  assert.match(d.text('remove', 'alpha'), /Plan to remove env alpha/);
+  const plan = JSON.parse(d.text('remove', 'alpha', '--porcelain=v1'));
+  assert.deepEqual(plan, { name: 'alpha', status: 'would-remove', path: installed, references: [dotenv] });
+  assert.ok(fs.existsSync(installed));
+  assert.equal(d.run('remove', 'alpha', '--yes').status, 'removed');
+  assert.equal(fs.existsSync(installed), false);
   assert.ok(fs.existsSync(f.alpha) && fs.existsSync(path.join(d.skills, 'shared/SKILL.md')));
   assert.equal(d.text('list', '--names'), 'beta\n');
   const reference = path.join(d.skills, 'shared/references/sample.md');
   fs.renameSync(reference, reference + '.saved');
-  assert.deepEqual(d.incomplete('check', 'beta'), [{ kind: 'skills', name: 'shared', reason: 'skill-dependency',
+  assert.equal(d.run('check', 'beta').status, 'ready');
+  assert.deepEqual(d.incomplete('export', '--output', f.archive), [{ profile: 'beta', kind: 'skills', name: 'shared', reason: 'skill-dependency',
     detail: 'Skill shared requires references/sample.md.' }]);
   fs.renameSync(reference + '.saved', reference);
   fs.renameSync(path.join(d.skills, 'shared'), path.join(d.skills, 'parked'));
@@ -192,7 +201,7 @@ test('skip and force report conflicts and preserve originals, later edits and sh
   const extra = f.put(path.join(f.root, 'later.toml'), profile('later'));
   b.run('apply', '--source', extra);
   assert.equal(b.run('undo-import', again.id).results.find(row => row.kind === 'skill').status, 'shared-kept');
-  b.run('remove', 'later');
+  b.run('remove', 'later', '--yes');
   fs.appendFileSync(installed, 'User edit.\n');
   assert.equal(b.run('undo-import', again.id).results.find(row => row.kind === 'skill').status, 'changed-kept');
   assert.match(fs.readFileSync(installed, 'utf8'), /User edit/);
@@ -224,10 +233,10 @@ test('scope display and prerequisites distinguish sources, explicit and disabled
   f.put(path.join(source, 'skills/third-party/shared/SKILL.md'), skill('shared', 'Third-party public description.'));
   f.put(path.join(source, 'skills/personal/other/SKILL.md'), skill('other'));
   assert.equal(d.text('list', '--source', source, '--names'), 'alpha\n');
-  const third = d.text('desc', 'alpha', '--source', source, '--origin', 'third-party');
+  const third = d.text('desc', 'alpha', '--source', source, '--origin', 'third-party', '--skills');
   assert.match(third, /shared +profile +explicit +0 +third-party +\d{4}-\d\d-\d\d/);
   assert.doesNotMatch(third, /other|Fixture body/);
-  const personal = d.text('describe', 'alpha', '--source', source, '--origin', 'self-developed');
+  const personal = d.text('describe', 'alpha', '--source', source, '--origin', 'self-developed', '--skills');
   assert.match(personal, /other +common +visible +1 +self-developed/);
   assert.doesNotMatch(personal, /shared/);
   const rule = f.put(path.join(f.root, 'writing.toml'), '[rules]\nfile="AGENTS.writing.md"\n');
@@ -331,7 +340,7 @@ test('exports a complete mixed environment, deduplicates documents and resolves 
   assert.equal(kept.find(row => row.kind === 'workflows' && row.name === 'review/checklist.md').status, 'shared-kept');
   assert.equal(kept.find(row => row.kind === 'mcp').status, 'shared-kept');
   assert.equal(receiver.run('check', 'later', ...to.args).status, 'ready');
-  receiver.run('remove', 'later');
+  receiver.run('remove', 'later', '--yes');
   assert.ok(receiver.run('undo-import', baseline.id, ...to.args).results.every(row => row.status === 'removed'));
   assert.equal(receiver.text('list', '--names'), '');
   seed.nativeUnchanged();
@@ -478,15 +487,15 @@ test('Hook material retains native definition, exact dependency bytes and mode a
   const verifySource = nativeHookSentinels(f, origin), verifyReceiver = nativeHookSentinels(f, receiver);
   assert.equal(origin.run('apply', '--source', source, ...from.args).status, 'applied');
   assert.deepEqual(origin.run('check', 'hook-notice', ...from.args), {
-    name: 'hook-notice', status: 'ready', missing: [], nativeHookRegistration: 'not-checked',
+    name: 'hook-notice', status: 'ready', missing: [], verdict: { basis: 'local-launch', status: 'ready' }, nativeHookRegistration: 'not-checked',
   });
   const renamed = path.join(f.root, 'saved-hook-input.json');
   const installedFrom = path.join(from.roots.hooks, hookId, hookInputFile);
   fs.renameSync(installedFrom, renamed);
-  assert.deepEqual(origin.incomplete('check', 'hook-notice', ...from.args), [{
-    kind: 'hooks', name: hookId, reason: 'hook-dependency', detail: `Hook requires ${hookInputFile}.`,
+  assert.equal(origin.run('check', 'hook-notice', ...from.args).status, 'ready');
+  assert.deepEqual(origin.incomplete('export', '--output', f.archive, ...from.args), [{
+    profile: 'hook-notice', kind: 'hooks', name: hookId, reason: 'hook-dependency', detail: `Hook requires ${hookInputFile}.`,
   }]);
-  assert.equal(origin.incomplete('export', '--output', f.archive, ...from.args).length, 1);
   assert.equal(fs.existsSync(f.archive), false);
   fs.renameSync(renamed, installedFrom);
   assert.equal(origin.run('export', '--output', f.archive, ...from.args).files, 5);
@@ -500,7 +509,7 @@ test('Hook material retains native definition, exact dependency bytes and mode a
   const successor = f.put(path.join(f.root, 'successor.toml'), `[hooks]\nenabled = ["${hookId}"]\n`);
   receiver.run('apply', '--source', successor, ...to.args);
   assert.equal(receiver.run('undo-import', imported.id, ...to.args).results.find(row => row.kind === 'hooks').status, 'shared-kept');
-  receiver.run('remove', 'successor');
+  receiver.run('remove', 'successor', '--yes');
   assert.deepEqual(receiver.run('undo-import', imported.id, ...to.args).results.find(row => row.kind === 'hooks'),
     { kind: 'hooks', name: hookId, status: 'removed' });
   assert.equal(fs.existsSync(installedTo), false);
@@ -581,7 +590,7 @@ test('refuses unknown Hook behavior, file overrides, implicit trust and packagin
   ].join('\n'), f.archive, incompleteZip, `hooks/${hookId}/${hookInputFile}`], { encoding: 'utf8' });
   assert.equal(trim.status, 0, trim.stderr);
   fs.chmodSync(incompleteZip, 0o600);
-  const incomplete = receiver.invoke('import', '--source', incompleteZip, '-f', ...to.args);
+  const incomplete = receiver.invoke('import', '--source', incompleteZip, '-f', ...to.args, '--json');
   assert.equal(incomplete.status, 2, incomplete.stdout || incomplete.stderr);
   assert.equal(JSON.parse(incomplete.stderr).error.code, 'HOOK_DEPENDENCY');
   assert.equal(fs.existsSync(receiver.control), false);

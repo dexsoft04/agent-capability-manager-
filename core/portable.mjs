@@ -4,17 +4,25 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { validateAssemblyLayer, mergeAssembly, mergeLaunchVariables } from './assembly.mjs';
-import { launchDeclarations, launchKeyHelper, launchVariableView, readLaunchDevice } from './program-launch.mjs';
-import { configDescription, defaultDevicePath, defaultPolicyPath, isId, isLocalPath, parseUserToml, readUserConfig } from './config.mjs';
+import { launchDeclarations, launchKeyHelper, launchVariableView, managedLaunchVariables, overlayLaunchVariables,
+  readLaunchDevice, readLaunchPolicy } from './program-launch.mjs';
+import { AcmError, configDescription, defaultDevicePath, defaultPolicyPath, isId, isLocalPath, parseUserToml,
+  readUserConfig, validateDevice } from './config.mjs';
 import { pythonCommand } from './host.mjs';
 import { publishImport, replace, undoImport, withDeviceLock } from './portable-batch.mjs';
 import { bytesOf, capture, fail, fingerprint, maxBytes, maxFiles, physicalDirectory,
-  packageDefinition, readLocalFile, readSkill, readTomlFile, isBoundAsset, resourceSnapshot, safeMember, stat,
+  packageDefinition, readLocalFile, readSkill, readTomlFile, isBoundAsset, resourcePath, resourceSnapshot, safeMember, stat,
   validatePackage, validatePayload } from './portable-files.mjs';
-import { assetKey, boundedReader, contains, inspectBoundAsset, loadLocations, resolveAsset } from './portable-assets.mjs';
+import { hookDefinition } from './portable-hook.mjs';
+import { assetKey, boundedReader, contains, entrypoint, hasExecutable, inspectBoundAsset, loadLocations, resolveAsset } from './portable-assets.mjs';
 import { skillSummary } from './skill-summary.mjs';
 import { libraryOrigin } from './assembly-size.mjs';
 import { codexOriginSkills } from './native.mjs';
+import { dotenvReferences, projectLaunchSelection } from './project-env.mjs';
+import { executable } from './adapters.mjs';
+import { prepare, requireExecutableOutsideWorkspace, requireTrustedConfiguration, withWorkspaceTrust } from './plan.mjs';
+import { codexProjectionIssue } from './run.mjs';
+import { dailyPlan, managedPiDevice } from './daily-native.mjs';
 
 const minimalCommon = { '': { data: Buffer.from('version = 2\n').toString('base64'), executable: false } };
 const limitZip = maxBytes + 1024 * 1024;
@@ -89,7 +97,7 @@ function activeProfiles(dir, browseCommon) {
       }
       return { name, files: snapshot.files, ...selected };
     }
-    catch { return { name, invalid: true }; }
+    catch (error) { return { name, invalid: true, ...(error instanceof AcmError && { detail: error.message }) }; }
   });
 }
 
@@ -111,19 +119,108 @@ function availability(references, read, checkExecutable = true) {
   return { missing, resources };
 }
 
-function checkProfile(dir, name) {
+function localAssetIssue(dir, ref, ambient) {
+  const { kind, name } = ref;
+  const entry = entrypoint(ref);
+  const root = kind === 'skills' ? dir.skills : dir.roots[kind];
+  if (!root) return { ...ref, reason: 'missing' };
+  const member = kind === 'skills' ? 'SKILL.md' : kind === 'hooks' ? hookDefinition : '';
+  const file = path.join(root, entry.name, member);
+  try {
+    if (!fs.statSync(file).isFile()) return { ...ref, reason: 'missing' };
+    fs.accessSync(file, fs.constants.R_OK);
+    if (kind === 'mcp') {
+      const { mcp_servers } = readUserConfig(file, 'MCP definition');
+      const server = Object.hasOwn(mcp_servers ?? {}, name) ? mcp_servers[name] : null;
+      if (!server?.command && !server?.url) return { ...ref, reason: 'invalid-definition', file: entry.name };
+      if (server.command && !hasExecutable(server.command, ambient)) {
+        return { ...ref, reason: 'missing-mcp-executable', file: entry.name, detail: path.basename(server.command) };
+      }
+    }
+  } catch (error) {
+    if (['ENOENT', 'ENOTDIR'].includes(error.code)) return { ...ref, reason: 'missing' };
+    return { ...ref, reason: 'unreadable', ...(error instanceof AcmError && { detail: error.message }) };
+  }
+}
+
+function checkEngine(name, requestedEngine, policyPath, ambient) {
+  const devicePath = defaultDevicePath(policyPath);
+  const devicePresent = stat(devicePath);
+  let configured;
+  if (devicePresent) {
+    try { configured = readLaunchDevice(devicePath, 'DEVICE_REQUIRED'); }
+    catch (error) {
+      if (requestedEngine || ['codex', 'pi', 'claude'].some(engine => hasExecutable(engine, ambient))) throw error;
+    }
+  }
+  const engine = requestedEngine ?? ['codex', 'pi', 'claude'].find(engine =>
+    configured?.engines?.[engine]?.executable || hasExecutable(engine, ambient));
+  if (!engine) return;
+  const { policy, resolvedPolicy, profileFiles, commonPresent } = readLaunchPolicy(name, policyPath, { devicePath });
+  const context = { engine, workspace: process.cwd(), acmProfile: name };
+  const device = withWorkspaceTrust(validateDevice(configured ?? { version: 1, platform: process.platform }, policy,
+    { platform: process.platform }), context);
+  const configurationSources = [...(commonPresent ? [policyPath] : []), ...(configured ? [devicePath] : []), ...profileFiles];
+  requireTrustedConfiguration(device, ...configurationSources);
+  const target = engine === 'pi' ? managedPiDevice(device, ambient) : { device };
+  const spec = executable(target.device, engine, ambient, { nativeCodex: process.platform === 'win32' && engine === 'codex' });
+  requireExecutableOutsideWorkspace(device, spec.file, ...spec.prefix, ...(spec.sources ?? []));
+  if (engine !== 'codex' && policy.version === 2 && process.platform === 'linux') {
+    const callerEnv = target.installRoot ? { ...ambient, PI_MANAGED_INSTALL_ROOT: target.installRoot } : ambient;
+    return { issues: dailyPlan(policy, device, context, callerEnv).view.issues };
+  }
+  const missingPrograms = [];
+  const { view } = prepare(policy, device, context, { ambient, configRoot: path.dirname(resolvedPolicy), configurationSources,
+    inspectNativeSources: false, checkNativeMcp: (id, command) => {
+      if (!hasExecutable(command, ambient, context.workspace)) {
+        missingPrograms.push({ kind: 'mcp', name: id, reason: 'missing-mcp-executable', detail: path.basename(command) });
+      }
+    } });
+  const projection = engine === 'codex' && codexProjectionIssue(view.assembly, view.native?.selection);
+  return { issues: [...view.issues, ...(!view.issues.length && projection ? [projection] : []), ...missingPrograms],
+    hooksVerified: Boolean(view.native?.selection?.hooks?.bindings?.length) };
+}
+
+function checkProfile(dir, opts) {
+  const { name } = opts;
   const profile = capture(dir, 'profile', name);
   fail(profile, `Unknown local ACM env: ${name}.`, 'PORTABLE_CONFIG');
   const common = commonSnapshot(dir, false).layer;
   const layer = profileLayer(profile, name, false).layer;
   const selection = required(common, layer);
-  const { missing } = availability(selection, readPlan(dir));
-  const variables = launchDeclarations({ ...common, acmProfiles: { [name]: layer } }, name);
-  launchKeyHelper(variables, defaultPolicyPath());
-  return { name, status: missing.length ? 'incomplete' : 'ready', missing,
+  const policyPath = defaultPolicyPath();
+  const dotenv = projectLaunchSelection([name]).launchVariables;
+  const variables = launchDeclarations({ ...common, acmProfiles: { [name]: layer } }, name, dotenv);
+  const ambient = overlayLaunchVariables(overlayLaunchVariables(process.env, variables), dotenv);
+  const missing = [];
+  let hooksVerified;
+  try { launchKeyHelper(variables, policyPath); }
+  catch (error) {
+    if (!(error instanceof AcmError)) throw error;
+    missing.push({ kind: 'launch.env', name, reason: error.code, detail: error.message });
+  }
+  try {
+    const report = checkEngine(name, opts.engine, policyPath, ambient);
+    if (report) {
+      managedLaunchVariables(variables);
+      hooksVerified = report.hooksVerified;
+      for (const issue of report.issues) missing.push(typeof issue === 'string' ?
+        { kind: 'launch', name, reason: 'assembly-blocked', detail: issue } : issue);
+    } else {
+      for (const ref of selection) {
+        const issue = localAssetIssue(dir, ref, ambient);
+        if (issue) missing.push(issue);
+      }
+    }
+  } catch (error) {
+    if (!(error instanceof AcmError)) throw error;
+    missing.push({ kind: 'launch', name, reason: error.code, detail: error.message });
+  }
+  const status = missing.length ? 'incomplete' : 'ready';
+  return { name, status, missing, verdict: { basis: 'local-launch', status },
     ...(variables.length && { launchVariables: launchVariableView(variables) }),
     ...((common.hooks?.require_native || layer.hooks?.require_native || selection.some(({ kind }) => kind === 'hooks')) &&
-      { nativeHookRegistration: 'not-checked' }) };
+      { nativeHookRegistration: hooksVerified ? 'verified' : 'not-checked' }) };
 }
 
 function describe(dir, opts) {
@@ -138,7 +235,7 @@ function describe(dir, opts) {
     selected[kind] = rows.flatMap(row => {
       const source = row.file ? (layer[kind] ? 'profile' : 'common') :
         layer[kind]?.[row.required ? 'required' : row.mode]?.includes(row.id) ? 'profile' : 'common';
-      const metadata = !opts.json || opts.origin || kind === 'skills' ? describeAsset(dir, kind, row) : {};
+      const metadata = kind === 'skills' || !opts.json && opts[kind] ? describeAsset(dir, kind, row) : {};
       if (origin && (kind !== 'skills' || libraryOrigin(metadata.origin) !== origin)) return [];
       return [{ ...row, source, ...(kind === 'skills' && { origin: libraryOrigin(metadata.origin) }), ...(!opts.json && { metadata }) }];
     });
@@ -257,7 +354,9 @@ function pack(dir, destination) {
   const common = commonSnapshot(dir);
   fail(common.files, 'There is no common config to export.', 'PORTABLE_CONFIG');
   const profiles = activeProfiles(dir);
-  fail(!profiles.some(profile => profile.invalid), 'Repair invalid Profile TOML before export.', 'PORTABLE_CONFIG');
+  const invalid = profiles.filter(profile => profile.invalid);
+  if (invalid.length) return { status: 'incomplete', missing: invalid.map(({ name, detail }) =>
+    ({ kind: 'env', name, reason: 'invalid-definition', ...(detail && { detail }) })) };
   const layers = [{ name: 'common', layer: {} }, ...profiles];
   const assets = new Map(), missing = [];
   const read = readPlan(dir);
@@ -463,19 +562,23 @@ export function portable(action, opts) {
     .filter(({ name }) => !opts.origin || describe(dir, { ...opts, name, json: true }).entries.skills?.length)
     .map(({ name, description }) => ({ name, ...(description && { description }) })) };
   if (action === 'describe') return describe(dir, opts);
-  if (action === 'check') return checkProfile(dir, opts.name);
+  if (action === 'check') return checkProfile(dir, opts);
   if (action === 'export') return pack(dir, opts.output);
   if (action === 'import') {
     const incoming = unpack(opts.source);
     return withDeviceLock(dir, () => importPackage(dir, incoming, opts.force));
   }
-  if (action === 'remove' && opts.dryRun) return { name: opts.name,
-    status: capture(dir, 'profile', opts.name) ? 'would-remove' : 'unchanged' };
+  if (action === 'remove' && !opts.yes) {
+    const target = resourcePath(dir, 'profile', opts.name);
+    const exists = Boolean(capture(dir, 'profile', opts.name));
+    return { name: opts.name, status: exists ? 'would-remove' : 'unchanged', path: target,
+      references: exists ? dotenvReferences(opts.name, process.cwd(), dir.home) : [] };
+  }
   return withDeviceLock(dir, () => {
     if (action === 'apply') return apply(dir, opts);
     if (action === 'undo-import') return undoImport(dir, opts.name, (kind, name) => neededElsewhere(dir, kind, name));
     const before = capture(dir, 'profile', opts.name);
-    if (before && !opts.dryRun) replace(dir, { kind: 'profile', name: opts.name, before, after: null });
-    return { name: opts.name, status: before ? opts.dryRun ? 'would-remove' : 'removed' : 'unchanged' };
+    if (before) replace(dir, { kind: 'profile', name: opts.name, before, after: null });
+    return { name: opts.name, status: before ? 'removed' : 'unchanged', path: resourcePath(dir, 'profile', opts.name) };
   });
 }
