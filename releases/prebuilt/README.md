@@ -8,15 +8,19 @@
 
 整包摘要见 [SHA256SUMS](SHA256SUMS)。依赖、解包、安装、更新、回退和清理命令见 [用户级安装指南](../../docs/prebuilt-install.md)。
 
-这三个包由 `main` 的同一个源码提交 `0be49e3511a1ff32571faad1aaba9eb670a74f9a` 构建。ACM 支持可核对的 `codex-*`、`pi-*` 和 `claude-*` 原生会话入口。交互启动可在来源提示后显示 Skill、MCP 和上下文估算，`preview --porcelain=v1` 提供同口径的机器字段。协议启动默认静默。
+这三个包由 `main` 的同一个源码提交 `74b36a14411c45c7467d15407cd304e5b7a45b72` 构建。ACM 支持可核对的 `codex-*`、`pi-*` 和 `claude-*` 原生会话入口。交互启动可在来源提示后显示 Skill、MCP 和上下文估算，`preview --porcelain=v1` 提供同口径的机器字段。协议启动默认静默。
 
 ```sh
-python3 scripts/build-prebuilt.py 0be49e3511a1ff32571faad1aaba9eb670a74f9a /path/to/output
+python3 scripts/build-prebuilt.py 74b36a14411c45c7467d15407cd304e5b7a45b72 /path/to/output
 ```
 
 在 Linux x64 上用 Python 3.14.4、zlib 1.3.1 和 Go 1.26.4 构建两次，三个包和摘要清单逐字节一致。
 
-## 验收
+## 本次验证
+
+`npm test` 共 128 项，123 项通过，5 项按平台或环境条件跳过。回归用例验证 Codex wrapper 可使用组可写的状态目录及其父目录，同时 ACM 策略仍须通过原有目录权限校验。
+
+## 历史验收（源码 0be49e3）
 
 **Linux x64。** 本次 `npm test` 共 128 项，123 项通过，5 项按平台或环境条件跳过。用户级现用入口更新后，在含 `.env` 的验收目录核对了 Codex、Pi 和 Claude 的两行提示。最终包的 Codex 与 Pi 进入交互界面后无输入退出 0；Claude 仅确认了提示。`codex-dev` 和 `codex-devops` 均返回 `codex-cli 0.180.0` 且 stderr 为空。`mcbeam` 与 `devops` 的 Codex Skill 分类与 `desc` 一致。独立目录和原生参数使用隔离的带前缀入口验证。此前 `3ef0a70` 实机用用户级安装器更新现用入口后，Codex 的 `--yolo` 及 `--no-daemon -C` 均进入交互界面并退出 0。Pi RPC 的 `get_state` 返回成功，Claude Code 的原生帮助与未知选项错误均通过 ACM 返回。preview 标注了 `-p`、`--add-dir` 及配置覆盖。
 
