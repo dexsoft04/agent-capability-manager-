@@ -30,10 +30,9 @@ export class SessionStore {
     return path.join(this.root, id);
   }
   apply(plan, { expect, failPoint } = {}) {
-    requireThat(plan.view.issues.length === 0, '预览有阻塞；先运行 doctor 或 resolve', 'PLAN_BLOCKED');
     requireThat(!expect || expect === plan.view.digest, '预览已漂移；请重新预览', 'PREVIEW_DRIFT');
-    requireThat(![plan.view.workspace, ...plan.roots].some((dir) => overlaps(dir, this.root)) &&
-      path.relative(os.homedir(), this.root) !== '', '装配根不能和资产/工作区重叠', 'STORE_UNSAFE');
+    requireThat(!plan.roots.some((dir) => overlaps(dir, this.root)) &&
+      path.relative(os.homedir(), this.root) !== '', 'Session storage must not overlap an asset source', 'STORE_UNSAFE');
     touchDir(this.root);
     const stage = fs.mkdtempSync(path.join(this.root, '.stage-'));
     const id = randomUUID();
