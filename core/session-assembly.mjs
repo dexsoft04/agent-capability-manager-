@@ -79,7 +79,10 @@ function skillEntries(engine, root, home, cwd, id) {
   }
   const entries = dirs => [...new Set(dirs.flatMap(dir => [path.join(dir, id, 'SKILL.md'),
     ...(pi ? [path.join(dir, `${id}.md`)] : [])]))].filter(present);
-  return { user: entries(userDirs), project: entries(projectDirs) };
+  const user = entries(userDirs);
+  // Workspaces under HOME also encounter the user directory while walking ancestors.
+  // Preserve the native user scope for that entry and keep distinct project entries separate.
+  return { user, project: entries(projectDirs).filter(file => !user.includes(file)) };
 }
 
 function selectedSkill(engine, root, home, cwd, locateSkill, { id, mode }) {
