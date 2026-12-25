@@ -27,7 +27,7 @@ export async function run(policy, device, context, { expect, auth = false, promp
   const { engine, workspace: cwd } = context;
   if (direct) return runProgram(direct.program, agentArgv, direct.spec, { ...direct, beforeLaunch });
   const spec = entry ?? executable(sessionTarget?.device ?? device, engine, ambient,
-    { nativeCodex: process.platform === 'win32' && engine === 'codex' });
+    { nativeCodex: process.platform === 'win32' && engine === 'codex', probe: false });
   if (sessionTarget) {
     return launchNativeSession(plan, engine, agentArgv, callerEnv, (args, env) =>
       processExit(spec, args, { cwd, env: launchEnvironment(env) }, () => beforeLaunch?.(plan.view.assemblySize)));
