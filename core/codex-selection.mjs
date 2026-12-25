@@ -47,12 +47,14 @@ function document(file, limit = 1024 * 1024) {
   } finally { fs.closeSync(fd); }
 }
 
-export function inspectCodexSelection(assembly, { root, dirs, config, named, addStamp, trust, readReference, skills, locateSkill, nativeSkills, sourceRoot, trustDirectory, trustExecutable }) {
+export function inspectCodexSelection(assembly, { root, dirs, config, named, addStamp, trust, readReference, skills, locateSkill, nativeSkills, sourceRoot, trustDirectory, trustExecutable, bestEffort }) {
   const results = {}, args = [], issues = [], fingerprints = [];
   function inspect(group, fn) {
+    const argCount = args.length;
     try { return fn(); } catch (error) {
+      args.length = argCount;
       issues.push(`${group}：${error instanceof AcmError ? error.message : '来源缺失或不可读取'}`);
-      return { status: 'blocked', ...(error?.code === 'NATIVE_SKILL_UNDISCOVERED' && { asset: error.asset, nativeDiscovery: 'missing' }),
+      return { status: bestEffort ? 'skipped' : 'blocked', ...(error?.code === 'NATIVE_SKILL_UNDISCOVERED' && { asset: error.asset, nativeDiscovery: 'missing' }),
         ...(error?.code === 'NATIVE_HOOK_REVIEW_REQUIRED' && { nativeReview: error.review }) };
     }
   }
@@ -79,7 +81,13 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
           const file = path.join(dir, name);
           addStamp(file);
           if (!present(file)) continue;
-          const body = document(file);
+          let body;
+          try { body = document(file); } catch (error) {
+            if (bestEffort && dir === root && ['ENOENT', 'ELOOP'].includes(error.code)) {
+              throw new AcmError('NATIVE_SELECTION', '原生规则文件缺失/失效');
+            }
+            throw error;
+          }
           fingerprints.push(sha256(body));
           if (normalize(body)) return { file, body };
         }
@@ -93,7 +101,7 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
     });
     if (assembly.rules) results.rules = inspect('rules.file', () => {
       const ref = readReference('rules', assembly.rules.file);
-      check(guide.user, '未找到生效的原生用户级 AGENTS.override.md 或 AGENTS.md');
+      check(guide.user, bestEffort ? '原生规则文件缺失/失效' : '未找到生效的原生用户级 AGENTS.override.md 或 AGENTS.md');
       check(fs.realpathSync(guide.user.file) === ref.canonical, `引用与生效的原生用户级 ${path.basename(guide.user.file)} 指向不同原件`);
       check(Buffer.byteLength(ref.body) <= guide.budget, '原生规则原件超出当前预算');
       check(normalize(ref.body) && guide.files.filter(entry => normalize(entry.body) === normalize(ref.body)).length === 1,
@@ -134,7 +142,7 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
         check(!requested.has(id) || requested.get(id) === invocation, '同名 Skill 与工作流请求冲突');
         if (requested.has(id)) {
           const result = results.skills.find(row => row.id === id);
-          check(result.status !== 'blocked', '工作流依赖的原生显式 Skill 未通过核对');
+          check(!['blocked', 'skipped'].includes(result.status), '工作流依赖的原生显式 Skill 未通过核对');
           return { status: result.status, via: 'native-skill',
             ...(result.nativePath && { nativePath: result.nativePath, placement: result.placement }) };
         }

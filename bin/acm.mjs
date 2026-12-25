@@ -156,6 +156,7 @@ function output(data) {
 }
 function engineView(view, engine, variableView) {
   const issue = engine === 'codex' && codexProjectionIssue(view.assembly, view.native?.selection);
+  const advisory = view.native?.assemblyMode === 'best-effort';
   const selection = view.native?.selection;
   const reported = selection?.skills ?? [];
   const assembly = view.assembly && { ...view.assembly, skills: [
@@ -163,9 +164,10 @@ function engineView(view, engine, variableView) {
     ...reported.filter(row => ['plugin', 'official'].includes(row.origin) && !view.assembly.skills.some(item => item.id === row.id))
       .map(({ id, mode, origin }) => ({ id, mode, origin })),
   ] };
-  return { ...view, ...variableView, ...(issue && { launchBlocked: issue }),
+  return { ...view, ...variableView, ...(issue && !advisory && { launchBlocked: issue }),
     ...(assembly && { assembly }), ...(selection?.assemblySize && { assemblySize: selection.assemblySize }),
-    ...(view.native && issue && { native: { ...view.native, status: 'blocked' } }) };
+    ...(view.native && issue && { native: { ...view.native,
+      ...(advisory ? { warnings: [...(view.native.warnings ?? []), issue] } : { status: 'blocked' }) } }) };
 }
 const capabilityLabels = {
   rules: 'Rules', instructions: 'Instructions', skills: 'Skills', workflows: 'Workflows',

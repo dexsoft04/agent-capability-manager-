@@ -54,7 +54,7 @@ export async function run(policy, device, context, { expect, auth = false, nativ
   requireThat(!plan.view.issues.length, `运行已拒绝：${plan.view.issues.join('；')}`, 'PLAN_BLOCKED');
   const codexAssembly = engine === 'codex' ? plan.view.assembly : undefined;
   const projection = codexProjectionIssue(codexAssembly, plan.view.native?.selection);
-  requireThat(!projection, projection, 'SESSION_PROJECTION_UNVERIFIED');
+  requireThat(!projection || plan.view.native?.assemblyMode === 'best-effort', projection, 'SESSION_PROJECTION_UNVERIFIED');
   if (engine === 'codex') requireThat(!native, '普通 ACM Codex 不使用 --native；先检查旧指令是否已迁移，再用同一项目/角色运行', 'CODEX_MIGRATION');
   else requireThat(Boolean(plan.native) === native, 'Pi 已有环境必须显式传 --native；未登记原生绑定不允许使用 --native', 'NATIVE_OPT_IN');
   requireThat(!plan.native || !auth, '保留式入口沿用调用者原生环境/认证；不要传隔离模式的 --auth', 'NATIVE_AUTH');

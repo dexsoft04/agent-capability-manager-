@@ -166,6 +166,36 @@ test('a verified prefixed entry checks the wrapper’s Codex home and preserves 
   assert.equal(ok(f.invoke('--', 'codex-mode')), 'mode');
   const policy = f.put('home/profiles/notebook/acm.toml', 'version = 2\n');
   denied(f.invoke('--policy', policy, '--', 'codex-alt', '--version'), /CONFIG_TRUST/);
+
+  const configFile = 'home/profiles/notebook/config.toml';
+  const profileFile = 'home/.agents/acm/profiles/sample.toml';
+  const nativeConfig = encodeToml({ skills: { config: [{ path: f.abs('home/.agents/skills/alpha/SKILL.md'), enabled: false }] } });
+  f.put(configFile, nativeConfig);
+  f.put(profileFile, encodeToml({ rules: f.profile.rules, instructions: f.profile.instructions, skills: { visible: ['alpha', 'beta'] } }));
+  const guide = path.join(nativeState, 'AGENTS.md');
+  const missingTarget = f.abs('removed/generated/AGENTS.md');
+  fs.symlinkSync(missingTarget, guide);
+  const partial = ok(f.invoke('preview', '--entry', 'codex-alt', '--porcelain=v1'));
+  assert.deepEqual(partial.issues, []);
+  assert.equal(partial.launchBlocked, undefined);
+  assert.equal(partial.native.assemblyMode, 'best-effort');
+  for (const warning of [/原生规则文件缺失\/失效/, /独立指令.*原生发现不可核对/, /技能 alpha：Skill 被原生禁用/]) {
+    assert.match(partial.native.warnings.join('\n'), warning);
+  }
+  assert.deepEqual(partial.native.selection.skills.map(({ id, status }) => [id, status]), [
+    ['alpha', 'skipped'], ['beta', 'native-skill-matched'], ['sample-official', 'native-skill-matched'],
+  ]);
+  const partialRun = ok(f.invoke('--', 'codex-alt', '--yolo', '--version'));
+  assert.deepEqual(partialRun.argv, ['--no-daemon', '--yolo', '--version']);
+  assert.equal(fs.readlinkSync(guide), missingTarget);
+  assert.equal(fs.readFileSync(path.join(nativeState, 'config.toml'), 'utf8'), nativeConfig);
+
+  f.put(configFile, 'invalid = [\n');
+  const unparsed = ok(f.invoke('preview', '--entry', 'codex-alt', '--porcelain=v1'));
+  assert.match(unparsed.native.warnings.join('\n'), /Codex 配置仅支持可验证/);
+  assert.deepEqual(ok(f.invoke('--', 'codex-alt', '--version')).argv, ['--version']);
+  f.put(profileFile, 'invalid = [\n');
+  denied(f.invoke('--', 'codex-alt', '--version'), /语法无效/);
 });
 
 test('a verified entry owns a missing native profile without relaxing explicit profile checks', unix, t => {

@@ -424,6 +424,7 @@ export function nativePlan(engine, binding, workspace, items, sourceOf, guidance
   const view = { mode: engine === 'codex' ? 'codex-default' : 'native-overlay', status: 'blocked',
     ...(profile ? { engineOption: { profile } } : {}),
     guarantee: '不迁移状态、不替换原生技能根；实机配置未启动验证' };
+  let wrapperRoot;
   try {
     stop((process.platform === 'linux' || ((mac || (windows && process.arch === 'x64')) && engine === 'codex')) &&
       !ambient.WSL_DISTRO_NAME && !ambient.WSL_INTEROP && absolute(home), 'Unsupported native engine or home');
@@ -437,6 +438,10 @@ export function nativePlan(engine, binding, workspace, items, sourceOf, guidance
     const root = isCodex ? routed ?? defaultRoot : binding.root;
     stop(absolute(root) && root !== path.parse(root).root && real(home) === home && stat(home)?.isDirectory(), '原生 HOME 和状态根必须使用本机规范路径');
     if (isCodex) stop(!projectOwns(home) && !projectOwns(root), 'Codex HOME/状态根不能来自受管项目');
+    if (isCodex && entrySetsRoot && assemblyOptions) {
+      wrapperRoot = root;
+      view.assemblyMode = 'best-effort';
+    }
     // A verified wrapper owns its state root just like the engine default;
     // the native entry may create that directory on its first invocation.
     const missingRootAllowed = isCodex && (routed === undefined || entrySetsRoot);
@@ -453,16 +458,22 @@ export function nativePlan(engine, binding, workspace, items, sourceOf, guidance
     const dirs = parentDirs(workspace);
     if (engine === 'pi' && items.some(({ mode }) => mode !== 'disabled')) view.reuse = piReuseDiagnostic(root, home, dirs, items, sourceOf);
     const compiled = isCodex ? codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, contract, contractSourceOf,
-      skillRows, assemblyOptions, ambient, entrySetsProfile) : pi(root, home, dirs, items, guidance, addStamp);
+      skillRows, wrapperRoot ? { ...assemblyOptions, bestEffort: true } : assemblyOptions, ambient, entrySetsProfile) : pi(root, home, dirs, items, guidance, addStamp);
     const envOverrides = isCodex ? {} : { [variable]: root };
     const fingerprint = createHash('sha256').update(JSON.stringify([root, home, workspace, stamps, compiled])).digest('hex');
     const { args, selectionIssues, sourceDigests, ...inventory } = compiled;
+    const issues = selectionIssues ?? inventory.contract?.issues ?? [];
+    if (wrapperRoot && issues.length) view.warnings = issues;
     const profileArg = args[0] === '--no-daemon' ? 1 : 0;
     if (entrySetsProfile && args[profileArg] === '--profile') args.splice(profileArg, 2);
     return { view: { ...view, ...inventory, root, fingerprint, status: 'candidate' }, args, home, envOverrides,
-      issues: selectionIssues ?? inventory.contract?.issues ?? [] };
+      issues: wrapperRoot ? [] : issues };
   } catch (error) {
-    return { view, issues: [error instanceof AcmError ? error.message : `原生发现源不可读或不能可靠解析${off}`] };
+    const message = error instanceof AcmError ? error.message : `原生发现源不可读或不能可靠解析${off}`;
+    if (wrapperRoot) {
+      return { view: { ...view, root: wrapperRoot, status: 'candidate', warnings: [message] }, args: [], home, envOverrides: {}, issues: [] };
+    }
+    return { view, issues: [message] };
   }
 }
 
