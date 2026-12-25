@@ -35,13 +35,20 @@ test('prebuilt install switches and rolls back without touching a running releas
   const old = 'a'.repeat(40);
   const next = 'b'.repeat(40);
   const third = 'c'.repeat(40);
+  const version = '0.1.0';
+  const buildDate = '2026-12-25';
   const makePackage = revision => {
     const root = path.join(temp, revision);
     const files = {
-      'package.json': '{"type":"module"}',
+      'package.json': JSON.stringify({ type: 'module', version }),
       'core/host.mjs': "export const pythonCommand = () => '/usr/bin/python3';",
       'core/cli-help.mjs': fs.readFileSync(new URL('../core/cli-help.mjs', import.meta.url)),
-      'bin/acm.mjs': `console.log('${revision}'); if (process.argv.includes('wait')) {
+      'core/launch-output.mjs': fs.readFileSync(new URL('../core/launch-output.mjs', import.meta.url)),
+      'core/assembly-size.mjs': fs.readFileSync(new URL('../core/assembly-size.mjs', import.meta.url)),
+      'core/skill-summary.mjs': fs.readFileSync(new URL('../core/skill-summary.mjs', import.meta.url)),
+      'bin/acm.mjs': `import { acmVersionLabel, readAcmVersion } from '../core/launch-output.mjs';
+      console.log(process.argv.includes('--version') ? acmVersionLabel(readAcmVersion()) : '${revision}');
+      if (process.argv.includes('wait')) {
         process.stdin.resume();
         process.stdin.on('end', () => { process.exitCode = 43; });
       }`,
@@ -51,7 +58,8 @@ test('prebuilt install switches and rolls back without touching a running releas
       write(path.join(root, 'program', name), content);
       hashes[name] = createHash('sha256').update(content).digest('hex');
     }
-    write(path.join(root, 'program/release.json'), JSON.stringify({ revision, platform: 'linux', arches: ['x64'], files: hashes }));
+    write(path.join(root, 'program/release.json'),
+      JSON.stringify({ revision, version, buildDate, platform: 'linux', arches: ['x64'], files: hashes }));
     for (const name of ['install.sh', 'install.mjs', 'acm']) {
       const bytes = fs.readFileSync(new URL('../packaging/prebuilt/' + name, import.meta.url));
       write(path.join(root, name), bytes, 0o700);
@@ -90,6 +98,8 @@ test('prebuilt install switches and rolls back without touching a running releas
   assert.equal(report(first, 'status').active, null);
   const installed = report(first);
   assert.equal(installed.previous, null);
+  assert.equal(installed.version, version);
+  assert.equal(spawnSync(entry, ['--version'], { env, encoding: 'utf8' }).stdout.trim(), `acm(${version} ${buildDate})`);
   assert.deepEqual(installed.writtenPaths.filter(file => file === program || file.startsWith(program + path.sep)).sort(),
     [program, ...fs.readdirSync(program, { recursive: true }).map(file => path.join(program, file))].sort());
   assert.deepEqual(report(first, 'install').writtenPaths, []);

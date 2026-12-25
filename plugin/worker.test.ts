@@ -141,7 +141,7 @@ void test('Orca accepts workspace-independent v2 envs and keeps native -p separa
     assert.deepEqual(registry.acmProfiles.map((p: any) => p.id), ['secondary', 'writing'])
     assert.deepEqual(registry.profileErrors, [{ file: 'broken.toml', code: 'ASSEMBLY_CONFIG' }])
     const denied = await child.request('acm.inspect', { action: 'preview', engine: 'codex', acmProfile: 'missing' }) as any
-    assert.match(denied.error, /不存在/)
+    assert.equal(denied.error, 'ACM env does not exist: missing.')
     const former = { HOME: process.env.HOME, CODEX_HOME: process.env.CODEX_HOME }
     const env = ambient('codex')
     const tempSpec = [policyPath, devicePath] as const
