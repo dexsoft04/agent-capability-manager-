@@ -1,6 +1,6 @@
-import { AcmError, requireThat } from './config.mjs';
+import { AcmError } from './config.mjs';
 import { engineArgs, engineEnvironment, executable } from './adapters.mjs';
-import { prepare, requireExecutableOutsideWorkspace, workspaceForSelection } from './plan.mjs';
+import { prepare } from './plan.mjs';
 import { nativeLaunchArgs, processExit, runProgram } from './native-launch.mjs';
 import { SessionStore } from './store.mjs';
 import { launchNativeSession } from './session-assembly.mjs';
@@ -21,64 +21,36 @@ export function codexProjectionIssue(assembly, selection) {
   }
 }
 
-export async function run(policy, device, context, { expect, auth = false, native = false, allowLimited = false,
-  prompt, agentArgv, plan, store, ambient = process.env, nativeAmbient = ambient, entry, configRoot, configurationSources,
-  checkConfiguration, launchEnvironment = env => env, beforeLaunch, direct, sessionTarget, callerEnv } = {}) {
-  const { engine } = context;
+export async function run(policy, device, context, { expect, auth = false, prompt, agentArgv, plan, store,
+  ambient = process.env, nativeAmbient = ambient, entry, configRoot, configurationSources,
+  launchEnvironment = env => env, beforeLaunch, direct, sessionTarget, callerEnv } = {}) {
+  const { engine, workspace: cwd } = context;
   if (direct) return runProgram(direct.program, agentArgv, direct.spec, { ...direct, beforeLaunch });
+  const spec = entry ?? executable(sessionTarget?.device ?? device, engine, ambient,
+    { nativeCodex: process.platform === 'win32' && engine === 'codex' });
   if (sessionTarget) {
-    const spec = entry ?? executable(sessionTarget.device, engine, ambient);
-    checkConfiguration();
-    requireThat(!plan.view.issues.length, plan.view.issues.join(' '), 'SESSION_BINDING_REQUIRED');
-    return launchNativeSession(plan, engine, agentArgv, callerEnv, (args, env) => {
-      checkConfiguration();
-      plan.bindings.verify();
-      return processExit(spec, args, { cwd: context.workspace, env: launchEnvironment(env) },
-        () => beforeLaunch?.(plan.view.assemblySize));
-    });
+    return launchNativeSession(plan, engine, agentArgv, callerEnv, (args, env) =>
+      processExit(spec, args, { cwd, env: launchEnvironment(env) }, () => beforeLaunch?.(plan.view.assemblySize)));
   }
-  const prepareOptions = { ambient: nativeAmbient, configRoot, configurationSources, inspectNativeSources: false,
-    entryRoot: Boolean(entry?.root) };
-  plan ??= prepare(policy, device, context, prepareOptions);
-  requireThat(!plan.view.issues.length, `运行已拒绝：${plan.view.issues.join('；')}`, 'PLAN_BLOCKED');
-  const codexAssembly = engine === 'codex' ? plan.view.assembly : undefined;
-  const projection = codexProjectionIssue(codexAssembly, plan.view.native?.selection);
-  requireThat(!projection || plan.view.native?.assemblyMode === 'best-effort', projection, 'SESSION_PROJECTION_UNVERIFIED');
-  if (engine === 'codex') requireThat(!native, '普通 ACM Codex 不使用 --native；先检查旧指令是否已迁移，再用同一项目/角色运行', 'CODEX_MIGRATION');
-  else requireThat(Boolean(plan.native) === native, 'Pi 已有环境必须显式传 --native；未登记原生绑定不允许使用 --native', 'NATIVE_OPT_IN');
-  requireThat(!plan.native || !auth, '保留式入口沿用调用者原生环境/认证；不要传隔离模式的 --auth', 'NATIVE_AUTH');
-  if (expect) requireThat(expect === plan.view.digest, '预览已漂移；请重新预览', 'PREVIEW_DRIFT');
-  requireThat(allowLimited || !plan.view.limitations.length, `请先阅读 doctor 中的限制，再显式使用 --allow-limited：${plan.view.limitations.join('；')}`, 'LIMITED');
-  requireThat(engine !== 'dsh' || prompt !== undefined, 'dsh 首期仅支持 headless，请在 -- 后提供单个 prompt', 'PROMPT_REQUIRED');
-  engineArgs('', engine, plan.view.items, prompt);
-  const spec = entry ?? executable(device, engine, ambient, { nativeCodex: process.platform === 'win32' && engine === 'codex' });
-  if (agentArgv === undefined) {
-    requireExecutableOutsideWorkspace(device, spec.file, ...spec.prefix, ...(spec.sources ?? []));
+  plan ??= prepare(policy, device, context, { ambient: nativeAmbient, configRoot, configurationSources,
+    inspectNativeSources: false, entryRoot: Boolean(entry?.root) });
+  if (plan.native || agentArgv !== undefined) {
+    const env = launchEnvironment({ ...ambient, ...plan.native?.envOverrides });
+    const args = plan.native ? nativeLaunchArgs(plan, prompt, agentArgv) : agentArgv;
+    return processExit(spec, args, { cwd, env },
+      () => beforeLaunch?.(plan.view.native?.selection?.assemblySize));
   }
-  const verifiedPlan = prepare(policy, device, context, prepareOptions);
   store ??= new SessionStore();
-  const session = store.apply(verifiedPlan, { expect: plan.view.digest });
+  const session = store.apply(plan, { expect });
   let unlock;
   try {
     unlock = store.lock(session.id);
-    store.verify(session.id);
-    checkConfiguration?.();
-    const cwd = workspaceForSelection(device, context, policy);
-    requireThat(cwd === plan.view.workspace, '启动前工作区改变', 'DISCOVERY_DRIFT');
-    if (verifiedPlan.native) {
-      const final = prepare(policy, device, context, prepareOptions);
-      requireThat(!final.view.issues.length && final.view.digest === plan.view.digest,
-        '启动前原生计划或发现源已改变；未运行引擎', 'DISCOVERY_DRIFT');
-      const env = launchEnvironment({ ...ambient, ...final.native.envOverrides });
-      return await processExit(spec, nativeLaunchArgs(final, prompt, agentArgv), { cwd, env },
-        () => beforeLaunch?.(final.view.native.selection?.assemblySize));
-    }
-    const args = [...engineArgs(session.directory, engine, plan.view.items, prompt), ...(agentArgv ?? [])];
+    const args = engineArgs(session.directory, engine, plan.view.items, prompt);
     return await processExit(spec, args, { cwd, env: launchEnvironment(engineEnvironment(session.directory, engine, { ambient, auth })) }, beforeLaunch);
   } finally {
     if (unlock) {
       unlock();
-      try { store.rollback(session.id); } catch { throw new AcmError('SESSION_RETAINED', `会话有漂移或无法清理，已保留会话 ${session.id}；不要覆盖原件`); }
+      try { store.rollback(session.id); } catch { throw new AcmError('SESSION_RETAINED', `Session could not be removed: ${session.id}`); }
     }
   }
 }
