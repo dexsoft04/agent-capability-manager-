@@ -1,9 +1,7 @@
 import os from 'node:os';
-import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { AcmError, requireThat, tomlLiteral as tomlString } from './config.mjs';
-import { instructionTargets } from './adapters.mjs';
+import { AcmError, requireThat } from './config.mjs';
 import { pythonCommand } from './host.mjs';
 import { overlayLaunchVariables } from './program-launch.mjs';
 
@@ -22,18 +20,9 @@ function entryInvocation(spec, argv, env) {
     env: { ...env, ACM_WRAPPER_ARGV: JSON.stringify({ script: spec.script, argv }) } };
 }
 
-export function nativeLaunchArgs(session, plan, prompt, agentArgv) {
-  const { view, native } = plan;
-  const { engine } = view.context;
-  const args = [...native.args];
-  const target = view.instructions.target;
-  if (engine === 'codex') {
-    if (args[0] === '--no-daemon' && agentArgv?.slice(0, agentArgv.includes('--') ? agentArgv.indexOf('--') : undefined).includes('--no-daemon')) args.shift();
-    if (target === instructionTargets.codex) args.push('-c', `developer_instructions=${tomlString(plan.contents.get(target).toString('utf8'))}`);
-  } else {
-    for (const item of view.items.filter(({ mode }) => mode !== 'disabled')) args.push('--skill', path.join(session, 'bundle/skills', item.id));
-    if (target === instructionTargets.pi) args.push('--append-system-prompt', path.join(session, target));
-  }
+export function nativeLaunchArgs(plan, prompt, agentArgv) {
+  const args = [...plan.native.args];
+  if (args[0] === '--no-daemon' && agentArgv?.slice(0, agentArgv.includes('--') ? agentArgv.indexOf('--') : undefined).includes('--no-daemon')) args.shift();
   if (agentArgv !== undefined) args.push(...agentArgv);
   else if (prompt !== undefined) args.push('--', prompt);
   return args;

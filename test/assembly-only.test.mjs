@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { encodeToml, loadPolicy, resolveSelection } from '../core/config.mjs';
-import { nativePlan } from '../core/native-verify.mjs';
+import { prepareCodexNative } from '../core/native-verify.mjs';
 
 const cli = fileURLToPath(new URL('../bin/acm.mjs', import.meta.url));
 const installer = fileURLToPath(new URL('../scripts/install-acm.mjs', import.meta.url));
@@ -234,8 +234,7 @@ test('a verified entry owns a missing native profile without relaxing explicit p
   const home = path.join(temp, 'home'), work = path.join(temp, 'work'), root = path.join(home, 'notebook');
   fs.mkdirSync(home), fs.mkdirSync(work);
   const ambient = { HOME: home, CODEX_HOME: root, PATH: process.env.PATH, TMPDIR: temp };
-  const plan = (entryProfile, entryRoot = true) => nativePlan('codex', null, work, [], () => null, false,
-    ambient, home, () => false, 'doc', undefined, undefined, [], undefined, entryProfile, entryRoot);
+  const plan = (entryProfile, entryRoot = true) => prepareCodexNative(work, { ambient, home, profile: 'doc', entrySetsProfile: entryProfile, entrySetsRoot: entryRoot });
   const wrapped = plan(true);
   assert.deepEqual(wrapped.issues, []);
   assert.equal(wrapped.view.root, root);

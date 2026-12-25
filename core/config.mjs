@@ -7,7 +7,6 @@ import { mergeAssembly, mergeAssemblyLayers, mergeLaunchVariables, selectedEnvLa
 
 export const engines = ['codex', 'pi', 'claude', 'dsh'];
 export const platforms = ['linux', 'darwin', 'win32'];
-export const modes = ['universal', 'explicit', 'disabled'];
 export const own = (object, key) => Object.hasOwn(object ?? {}, key);
 export const values = (object) => object ?? {};
 export class AcmError extends Error {

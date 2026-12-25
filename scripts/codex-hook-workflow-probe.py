@@ -174,7 +174,7 @@ def verify_acm(root, state, cwd, cmd, env, trace):
       const plan = prepare(policy, readUserConfig(deviceFile, 'device'),
         { engine: 'codex', acmProfile: profile, codexProfile: 'fixture-native', workspace });
       if (plan.view.issues.length) process.exit(2);
-      console.log(JSON.stringify(nativeLaunchArgs('', plan)));
+      console.log(JSON.stringify(nativeLaunchArgs(plan)));
     """
     def args_for(profile):
         return json.loads(subprocess.check_output(

@@ -70,7 +70,7 @@ export async function run(policy, device, context, { expect, auth = false, nativ
       requireThat(!final.view.issues.length && final.view.digest === plan.view.digest,
         '启动前原生计划或发现源已改变；未运行引擎', 'DISCOVERY_DRIFT');
       const env = launchEnvironment({ ...ambient, ...final.native.envOverrides });
-      return await processExit(spec, nativeLaunchArgs(session.directory, final, prompt, agentArgv), { cwd, env },
+      return await processExit(spec, nativeLaunchArgs(final, prompt, agentArgv), { cwd, env },
         () => beforeLaunch?.(final.view.native.selection?.assemblySize));
     }
     const args = [...engineArgs(session.directory, engine, plan.view.items, prompt), ...(agentArgv ?? [])];

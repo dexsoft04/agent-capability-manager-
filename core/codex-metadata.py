@@ -1,6 +1,5 @@
 """Read a narrow TOML projection. No config values other than skill paths/booleans cross stdout."""
 import json
-import re
 import sys
 import tomllib
 
@@ -21,22 +20,6 @@ try:
         set(row) != {'path', 'enabled'} or type(row['path']) is not str or type(row['enabled']) is not bool for row in skills
     ):
         raise ValueError
-    # Static capability evidence only. Do not emit values, commands, environment, URLs or trust tokens.
-    mcp, hook_refs, feature = {}, {}, None
-    if sys.argv[2:] == ['contract']:
-        servers = config.get('mcp_servers', {})
-        if not isinstance(servers, dict) or any(not isinstance(row, dict) for row in servers.values()):
-            raise ValueError
-        mcp = {name: row.get('enabled', True) is True for name, row in servers.items()}
-        pattern = re.compile(r"""(?<![\w.-])([a-z][a-z0-9_]*\.py)(?=$|[\s'";])""")
-        for event, groups in config.get('hooks', {}).items():
-            if not re.fullmatch(r'[A-Z][A-Za-z]{2,31}', event) or not isinstance(groups, list):
-                continue
-            hook_refs[event] = [names for group in groups for hook in group.get('hooks', [])
-                                if hook.get('type') == 'command'
-                                if (names := sorted(set(pattern.findall(hook.get('command', '')))))]
-        feature = config.get('features', {}).get('hooks')
-    print(json.dumps({'skills': skills, 'hasDeveloperInstructions': 'developer_instructions' in config,
-                      'hooksEnabled': feature if type(feature) is bool else None, 'hookRefs': hook_refs, 'mcp': mcp}))
+    print(json.dumps({'skills': skills, 'hasDeveloperInstructions': 'developer_instructions' in config}))
 except (OSError, ValueError, TypeError, KeyError, AttributeError):
     sys.exit(2)

@@ -136,7 +136,7 @@ for await (const line of createInterface({input:process.stdin})) {
   const entry = (...args) => call(process.execPath, [cli, ...args]);
   assert.match(ok(entry('--', 'codex', '--version')), /codex-cli/);
   assert.match(ok(entry('--env', 'sample', '--', 'codex', '-p', 'local', '--version')), /codex-cli/);
-  const args = p => nativeLaunchArgs('', p);
+  const args = nativeLaunchArgs;
   const render = p => JSON.parse(ok(call(exe, [...args(p), 'debug', 'prompt-input', 'check'])))
     .flatMap(row => row.content ?? []).map(item => item.text).join('\n');
   const before = render(plain);

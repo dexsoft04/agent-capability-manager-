@@ -143,35 +143,6 @@ export function codexOriginSkills(root, rules = [], plugins = {}, list) {
   return [...rows.values()];
 }
 
-// Metadata only. Directory/file names are hints, not the full pre-dedup skill catalog.
-// Do not follow settings/extension links, run the loader, or read skill bodies here.
-export function piReuseDiagnostic(root, home, dirs, items, sourceOf) {
-  const kind = (file) => {
-    try {
-      const st = stat(file, false);
-      return !st ? 'absent' : st.isSymbolicLink() ? 'link-not-read' : st.isDirectory() ? 'directory' : st.isFile() ? 'file' : 'other';
-    } catch { return 'unreadable'; }
-  };
-  const scopedDirs = dirs.slice(0, 32);
-  const selected = items.filter(({ mode }) => mode !== 'disabled');
-  const project = (name) => scopedDirs.map((dir) => kind(path.join(dir, '.pi', name))).filter((k) => k !== 'absent');
-  const skillRoots = [...new Set([path.join(root, 'skills'), path.join(home, '.agents/skills'),
-    ...scopedDirs.flatMap((dir) => [path.join(dir, '.pi/skills'), path.join(dir, '.agents/skills')])])];
-  const requests = selected.slice(0, 32).map(({ id, mode }) => {
-    const candidates = skillRoots.flatMap((dir) => [path.join(dir, id, 'SKILL.md'), path.join(dir, `${id}.md`)]).filter((file) => kind(file) !== 'absent');
-    const sources = new Set(candidates.flatMap((file) => {
-      try { return real(file) ?? []; } catch { return []; }
-    }));
-    let registered;
-    try { registered = sourceOf(id, true, true); } catch { /* Not a canonical, bound personal source. */ }
-    return { id, requested: mode, literalPaths: candidates.length, distinctResolvedSources: sources.size,
-      registeredPathSeen: registered ? sources.has(registered) : null, enabled: 'unknown', effectiveInvocation: 'unknown' };
-  });
-  return { status: 'not-certified', userSettings: kind(path.join(root, 'settings.json')), userExtensions: kind(path.join(root, 'extensions')),
-    projectSettings: project('settings.json'), projectExtensions: project('extensions'), coverage: 'literal-paths-only-not-a-native-catalog',
-    truncated: dirs.length > scopedDirs.length || selected.length > requests.length, requests };
-}
-
 function findProgram(program, searchPath) {
   const explicit = (windows ? /[\\/:]/ : /\//).test(program);
   const extension = path.extname(program).toLowerCase();

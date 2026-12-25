@@ -7,25 +7,23 @@ import { fileURLToPath } from 'node:url';
 import { AcmError, isLocalPath, readConfig, requireThat, tomlLiteral as tomlString } from './config.mjs';
 import { mac, posixHost, pythonCommand } from './host.mjs';
 import { codexBundled, isCodexProfile } from './adapters.mjs';
-import { inspectCodexContract } from './codex-bindings.mjs';
-import { inspectSkillRows } from './codex-skill-rules.mjs';
 import { inspectCodexSelection } from './codex-assembly.mjs';
 import { hasAssemblyRequests } from './assembly.mjs';
 import { linkedWorktreeBoundary } from './git-worktree.mjs';
 import { libraryOrigin, skillIndexBytes } from './assembly-size.mjs';
-import { codexOriginSkills, explicitCodex, findSkills, parentDirs, piReuseDiagnostic, real, stat,
+import { codexOriginSkills, explicitCodex, findSkills, parentDirs, real, stat,
   verifyNativeSource as stop } from './native-discovery.mjs';
 
 const off = '；请保留原生入口';
 const windows = process.platform === 'win32';
 const absolute = (value) => isLocalPath(value, process.platform) && path.resolve(value) === value;
 const metadataScript = fileURLToPath(new URL('./codex-metadata.py', import.meta.url));
-const emptyToml = { skills: [], hasDeveloperInstructions: false, mcp: {}, hookRefs: {}, hooksEnabled: null };
-function codexConfig(file, contract) {
+const emptyToml = { skills: [], hasDeveloperInstructions: false };
+function codexConfig(file) {
   const st = stat(file, false);
   if (!st) return emptyToml;
   stop(st.isFile() && st.nlink === 1 && st.size <= 512 * 1024, 'Codex 默认配置必须为可读的独立普通文件；不跟读配置链接');
-  const result = spawnSync(pythonCommand(), ['-IBS', metadataScript, file, ...(contract ? ['contract'] : [])], { cwd: path.parse(file).root, windowsHide: true,
+  const result = spawnSync(pythonCommand(), ['-IBS', metadataScript, file], { cwd: path.parse(file).root, windowsHide: true,
     env: windows ? { SystemRoot: process.env.SystemRoot, PATH: process.env.PATH } : { PATH: '/usr/bin:/bin' },
     encoding: 'utf8', timeout: 1500, maxBuffer: 512 * 1024 });
   stop(result.status === 0, 'Codex 配置仅支持可验证的 TOML 技能路径/状态（需要 Python 3.11+）');
@@ -37,12 +35,12 @@ function codexConfig(file, contract) {
   return parsed;
 }
 
-function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, contract, contractSourceOf, skillRows = [], assemblyOptions, ambient, entrySetsProfile = false) {
+function codex(root, home, dirs, addStamp, profile, assemblyOptions, ambient, entrySetsProfile) {
   // Codex on Windows uses the account profile even with a process-local USERPROFILE.
   const account = windows ? os.userInfo().homedir : home;
   stop(absolute(account), 'Invalid account profile');
   const config = path.join(root, 'config.toml');
-  const base = codexConfig(config, contract);
+  const base = codexConfig(config);
   addStamp(config);
   const named = profile ? path.join(root, `${profile}.config.toml`) : null;
   const namedStat = named ? stat(named, false) : null;
@@ -50,7 +48,7 @@ function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, c
   // initialize the file, but an existing non-file or redirect is never ignored.
   stop(!named || namedStat?.isFile() || !namedStat && entrySetsProfile,
     '找不到主动选择的 Codex 引擎配置文件；不退回默认入口');
-  const overlay = namedStat ? codexConfig(named, contract) : emptyToml;
+  const overlay = namedStat ? codexConfig(named) : emptyToml;
   if (namedStat) addStamp(named);
   const assembly = assemblyOptions?.assembly;
   if (hasAssemblyRequests(assembly)) {
@@ -146,165 +144,93 @@ function codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, c
     return { args, selection: selected.results, selectionIssues: selected.issues, sourceDigests: selected.fingerprints,
       ...(primary && { linkedWorktree: { primary, status: 'verified-worktree' } }) };
   }
-  const hasDeveloperInstructions = base.hasDeveloperInstructions || overlay.hasDeveloperInstructions;
-  stop(!guidance || !hasDeveloperInstructions, 'Codex 已有 developer_instructions，不能安全追加 ACM 指令');
-  const args = [...(guidance ? ['--no-daemon'] : []), ...(profile ? ['--profile', profile] : [])];
-  // Codex 0.178 resolves the same skill path from the highest layer and preserves other layers' paths.
-  const rules = [...new Map([...base.skills, ...overlay.skills].map((row) => [row.path, row])).values()];
-  const developerInstructions = guidance ? 'acm-selected' : hasDeveloperInstructions ? 'native-unchanged' : 'none';
-  if (!items.length && !contract && !skillRows.length) return { args, matches: [], inventory: null, retainedRules: rules.length, developerInstructions };
-  const { list, scan } = findSkills();
-  scan(path.join(account, '.agents/skills'), 'personal');
-  scan(path.join(root, 'skills'), 'personal');
-  scan(path.join(root, 'skills/.system'), 'system');
-  // Include extra local roots for collision checks, not as candidates ACM is allowed to disable.
-  dirs.filter(dir => dir !== account).forEach(dir => scan(path.join(dir, '.agents/skills'), 'project'));
-  scan(path.join(root, 'plugins/cache'), 'plugin');
-  const facts = [...list.values()];
-  const byPath = inspectSkillRows(skillRows, { facts, rules, addStamp, contract, implicit: implicitCodex, real });
-  if (contract) return { args, matches: [], inventory: facts.length, retainedRules: rules.length, developerInstructions, skillConfig: byPath.observed,
-    contract: inspectCodexContract(contract, { facts, rules, sourceOf: contractSourceOf, root, addStamp, base, overlay, explicit: explicitCodex }) };
-  const matches = [];
-  const delta = byPath.delta;
-  for (const item of items) {
-    const enabled = item.mode !== 'disabled';
-    const source = sourceOf(item.id, enabled);
-    const candidates = facts.filter((f) => f.name.toLowerCase() === item.id);
-    const owned = candidates.filter((f) => f.scope === 'personal' && f.canonical === source);
-    if (!enabled && !candidates.length) continue;
-    stop(!codexBundled.includes(item.id) && candidates.length === 1 && owned.length === 1 && owned[0].name === item.id,
-      `Codex ${item.id} 必须是唯一、同名、已安装的个人原件；缺失或同名来源不明`);
-    const f = owned[0];
-    stop(f.file === path.join(account, '.agents/skills', item.id, 'SKILL.md') || f.file === path.join(root, 'skills', item.id, 'SKILL.md'),
-      `Codex ${item.id} 不在已验证的一级原生位置`);
-    addStamp(f.file);
-    const matching = rules.filter((row) => row.path === f.file || row.path === f.canonical || real(row.path) === f.canonical);
-    if (enabled) {
-      stop(!matching.some((r) => !r.enabled), `Codex ${item.id} 已被原生禁用，不重新启用`);
-      stop(explicitCodex(f) === (item.mode === 'explicit'), `Codex ${item.id} 的原生显式/自动模式与选择不同`);
-      addStamp(path.join(path.dirname(f.file), 'agents/openai.yaml'));
-    } else {
-      stop(!matching.some((r) => r.enabled), `Codex ${item.id} 有原生启用规则，不能安全覆盖其路径优先级`);
-      if (!matching.some((r) => r.path === f.file)) {
-        delta.push(f.file);
-      }
-    }
-    matches.push({ id: item.id, action: enabled ? 'native-reuse' : 'native-disabled' });
-  }
-  // A path-only delta cannot enable a user-disabled entry or rewrite any plugin, approval, hook, or model setting.
-  if (delta.length) {
-    if (!guidance) args.unshift('--no-daemon');
-    const override = `skills.config=[${delta.map((p) => `{path=${tomlString(p)},enabled=false}`).join(',')}]`;
-    stop(Buffer.byteLength(override) < 100 * 1024, 'Codex 技能状态超过单个启动参数的安全长度');
-    args.push('-c', override);
-  }
-  return { args, matches, inventory: facts.length, retainedRules: rules.length, developerInstructions, ...(skillRows.length ? { skillConfig: byPath.observed } : {}) };
+  const args = profile ? ['--profile', profile] : [];
+  const retainedRules = new Set([...base.skills, ...overlay.skills].map(row => row.path)).size;
+  const developerInstructions = base.hasDeveloperInstructions || overlay.hasDeveloperInstructions ? 'native-unchanged' : 'none';
+  return { args, matches: [], inventory: null, retainedRules, developerInstructions };
 }
-function pi(root, home, dirs, items, guidance, addStamp) {
+
+function verifyPiSkillSources(root, home, dirs, id) {
   const configFiles = [path.join(root, 'settings.json'), ...dirs.map((dir) => path.join(dir, '.pi/settings.json'))];
   const { list, scan } = findSkills();
-  const chosen = items.filter((item) => item.mode !== 'disabled');
-  const managed = items.length > 0;
-  const cli = [];
-  if (managed) {
-    const extensions = [path.join(root, 'extensions'), ...dirs.map((dir) => path.join(dir, '.pi/extensions'))];
-    stop(extensions.every((dir) => !stat(dir, false) || (!stat(dir, false).isSymbolicLink() && stat(dir).isDirectory() && fs.readdirSync(dir).length === 0)),
-      'Pi 有自定义扩展，可能动态贡献技能；不能证明追加无冲突');
-    scan(path.join(root, 'skills'), 'personal', true);
-    scan(path.join(home, '.agents/skills'), 'personal', true);
-    for (const dir of dirs) {
-      scan(path.join(dir, '.pi/skills'), 'project', true);
-      scan(path.join(dir, '.agents/skills'), 'project', true);
-    }
-    for (const file of configFiles) {
-      addStamp(file);
-      if (!stat(file, false)) continue;
-      stop(stat(file, false).isFile(), 'Pi 设置不是普通文件；不跟读外部配置');
-      const settings = readConfig(file, 'Pi settings');
-      stop(settings && typeof settings === 'object' && !Array.isArray(settings), 'Pi 设置不是资源对象');
-      stop(settings.packages === undefined || (Array.isArray(settings.packages) && settings.packages.length === 0),
-        'Pi 已配置包，不能证明所有技能来源');
-      stop(settings.extensions === undefined || (Array.isArray(settings.extensions) && settings.extensions.every((s) =>
-        typeof s === 'string' && /^[+-]?builtin:(?:mcp|llama\.cpp|codemode|tool-search)$/.test(s))), 'Pi 有未验证的扩展来源');
-      stop(settings.skills === undefined || (Array.isArray(settings.skills) && settings.skills.length <= 256), 'Pi skills 不是可检查列表');
-      for (const rule of settings.skills ?? []) {
-        stop(typeof rule === 'string' && /^[-+]?(?:\/?[\w. /-]+|~\/[\w. /-]+)$/.test(rule) && !rule.startsWith('--'),
-          'Pi 技能资源含无法验证的通配或路径规则');
-        const configured = rule.replace(/^[+-]/, '').replace(/^~\//, `${home}/`);
-        stop(configured && !/^https?:/i.test(configured), 'Pi 技能资源不是本地路径');
-        scan(path.resolve(path.dirname(file), configured), 'configured-including-disabled', true);
-      }
-    }
-    for (const item of items) {
-      stop(![...list.values()].some((f) => f.name.toLowerCase() === item.id), `Pi ${item.id} 与原生（可能已禁用）技能同名，不能覆盖或重新启用`);
+  const extensions = [path.join(root, 'extensions'), ...dirs.map((dir) => path.join(dir, '.pi/extensions'))];
+  stop(extensions.every((dir) => !stat(dir, false) || (!stat(dir, false).isSymbolicLink() && stat(dir).isDirectory() && fs.readdirSync(dir).length === 0)),
+    'Pi 有自定义扩展，可能动态贡献技能；不能证明追加无冲突');
+  scan(path.join(root, 'skills'), 'personal', true);
+  scan(path.join(home, '.agents/skills'), 'personal', true);
+  for (const dir of dirs) {
+    scan(path.join(dir, '.pi/skills'), 'project', true);
+    scan(path.join(dir, '.agents/skills'), 'project', true);
+  }
+  for (const file of configFiles) {
+    if (!stat(file, false)) continue;
+    stop(stat(file, false).isFile(), 'Pi 设置不是普通文件；不跟读外部配置');
+    const settings = readConfig(file, 'Pi settings');
+    stop(settings && typeof settings === 'object' && !Array.isArray(settings), 'Pi 设置不是资源对象');
+    stop(settings.packages === undefined || (Array.isArray(settings.packages) && settings.packages.length === 0),
+      'Pi 已配置包，不能证明所有技能来源');
+    stop(settings.extensions === undefined || (Array.isArray(settings.extensions) && settings.extensions.every((s) =>
+      typeof s === 'string' && /^[+-]?builtin:(?:mcp|llama\.cpp|codemode|tool-search)$/.test(s))), 'Pi 有未验证的扩展来源');
+    stop(settings.skills === undefined || (Array.isArray(settings.skills) && settings.skills.length <= 256), 'Pi skills 不是可检查列表');
+    for (const rule of settings.skills ?? []) {
+      stop(typeof rule === 'string' && /^[-+]?(?:\/?[\w. /-]+|~\/[\w. /-]+)$/.test(rule) && !rule.startsWith('--'),
+        'Pi 技能资源含无法验证的通配或路径规则');
+      const configured = rule.replace(/^[+-]/, '').replace(/^~\//, `${home}/`);
+      stop(configured && !/^https?:/i.test(configured), 'Pi 技能资源不是本地路径');
+      scan(path.resolve(path.dirname(file), configured), 'configured-including-disabled', true);
     }
   }
-  if (guidance) {
-    const projectAppend = path.join(dirs[0], '.pi/APPEND_SYSTEM.md');
-    stop(!stat(projectAppend, false), 'Pi 项目 APPEND_SYSTEM.md 的生效取决于原生信任，不覆盖');
-    const append = path.join(root, 'APPEND_SYSTEM.md');
-    addStamp(append);
-    if (stat(append, false)) {
-      stop(stat(append)?.isFile(), '无法保留 Pi 原生 APPEND_SYSTEM.md');
-      cli.push('--append-system-prompt', append);
-    }
-  }
-  return { args: cli, matches: chosen.map(({ id }) => ({ id, action: 'private-addition' })), inventory: list.size };
+  stop(![...list.values()].some(f => f.name.toLowerCase() === id),
+    `Pi ${id} 与原生（可能已禁用）技能同名，不能覆盖或重新启用`);
 }
 
 // The explicit --skill option can bypass native resource filters. The pilot's
 // additive path is safe only when package, extension and filter sources are legible.
 export function checkPiSkillAddition(root, home, workspace, id) {
-  pi(root, home, parentDirs(workspace), [{ id, mode: 'universal' }], false, () => {});
+  verifyPiSkillSources(root, home, parentDirs(workspace), id);
 }
 
-export function nativePlan(engine, binding, workspace, items, sourceOf, guidance, ambient = process.env, home = windows ? ambient.USERPROFILE : ambient.HOME, projectOwns = () => false, profile, contract, contractSourceOf, skillRows, assemblyOptions, entrySetsProfile, entrySetsRoot = false) {
-  const view = { mode: engine === 'codex' ? 'codex-default' : 'native-overlay', status: 'blocked',
+export function prepareCodexNative(workspace, { ambient = process.env, home = windows ? ambient.USERPROFILE : ambient.HOME,
+  projectOwns = () => false, profile, assemblyOptions, entrySetsProfile, entrySetsRoot = false } = {}) {
+  const view = { mode: 'codex-default', status: 'blocked',
     ...(profile ? { engineOption: { profile } } : {}),
     guarantee: '不迁移状态、不替换原生技能根；实机配置未启动验证' };
   let wrapperRoot;
   try {
-    stop((process.platform === 'linux' || ((mac || (windows && process.arch === 'x64')) && engine === 'codex')) &&
+    stop((process.platform === 'linux' || mac || windows && process.arch === 'x64') &&
       !ambient.WSL_DISTRO_NAME && !ambient.WSL_INTEROP && absolute(home), 'Unsupported native engine or home');
     if (windows) stop(!ambient.HOME || path.resolve(ambient.HOME) === home, 'Conflicting HOME and USERPROFILE');
     stop(!ambient.NODE_OPTIONS && !ambient.NODE_PATH, '自定义 Node 启动环境可能改变原生发现；不清除也不猜测');
-    const isCodex = engine === 'codex';
-    stop(profile === undefined || (isCodex && isCodexProfile(profile)), '无效的可选 Codex 引擎配置名');
-    const variable = isCodex ? 'CODEX_HOME' : 'PI_CODING_AGENT_DIR';
-    const defaultRoot = path.join(home, isCodex ? '.codex' : '.pi/agent');
-    const routed = ambient[variable];
-    const root = isCodex ? routed ?? defaultRoot : binding.root;
+    stop(profile === undefined || isCodexProfile(profile), '无效的可选 Codex 引擎配置名');
+    const routed = ambient.CODEX_HOME;
+    const root = routed ?? path.join(home, '.codex');
     stop(absolute(root) && root !== path.parse(root).root && real(home) === home && stat(home)?.isDirectory(), '原生 HOME 和状态根必须使用本机规范路径');
-    if (isCodex) stop(!projectOwns(home) && !projectOwns(root), 'Codex HOME/状态根不能来自受管项目');
-    if (isCodex && entrySetsRoot && assemblyOptions) {
+    stop(!projectOwns(home) && !projectOwns(root), 'Codex HOME/状态根不能来自受管项目');
+    if (entrySetsRoot && assemblyOptions) {
       wrapperRoot = root;
       view.assemblyMode = 'best-effort';
     }
     // A verified wrapper owns its state root just like the engine default;
     // the native entry may create that directory on its first invocation.
-    const missingRootAllowed = isCodex && (routed === undefined || entrySetsRoot);
+    const missingRootAllowed = routed === undefined || entrySetsRoot;
     if (stat(root, false) || !missingRootAllowed) {
       stop(real(root) === root && stat(root)?.isDirectory(), '原生状态根必须是存在的本机实体目录，不允许重定向');
     }
-    if (!isCodex) stop(routed === undefined || (absolute(routed) && [root, real(defaultRoot)].includes(real(routed)) && real(routed)),
-      '当前环境已指向不同的 Pi 状态根');
     const stamps = [];
     const addStamp = (file) => {
       const s = stat(file);
       stamps.push([file, s && fs.realpathSync(file), s?.ino, s?.size, s?.mtimeMs, s?.ctimeMs]);
     };
     const dirs = parentDirs(workspace);
-    if (engine === 'pi' && items.some(({ mode }) => mode !== 'disabled')) view.reuse = piReuseDiagnostic(root, home, dirs, items, sourceOf);
-    const compiled = isCodex ? codex(root, home, dirs, items, sourceOf, guidance, addStamp, profile, contract, contractSourceOf,
-      skillRows, wrapperRoot ? { ...assemblyOptions, bestEffort: true } : assemblyOptions, ambient, entrySetsProfile) : pi(root, home, dirs, items, guidance, addStamp);
-    const envOverrides = isCodex ? {} : { [variable]: root };
+    const compiled = codex(root, home, dirs, addStamp, profile,
+      wrapperRoot ? { ...assemblyOptions, bestEffort: true } : assemblyOptions, ambient, entrySetsProfile);
     const fingerprint = createHash('sha256').update(JSON.stringify([root, home, workspace, stamps, compiled])).digest('hex');
     const { args, selectionIssues, sourceDigests, ...inventory } = compiled;
-    const issues = selectionIssues ?? inventory.contract?.issues ?? [];
+    const issues = selectionIssues ?? [];
     if (wrapperRoot && issues.length) view.warnings = issues;
     const profileArg = args[0] === '--no-daemon' ? 1 : 0;
     if (entrySetsProfile && args[profileArg] === '--profile') args.splice(profileArg, 2);
-    return { view: { ...view, ...inventory, root, fingerprint, status: 'candidate' }, args, home, envOverrides,
+    return { view: { ...view, ...inventory, root, fingerprint, status: 'candidate' }, args, home, envOverrides: {},
       issues: wrapperRoot ? [] : issues };
   } catch (error) {
     const message = error instanceof AcmError ? error.message : `原生发现源不可读或不能可靠解析${off}`;
