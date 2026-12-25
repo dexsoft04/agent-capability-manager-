@@ -4,17 +4,20 @@ import { prepare } from './plan.mjs';
 import { nativeLaunchArgs, processExit, runProgram } from './native-launch.mjs';
 import { SessionStore } from './store.mjs';
 import { launchNativeSession } from './session-assembly.mjs';
+import { launchCodexSessionSkills } from './codex-session-skills.mjs';
 
 export function codexProjectionIssue(assembly, selection) {
   if (!assembly) return;
   if (assembly.workflows.some(({ mode, id }) => mode !== 'disabled' && !selection?.workflows?.some(row =>
-    row.id === id && row.mode === mode && row.status === 'native-skill-matched' && row.via === 'native-skill' && row.nativePath))) {
+    row.id === id && row.mode === mode && row.via === 'native-skill' &&
+    (row.status === 'native-skill-matched' && row.nativePath || row.status === 'session-addition')))) {
     return 'Codex session-scoped Workflow selection has not been verified.';
   }
   const skills = assembly.skills.filter(({ mode }) => mode !== 'disabled');
   if (!skills.every(({ id, mode }) => selection?.skills?.some(row =>
-    row.id === id && row.mode === mode && row.status === 'native-skill-matched' && row.placement === 'standard-user'))) {
-    return 'Only an already discovered standard user Skill with matching native invocation policy can be reused.';
+    row.id === id && row.mode === mode &&
+    (row.status === 'native-skill-matched' && row.placement === 'standard-user' || row.status === 'session-addition')))) {
+    return 'A selected Skill could not be matched with an eligible native or library source.';
   }
   if (/(?:^|\/)AGENTS\.(?!override\.md$)[^/]+\.md$/.test(assembly.rules?.file ?? '')) {
     return 'Codex session-scoped environment rule projection has not been verified.';
@@ -36,8 +39,13 @@ export async function run(policy, device, context, { expect, auth = false, promp
   if (plan.native || agentArgv !== undefined) {
     const env = launchEnvironment({ ...ambient, ...plan.native?.envOverrides });
     const args = plan.native ? nativeLaunchArgs(plan, prompt, agentArgv) : agentArgv;
-    return processExit(spec, args, { cwd, env },
-      () => beforeLaunch?.(plan.view.native?.selection?.assemblySize));
+    const options = { cwd, env };
+    const banner = () => beforeLaunch?.(plan.view.native?.selection?.assemblySize);
+    if (plan.native?.skillAdditions?.length) {
+      const command = agentArgv ?? (prompt === undefined ? [] : ['--', prompt]);
+      return launchCodexSessionSkills(spec, plan.native, args, command, options, processExit, banner);
+    }
+    return processExit(spec, args, options, banner);
   }
   store ??= new SessionStore();
   const session = store.apply(plan, { expect });

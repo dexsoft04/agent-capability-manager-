@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { defaultDevicePath, encodeToml, isLocalPath, loadPolicy, readUserConfig, requireThat, validateDevice } from './config.mjs';
 import { findSkills } from './native-discovery.mjs';
 import { requireTrustedConfiguration } from './plan.mjs';
+import { installThirdPartySources, readThirdPartySources, skillSourcesFile } from './third-party-skills.mjs';
 
 const cli = fileURLToPath(new URL('../bin/acm.mjs', import.meta.url));
 const check = (condition, reason) => requireThat(condition, reason, 'DISTRIBUTION');
@@ -63,6 +64,7 @@ function snapshot(source, target, references = {}, expanded = {}) {
   const skills = stat(path.join(source, 'skills'));
   check(!skills || skills.isDirectory(), 'Invalid skill directory');
   for (const name of rootsToCopy) collect(name);
+  collect(skillSourcesFile);
   check(files.has('acm/config.toml'), 'Missing acm/config.toml');
   const hash = createHash('sha256');
   fs.mkdirSync(target, { mode: 0o700 });
@@ -250,8 +252,12 @@ export function distribute(action, opts) {
     const sha256 = snapshot(source, candidate, references, expanded);
     check(!opts.expect || sha256 === opts.expect, 'SHA-256 mismatch');
     const { policy, profiles, externalSkills } = verifyCandidate(candidate);
+    const thirdPartySources = readThirdPartySources(candidate);
     const npx = opts.npx ?? before?.npx;
     const { roots, pendingBindings } = prepareBindings(candidate, installed, npx);
+    if (thirdPartySources.length && process.platform === 'linux') {
+      roots['skills-third-party'] = path.join(home, '.agents', 'skill-library', 'third-party');
+    }
     verifyLinkedSkills(home, installed, candidate);
     const existing = stat(deviceFile);
     check(!existing || existing.isFile(), 'Invalid device file');
@@ -265,7 +271,9 @@ export function distribute(action, opts) {
         `Release would remove a configured device root: ${key}`);
     }
     const tree = treeHash(candidate);
-    const result = { source, sha256, pendingBindings, profiles, externalSkills, policyRoot, deviceFile, previous: before?.sha256, unboundRoots, executionAllowed: false };
+    const result = { source, sha256, pendingBindings, profiles, externalSkills, policyRoot, deviceFile,
+      previous: before?.sha256, unboundRoots, executionAllowed: false,
+      thirdPartySkills: installThirdPartySources(home, thirdPartySources, true) };
     if (opts['dry-run']) return { ...result, status: 'preview', roots };
     for (const dir of [store, path.dirname(deviceFile), path.dirname(link), path.dirname(bin)]) secureDir(dir, true);
     const guard = path.join(store, 'install.lock');
@@ -279,6 +287,7 @@ export function distribute(action, opts) {
       check(JSON.stringify(before) === JSON.stringify(receipt), 'Release changed during review');
       verifyLinkedSkills(home, installed, candidate);
     }
+    result.thirdPartySkills = installThirdPartySources(home, thirdPartySources, false);
     if (before?.sha256 === sha256 && before.tree === tree && source === before.source) return { ...result, status: 'unchanged' };
     stage = fs.mkdtempSync(path.join(store, 'release-'));
     const stagedAssets = path.join(stage, '07_AI-Assets');

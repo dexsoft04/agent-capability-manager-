@@ -57,6 +57,8 @@ Orca 1.4.321 的 Codex Chat 启动 stdio `app-server`，用 RPC 选择线程 cwd
 
 Linux 上可在 Orca Settings → Agents 的 **Command** 栏使用 `acm -- codex`、`acm -- pi` 或 `acm -- claude`。原生选项继续放在 **Arguments** 栏。ACM 保留协议流，识别结构化模式只用于静默提示。
 
+Linux Codex 可将可信库中尚未原生注册的选中 Skill 投递到本次 app-server 的技能目录。ACM 在协议初始化后调用原生 `skills/extraRoots/set`，保留宿主另行提交的额外目录。终端交互会话使用私有本地 app-server。仅显式调用的会话副本带有原生调用策略，原件不受写入。独立引擎管理命令仍走原生入口。
+
 交互式 TTY 启动在原生程序输出前向 stderr 打印选择和来源。提示以 `▶ ` 开头。已安装程序从同一发行目录的 `release.json` 读取版本和 UTC 构建日期，版本部分与 `acm --version` 一致，例如 `acm(0.1.0 2026-12-25)`。源码直接运行时只显示 `package.json` 中的版本。安装收据中的 `version` 仍为原始版本号。多个 env 用逗号连接。
 
 | 情形 | 启动提示 |

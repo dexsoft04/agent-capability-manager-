@@ -220,22 +220,24 @@ export function assemblyAssets(device) {
   };
   const locateSkill = (id, addStamp) => {
     const matches = [];
-    for (const kind of ['personal', 'third-party']) {
+    for (const kind of ['personal', 'third-party', 'unverified']) {
       const dir = device.roots?.[`skills-${kind}`];
       if (!dir) continue;
       requireTrustedPath(true, [dir]);
       const names = fs.readdirSync(dir).filter(name => name.toLowerCase() === id);
       requireThat(!names.length || (names.length === 1 && names[0] === id), '可信技能库含同名目录冲突', 'ASSET_CONFLICT');
-      const folder = path.join(dir, id), file = path.join(folder, 'SKILL.md');
-      addStamp(folder);
+      const entry = path.join(dir, id);
+      addStamp(entry);
       if (!names.length) continue;
+      const folder = kind === 'personal' && fs.lstatSync(entry).isSymbolicLink() ? fs.realpathSync(entry) : entry;
+      const file = path.join(folder, 'SKILL.md');
       requireTrustedPath(true, [folder]);
       requireThat(fs.lstatSync(file, { throwIfNoEntry: false })?.isFile(), '可信技能库条目缺少 SKILL.md', 'ASSEMBLY_REFERENCE');
       trust(file);
       addStamp(file);
       matches.push({ kind, file });
     }
-    requireThat(matches.length < 2, '自研与第三方技能库中存在同一 ID', 'ASSET_CONFLICT');
+    requireThat(matches.length < 2, '多个技能来源包含同一 ID', 'ASSET_CONFLICT');
     return matches[0];
   };
   const sourceRoot = key => {

@@ -10,6 +10,7 @@ import { codexBundled } from './adapters.mjs';
 import { inspectCodexSelection } from './codex-assembly.mjs';
 import { hasAssemblyRequests } from './assembly.mjs';
 import { libraryOrigin, skillIndexBytes } from './assembly-size.mjs';
+import { sameSkillPackage } from './skill-identity.mjs';
 import { codexOriginSkills, explicitCodex, findSkills, parentDirs, real, stat,
   verifyNativeSource as stop } from './native-discovery.mjs';
 
@@ -52,6 +53,7 @@ function codex(root, home, dirs, addStamp, profile, assemblyOptions, entrySetsPr
     const { trust } = assemblyOptions;
     const { list, scan, nameOf } = findSkills();
     const delta = [];
+    const skillAdditions = [];
     if (assembly.skills.length || assembly.workflows.length) {
       scan(path.join(account, '.agents/skills'), 'personal');
       scan(path.join(root, 'skills'), 'personal');
@@ -68,10 +70,21 @@ function codex(root, home, dirs, addStamp, profile, assemblyOptions, entrySetsPr
       if (mode === 'disabled' && candidates.some(entry => entry.scope === 'plugin')) {
         const personal = candidates.filter(entry => entry.scope !== 'plugin');
         if (personal.length === 1 && !candidates.some(entry => entry.scope === 'plugin' && entry.canonical === personal[0].canonical) &&
-            (asset?.file === personal[0].canonical || rules.some(row => row.path === personal[0].file && !row.enabled)))
+            (asset && sameSkillPackage(asset.file, personal[0].canonical) || rules.some(row => row.path === personal[0].file && !row.enabled)))
           candidates = personal;
       }
       if (!candidates.length && asset) {
+        if (process.platform === 'linux' && !codexBundled.includes(id)) {
+          if (mode === 'disabled') return { status: 'excluded', asset: asset.kind, origin: libraryOrigin(asset.kind) };
+          const sidecar = path.join(path.dirname(asset.file), 'agents/openai.yaml');
+          addStamp(sidecar);
+          if (stat(sidecar, false)) trust(sidecar);
+          const explicit = explicitCodex({ file: asset.file });
+          stop(!explicit || mode === 'explicit', 'Skill 原件禁止隐式调用');
+          skillAdditions.push({ id, mode, file: asset.file, explicit });
+          return { status: 'session-addition', asset: asset.kind, origin: libraryOrigin(asset.kind),
+            ...(mode === 'visible' && { indexBytes: skillIndexBytes(asset.file, id) }) };
+        }
         const error = new AcmError('NATIVE_SKILL_UNDISCOVERED', 'ID 已解析到可信技能库，请检查同名技能入口并重新启动 ACM 会话');
         error.asset = asset.kind;
         throw error;
@@ -79,7 +92,7 @@ function codex(root, home, dirs, addStamp, profile, assemblyOptions, entrySetsPr
       stop(candidates.length === 1 && candidates[0].name === id && candidates[0].scope === 'personal' && !codexBundled.includes(id),
         'Skill 缺失、不是唯一可选择的个人原件或有同名原生来源');
       const skill = candidates[0];
-      stop(!asset || skill.canonical === asset.file, '同名原生 Skill 与可信技能库原件不一致');
+      stop(!asset || sameSkillPackage(asset.file, skill.canonical), '同名原生 Skill 与可信技能库原件不一致');
       stop(skill.file === path.join(account, '.agents/skills', id, 'SKILL.md') ||
         skill.file === path.join(root, 'skills', id, 'SKILL.md'), 'Skill 不在已验证的个人入口');
       trust(skill.file);
@@ -96,7 +109,14 @@ function codex(root, home, dirs, addStamp, profile, assemblyOptions, entrySetsPr
           nativePath: skill.file };
       }
       stop(!matching.some(row => !row.enabled), 'Skill 被原生禁用，不重新启用');
-      stop(explicitCodex(skill) === (mode === 'explicit'), 'Skill 原生调用方式与请求不一致');
+      const explicit = explicitCodex(skill);
+      if (process.platform === 'linux' && asset && mode === 'explicit' && !explicit) {
+        stop(!matching.some(row => row.enabled), 'Skill 有原生启用规则，不能安全覆盖');
+        delta.push(skill.file);
+        skillAdditions.push({ id, mode, file: asset.file, explicit });
+        return { status: 'session-addition', asset: asset.kind, origin: libraryOrigin(asset.kind) };
+      }
+      stop(explicit === (mode === 'explicit'), 'Skill 原生调用方式与请求不一致');
       const standardRoot = path.join(account, '.agents/skills');
       const directory = path.dirname(skill.file);
       const standard = windows || directory === path.join(standardRoot, id) &&
@@ -115,8 +135,8 @@ function codex(root, home, dirs, addStamp, profile, assemblyOptions, entrySetsPr
       stop(Buffer.byteLength(override) < 100 * 1024, 'Codex 技能状态超过单个启动参数的安全长度');
       args.push('-c', override);
     }
-    if (selected.args.length || delta.length) args.unshift('--no-daemon');
-    return { args, selection: selected.results, selectionIssues: selected.issues, sourceDigests: selected.fingerprints };
+    if (selected.args.length || delta.length || skillAdditions.length) args.unshift('--no-daemon');
+    return { args, skillAdditions, selection: selected.results, selectionIssues: selected.issues, sourceDigests: selected.fingerprints };
   }
   const args = profile ? ['--profile', profile] : [];
   const retainedRules = new Set([...base.skills, ...overlay.skills].map(row => row.path)).size;
@@ -177,11 +197,11 @@ export function prepareCodexNative(workspace, { ambient = process.env, home = wi
     };
     const compiled = codex(root, home, parentDirs(workspace), addStamp, profile, assemblyOptions, entrySetsProfile);
     const fingerprint = createHash('sha256').update(JSON.stringify([root, home, workspace, stamps, compiled])).digest('hex');
-    const { args, selectionIssues, sourceDigests, ...inventory } = compiled;
+    const { args, skillAdditions = [], selectionIssues, sourceDigests, ...inventory } = compiled;
     const issues = selectionIssues ?? [];
     const profileArg = args[0] === '--no-daemon' ? 1 : 0;
     if (entrySetsProfile && args[profileArg] === '--profile') args.splice(profileArg, 2);
-    return { view: { ...view, ...inventory, fingerprint }, args, home, envOverrides: {}, issues };
+    return { view: { ...view, ...inventory, fingerprint }, args, skillAdditions, home, envOverrides: {}, issues };
   } catch (error) {
     const message = error instanceof AcmError ? error.message : 'Could not inspect the native Codex configuration.';
     return { view, args: [], home, envOverrides: {}, issues: [message] };

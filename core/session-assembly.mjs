@@ -6,6 +6,7 @@ import { AcmError, own, parseConfigJson, parseUserToml, requireThat, resolveSele
 import { checkPiSkillAddition } from './native-verify.mjs';
 import { assemblyAssets, hash, normalizedInstruction } from './plan.mjs';
 import { assemblySize, libraryOrigin, skillIndexBytes } from './assembly-size.mjs';
+import { sameSkillPackage } from './skill-identity.mjs';
 
 const invocationField = /^(?:disable-model-invocation|"disable-model-invocation"|'disable-model-invocation')[ \t]*:.*$/m;
 
@@ -90,11 +91,14 @@ function selectedSkill(engine, root, home, cwd, locateSkill, { id, mode }) {
   const standardPaths = entries.length;
   // Scope prompt filtering to the exact registered ACM library Skill as loaded by Pi's user
   // discovery. A project or package namesake is left to Pi, even if it has the same ID.
-  const piUserEntry = engine === 'pi' && asset && user.filter(file => real(file) === asset.file);
-  const filter = piUserEntry?.length ? { id, source: asset.file, nativePaths: piUserEntry } : undefined;
+  const piUserEntry = engine === 'pi' && asset && user.filter(file => sameSkillPackage(asset.file, real(file)));
+  const filter = piUserEntry?.length ? { id, sources: piUserEntry.map(real), nativePaths: piUserEntry } : undefined;
+  const claudeUserEntry = engine === 'claude' && asset && user.length === 1 && !project.length &&
+    sameSkillPackage(asset.file, real(user[0]));
   if (mode === 'disabled') {
     if (filter) return { ...row, status: 'prompt-filtered', standardPaths, filter,
       reason: 'The exact Pi user copy is omitted from model discovery. Native commands and other sources remain.' };
+    if (claudeUserEntry) return { ...row, status: 'prompt-filtered', standardPaths, claudeOverride: 'off' };
     return { ...row, status: 'excluded', standardPaths, reason: standardPaths
       ? 'ACM omits the selection. Independently discovered Skills retain their native behavior.'
       : 'ACM omits the selection. Discovery through native packages or configured paths is separate.' };
@@ -108,12 +112,15 @@ function selectedSkill(engine, root, home, cwd, locateSkill, { id, mode }) {
   // https://code.claude.com/docs/en/skills#control-who-invokes-a-skill
   requireThat(engine === 'pi' || userInvocable !== false, 'Native metadata disables user invocation.', 'SKILL_METADATA');
   if (entries.length) {
-    if (entries.some(file => real(file) !== asset.file)) {
+    if (entries.some(file => !sameSkillPackage(asset.file, real(file)))) {
       return { ...row, status: 'unverified', reason: 'A standard native path points to a different Skill.', standardPaths };
     }
     if (!modeMatches && mode === 'explicit' && filter) return {
       ...row, status: 'prompt-filtered', standardPaths, filter, command,
       reason: 'The exact Pi user copy is omitted from model discovery. Native manual invocation remains.',
+    };
+    if (!modeMatches && mode === 'explicit' && claudeUserEntry) return {
+      ...row, status: 'prompt-filtered', standardPaths, command: '/' + id, claudeOverride: 'user-invocable-only',
     };
     if (!modeMatches) return { ...row, status: 'unverified',
       reason: 'ACM preserves the invocation metadata of independently discovered native Skills.', standardPaths };
@@ -123,9 +130,16 @@ function selectedSkill(engine, root, home, cwd, locateSkill, { id, mode }) {
   // https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/skills.md
   // https://code.claude.com/docs/en/skills#control-who-invokes-a-skill
   requireThat(modeMatches || mode === 'explicit', 'ACM does not enable implicit invocation against the source metadata.', 'SKILL_METADATA');
-  if (engine === 'pi') checkPiSkillAddition(root, home, cwd, id);
-  else requireThat(claudeAdditive, 'New Claude Skills with unverified frontmatter or command expansion stay in the library.', 'SKILL_METADATA');
+  let discoverAfterNative = false;
+  if (engine === 'pi') {
+    try { checkPiSkillAddition(root, home, cwd, id); }
+    catch (error) {
+      if (!(error instanceof AcmError)) throw error;
+      discoverAfterNative = true;
+    }
+  } else requireThat(claudeAdditive, 'New Claude Skills with unverified frontmatter or command expansion stay in the library.', 'SKILL_METADATA');
   return { ...row, status: 'session-addition', command, source: asset.file,
+    ...(discoverAfterNative && { discoverAfterNative }),
     ...(!modeMatches && { manualBody }) };
 }
 
@@ -194,13 +208,15 @@ export function prepareNativeSession(policy, device, context, ambient = process.
   const size = assemblySize(skills, bindings.mcp, Object.values(guidance));
   const view = {
     engine, ...(context.acmProfile && { env: context.acmProfile }), workspace, verifiedVersions,
-    ...guidance, skills: skills.map(({ source, manualBody, filter, indexBytes, ...row }) => row),
+    ...guidance, skills: skills.map(({ source, manualBody, filter, claudeOverride, indexBytes, ...row }) => row),
     ...(size && { assemblySize: size }),
     mcp: bindings.mcp, hooks: bindings.hooks, nativeHooksRequired: assembly.hooks.require_native,
     ...(assembly.hooks.require_native && { nativeHookDiscovery: 'preserved' }),
     issues, unsupported,
   };
-  return { view, additions: skills.filter(row => row.source), filters: skills.flatMap(row => row.filter ? [row.filter] : []), documents, bindings };
+  return { view, additions: skills.filter(row => row.source), filters: skills.flatMap(row => row.filter ? [row.filter] : []),
+    claudeOverrides: Object.fromEntries(skills.filter(row => row.claudeOverride).map(({ id, claudeOverride }) => [id, claudeOverride])),
+    documents, bindings };
 }
 
 export function managedPiDevice(device, ambient) {
@@ -251,16 +267,24 @@ function stageSkill(directory, { id, source, manualBody }) {
   return path.join(target, 'SKILL.md');
 }
 
-function assemblePi(stage, plan, servers) {
-  const args = plan.additions.flatMap(row => ['--skill', row.manualBody === undefined ? row.source : stageSkill(stage, row)]);
-  if (Object.keys(plan.documents).length || plan.filters.length || servers.length) {
+function assemblePi(stage, plan, servers, argv) {
+  const args = [], skillPaths = [];
+  for (const row of plan.additions) {
+    if (argv.includes('--no-skills') || argv.includes('-ns')) continue;
+    const file = row.manualBody === undefined ? row.source : stageSkill(stage, row);
+    if (row.discoverAfterNative) skillPaths.push(file);
+    else args.push('--skill', file);
+  }
+  if (Object.keys(plan.documents).length || plan.filters.length || servers.length || skillPaths.length) {
     const file = path.join(stage, 'guidance.mjs');
     fs.writeFileSync(file, `import { realpathSync } from 'node:fs';
 const documents = ${JSON.stringify(plan.documents, (name, value) => name === 'approval' ? undefined : value)};
 const filters = new Map(${JSON.stringify(plan.filters.map(row => [row.id, row]))});
 const servers = ${JSON.stringify(servers)};
+const skillPaths = ${JSON.stringify(skillPaths)};
 export default function (pi) {
   for (const { id, ...server } of servers) pi.registerMcpServer?.(id, server);
+  if (skillPaths.length) pi.on('resources_discover', () => ({ skillPaths }));
   pi.on('before_agent_start', (event) => {
     const context = event.systemPromptOptions;
     const pending = Object.entries(documents).filter(([, ref]) =>
@@ -279,7 +303,7 @@ export default function (pi) {
       if (!match || skill.sourceInfo?.scope !== 'user' || skill.sourceInfo?.origin !== 'top-level' ||
           !['auto', 'local'].includes(skill.sourceInfo?.source) ||
           !match.nativePaths.includes(skill.filePath)) return true;
-      try { return realpathSync(skill.filePath) !== match.source; } catch { return true; }
+      try { return !match.sources.includes(realpathSync(skill.filePath)); } catch { return true; }
     });
     for (const [kind, ref] of pending) {
       context.sections['acm_' + kind] = ref.body;
@@ -304,6 +328,11 @@ function assembleClaude(stage, plan, ambient, servers, argv) {
   }
   const guidance = Object.entries(plan.documents).map(([kind, ref]) => `<acm_${kind}>\n${ref.body}\n</acm_${kind}>`);
   const args = [];
+  if (Object.keys(plan.claudeOverrides).length && !argv.some(arg => arg === '--settings' || arg.startsWith('--settings='))) {
+    const settings = path.join(stage, 'skill-settings.json');
+    fs.writeFileSync(settings, JSON.stringify({ skillOverrides: plan.claudeOverrides }), { mode: 0o600 });
+    args.push('--settings', settings);
+  }
   if (guidance.length) {
     const file = path.join(stage, 'guidance.md');
     fs.writeFileSync(file, guidance.join('\n\n'), { mode: 0o600 });
@@ -326,7 +355,8 @@ export function probeNativeSession(target, engine, ambient) {
 
 export async function launchNativeSession(plan, engine, argv, ambient, launch) {
   const { servers } = plan.bindings;
-  const staged = plan.additions.length || plan.filters.length || Object.keys(plan.documents).length || servers.length;
+  const staged = plan.additions.length || plan.filters.length || Object.keys(plan.documents).length ||
+    Object.keys(plan.claudeOverrides ?? {}).length || servers.length;
   if (!staged) return launch(argv, ambient);
   let stage, invocation;
   const cleanup = () => {
@@ -337,7 +367,7 @@ export async function launchNativeSession(plan, engine, argv, ambient, launch) {
   };
   try {
     stage = fs.mkdtempSync(path.join(os.tmpdir(), 'acm-native-'));
-    invocation = engine === 'pi' ? { args: [...assemblePi(stage, plan, servers), ...argv], env: ambient }
+    invocation = engine === 'pi' ? { args: [...assemblePi(stage, plan, servers, argv), ...argv], env: ambient }
       : assembleClaude(stage, plan, ambient, servers, argv);
   } catch {
     cleanup();

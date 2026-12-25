@@ -120,6 +120,10 @@ Codex 0.179.0 的插件 Hook 来源单独提供 `PLUGIN_ROOT`，并将原生信�
 
 ## 既有本地分发流程
 
+Linux 的 `acm install` 与 `acm update` 会检查来源资产树中的 `skills/third-party-sources.json`。这个清单可省略，也可登记已核验的公开 Git 来源。清单使用 `version` 为 `1` 的对象，`skills` 数组每项包含 `id`、HTTPS `repository`、40 位提交 `revision`、相对 `directory` 和 `sha256`。目录可用 `.` 表示仓库顶层。只登记能核对到原始安装记录的技能。
+
+摘要按包内相对路径排序，每行是含路径、是否可执行和文件 SHA-256 的 JSON 数组，以换行结尾。整份清单使用 SHA-256。ACM 检查 SKILL.md 名称、文件类型和摘要，把通过的包写入 `~/.agents/skill-library/third-party/`。已匹配的目录直接复用，现有内容有差异就保留。预览只报告计划，联网或校验失败会在安装结果的 `thirdPartySkills` 中单项报告。来源不明的本机技能可以随设备维护记录保留。
+
 以下记录既有 CLI 试装与设备授权的运维路径。新环境安装和搬运使用上节流程。
 ### 多端安装与更新
 
