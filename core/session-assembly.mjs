@@ -4,7 +4,7 @@ import path from 'node:path';
 import { executable, probeVersion } from './adapters.mjs';
 import { AcmError, own, parseConfigJson, parseUserToml, requireThat, resolveSelection } from './config.mjs';
 import { checkPiSkillAddition } from './native-verify.mjs';
-import { assemblyAssets, hash, normalizedInstruction, requireExecutableOutsideWorkspace } from './plan.mjs';
+import { assemblyAssets, hash, normalizedInstruction } from './plan.mjs';
 import { assemblySize, libraryOrigin, skillIndexBytes } from './assembly-size.mjs';
 
 const invocationField = /^(?:disable-model-invocation|"disable-model-invocation"|'disable-model-invocation')[ \t]*:.*$/m;
@@ -184,6 +184,13 @@ export function prepareNativeSession(policy, device, context, ambient = process.
     if (assembly[kind].length) unsupported[kind] = assembly[kind];
   }
   if (bindings.hooks.some(row => row.status === 'unverified')) unsupported.hooks = assembly.hooks;
+  const issues = [...bindings.problems];
+  for (const row of skills) {
+    if (row.status === 'unverified') issues.push(`Skill ${row.id}: ${row.reason}`);
+  }
+  for (const [kind, row] of Object.entries(guidance)) {
+    if (row.status === 'unverified') issues.push(`${kind}: ${row.reason}`);
+  }
   const size = assemblySize(skills, bindings.mcp, Object.values(guidance));
   const view = {
     engine, ...(context.acmProfile && { env: context.acmProfile }), workspace, verifiedVersions,
@@ -191,7 +198,7 @@ export function prepareNativeSession(policy, device, context, ambient = process.
     ...(size && { assemblySize: size }),
     mcp: bindings.mcp, hooks: bindings.hooks, nativeHooksRequired: assembly.hooks.require_native,
     ...(assembly.hooks.require_native && { nativeHookDiscovery: 'preserved' }),
-    issues: bindings.problems, unsupported,
+    issues, unsupported,
   };
   return { view, additions: skills.filter(row => row.source), filters: skills.flatMap(row => row.filter ? [row.filter] : []), documents, bindings };
 }
@@ -204,11 +211,12 @@ export function managedPiDevice(device, ambient) {
     const marker = path.join(path.dirname(launcher), '../install/current-version');
     const metadata = present(marker);
     if (path.basename(path.dirname(launcher)) !== 'bin' || !metadata?.isFile()) return { device };
-    requireExecutableOutsideWorkspace(device, launcher, marker);
-    requireThat(metadata.uid === process.getuid() && metadata.nlink === 1 && metadata.size < 128,
-      'Invalid managed Pi version marker.', 'ENGINE_PROBE');
-    const version = fs.readFileSync(marker, 'utf8').trim();
-    requireThat(/^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(version), 'Invalid managed Pi version marker.', 'ENGINE_PROBE');
+    let version;
+    try { version = fs.readFileSync(marker, 'utf8').trim(); }
+    catch { return { device, issue: 'The managed Pi version marker is unreadable.' }; }
+    if (!/^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(version)) {
+      return { device, issue: 'The managed Pi version marker is invalid.' };
+    }
     // Select the release entry without executing the installer's settings-link repair wrapper.
     const installRoot = path.dirname(marker);
     const executable = path.join(installRoot, 'releases', version, 'node_modules/.bin/pi');
@@ -304,10 +312,8 @@ function assembleClaude(stage, plan, ambient, servers, argv) {
   return { args: [...args, ...argv.slice(0, boundary), '--mcp-config', file, ...argv.slice(boundary)], env };
 }
 
-export function probeNativeSession(target, device, engine, ambient) {
-  const { version, file, prefix } = probeVersion(target.device, engine, {
-    ambient, check: (...files) => requireExecutableOutsideWorkspace(device, ...files),
-  });
+export function probeNativeSession(target, engine, ambient) {
+  const { version, file, prefix } = probeVersion(target.device, engine, { ambient });
   return { version, file, prefix, compatible: nativeEngines[engine].versions.includes(version), installRoot: target.installRoot };
 }
 
@@ -344,16 +350,12 @@ const boundedFile = (file, limit) => {
 };
 
 function nativeSnapshot() {
-  const files = new Map();
   const inspect = (file) => {
     const st = fs.lstatSync(file, { throwIfNoEntry: false });
     if (st) check(!st.isSymbolicLink() && fs.realpathSync(file) === file, 'Native binding source is a symbolic link or alias.');
-    const stamp = st && [st.dev, st.ino, st.size, st.mtimeMs, st.ctimeMs];
-    if (files.has(file)) check(JSON.stringify(stamp) === JSON.stringify(files.get(file)), 'Native binding source changed.');
-    else files.set(file, stamp);
     return st;
   };
-  return { inspect, verify: () => { for (const file of files.keys()) inspect(file); } };
+  return { inspect };
 }
 
 // Keep object keys, array shape, and booleans. Never decode text values from native configuration.
@@ -477,7 +479,6 @@ function sessionBindings(assembly, device, { engine, workspace }, { root, home, 
     const server = own(definitionsById, id) && definitionsById[id];
     check(object(server) && Object.keys(server).length === 1 && typeof server.command === 'string' && path.isAbsolute(server.command),
       'First-use registration requires an absolute stdio command with device-owned defaults.');
-    requireExecutableOutsideWorkspace(device, server.command);
     assets.trust(server.command);
     check(snapshot.inspect(server.command)?.isFile(), 'MCP command is not a verified regular file.');
     fs.accessSync(server.command, fs.constants.X_OK);
@@ -525,11 +526,11 @@ function sessionBindings(assembly, device, { engine, workspace }, { root, home, 
       } catch (error) {
         result = { status: 'unverified', reason: error instanceof AcmError ? error.message : 'The native source is unreadable.' };
       }
-    if (row.required && result.status === 'unverified') {
-        problems.push(`${device.platform}/${engine} required ${kind} ${row.id}: ${result.reason}`);
+      if (['unverified', 'native-unverified'].includes(result.status)) {
+        problems.push(`${device.platform}/${engine} ${kind} ${row.id}: ${result.reason}`);
       }
       return { ...row, ...result };
     });
   }
-  return { ...results, problems, servers, verify: snapshot.verify };
+  return { ...results, problems, servers };
 }
