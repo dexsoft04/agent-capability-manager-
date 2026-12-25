@@ -40,7 +40,7 @@ async function configuration(orca, { profile, allProfiles = false, workspaceId, 
 }
 
 export function launchCommand(event, node, paths, selection) {
-  const args = [node || process.execPath, cli, ...(paths.policyInput ? ['--policy', paths.policyPath] : []),
+  const args = [node || 'node', cli, ...(paths.policyInput ? ['--policy', paths.policyPath] : []),
     ...(paths.deviceInput ? ['--device', paths.devicePath] : []),
     ...(selection.acmProfile ? ['--env', selection.acmProfile] : []), '--'];
   return `${args.map(quoted).join(' ')} ${event.command}`;
@@ -48,12 +48,14 @@ export function launchCommand(event, node, paths, selection) {
 
 export default function activate(orca) {
   orca.hooks.on('agent.launch.before', async (event, next) => {
-    if (!engines.includes(event.agent) || typeof event.command !== 'string' ||
+    if (process.platform === 'win32' || !['codex', 'pi', 'claude'].includes(event.agent) || typeof event.command !== 'string' ||
       !event.command.startsWith(event.agent) || !/^(?:\s|$)/.test(event.command.slice(event.agent.length))) return;
     const deadline = performance.now() + budgetMs;
     try {
       if (await withDeadline(orca.settings.get('launchEnabled'), deadline) !== true) return;
-      const config = await withDeadline(configuration(orca, { workspaceId: event.workspaceId, engine: event.agent }), deadline);
+      const row = localRow(await withDeadline(orca.host.call('workspace.list'), deadline), event.workspaceId);
+      if (!row) return;
+      const config = await withDeadline(configuration(orca, { workspaceId: row.id, engine: event.agent }), deadline);
       const node = await withDeadline(orca.settings.get('nodePath'), deadline);
       return next({ ...event, command: launchCommand(event, node, config, { acmProfile: config.mapped }) });
     } catch {
@@ -78,7 +80,7 @@ export default function activate(orca) {
       };
       if (!row) return { ...all, notice: '没有可验证的本机工作区（不读取远程路径）' };
       const { binding } = config;
-      const acmProfiles = availableAcmProfiles(config.policy, config.device, row.path);
+      const acmProfiles = availableAcmProfiles(config.policy);
       if (!input?.action || input.action === 'registry') return { ...all, binding, acmProfiles, workspaceId: row.id };
       requireThat(['preview', 'doctor', 'diff', 'local-command'].includes(input.action) && engines.includes(input.engine), '未知面板操作');
       const context = { acmProfile: input.acmProfile || config.mapped, engine: input.engine, workspace: row.path };
