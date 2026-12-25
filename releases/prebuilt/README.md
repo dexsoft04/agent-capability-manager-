@@ -8,10 +8,10 @@
 
 整包摘要见 [SHA256SUMS](SHA256SUMS)。依赖、解包、安装、更新、回退和清理命令见 [用户级安装指南](../../docs/prebuilt-install.md)。
 
-这三个包由 `main` 的源码提交 `0a1a82ed3e75978a0dabf4d3362fda2934ea823f` 于 2026-12-25 UTC 构建。
+这三个包由 `main` 的源码提交 `f05aa3ec620b21afa62c4ee619dd75b7dbc16d3d` 于 2026-12-25 UTC 构建。
 
 ```sh
-python3 scripts/build-prebuilt.py 0a1a82ed3e75978a0dabf4d3362fda2934ea823f /path/to/output
+python3 scripts/build-prebuilt.py f05aa3ec620b21afa62c4ee619dd75b7dbc16d3d /path/to/output
 ```
 
 ## 本次验证
