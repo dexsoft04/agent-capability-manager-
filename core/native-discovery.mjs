@@ -6,8 +6,7 @@ import { skillIndexBytes } from './assembly-size.mjs';
 
 const windows = process.platform === 'win32';
 const executableExtensions = ['.com', '.exe'];
-const off = '；请保留原生入口';
-export const verifyNativeSource = (condition, message) => requireThat(condition, `${message}${off}`, 'NATIVE_UNSUPPORTED');
+export const verifyNativeSource = (condition, message) => requireThat(condition, message, 'NATIVE_UNSUPPORTED');
 export function stat(file, follow = true) {
   try { return follow ? fs.statSync(file) : fs.lstatSync(file); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
 }
@@ -17,7 +16,7 @@ export function parentDirs(cwd) {
   while (dirs.at(-1) !== path.dirname(dirs.at(-1))) dirs.push(path.dirname(dirs.at(-1)));
   return dirs;
 }
-export function findSkills(acceptSource = () => true) {
+export function findSkills() {
   const list = new Map();
   let budget = 24000;
   const names = (file) => {
@@ -45,7 +44,6 @@ export function findSkills(acceptSource = () => true) {
       return;
     }
     const canonical = fs.realpathSync(root);
-    verifyNativeSource(acceptSource(canonical), '原生 Skill 路径指向 linked worktree 的主检出');
     if (s.isDirectory()) {
       verifyNativeSource(!seen.has(canonical), '原生技能位置有循环链接');
       const next = new Set([...seen, canonical]);
