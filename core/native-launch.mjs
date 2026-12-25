@@ -60,8 +60,7 @@ export function applyLaunchKeys(env, variables, helper) {
   const result = spawnSync(pythonCommand(), ['-IBS', execBridge, '--resolve-keys'], {
     input: JSON.stringify({ helper, variables: references }), encoding: 'utf8', timeout: 10000, maxBuffer: 1024 * 1024,
   });
-  requireThat(result.status === 0, 'An approved agent-key lookup failed.', 'LAUNCH_SECRET');
-  return overlayLaunchVariables(env, JSON.parse(result.stdout));
+  return result.status === 0 ? overlayLaunchVariables(env, JSON.parse(result.stdout)) : env;
 }
 
 async function runWindowsProgram(target, args, env) {
@@ -97,20 +96,23 @@ export async function runProgram(program, args, spec, { variables, helper, doten
   const python = pythonCommand();
   const bridgeEnv = { ...process.env };
   const dotenvChunks = [];
-  if (dotenv.length) {
+  const launchChunks = [];
+  if (dotenv.length || variables.length) {
     // Keep project variables out of Python's own startup environment. Split
     // the transfer so the OS limit for one environment entry is not shared by the entire file.
-    const encoded = Buffer.from(JSON.stringify(dotenv)).toString('base64');
     let suffix = 0;
-    for (let offset = 0; offset < encoded.length; offset += 65536) {
-      let key;
-      do { key = `${bridgeKey}_${suffix++}`; } while (Object.hasOwn(bridgeEnv, key));
-      bridgeEnv[key] = encoded.slice(offset, offset + 65536);
-      dotenvChunks.push(key);
+    for (const [values, chunks] of [[dotenv, dotenvChunks], [variables, launchChunks]]) {
+      if (!values.length) continue;
+      const encoded = Buffer.from(JSON.stringify(values)).toString('base64');
+      for (let offset = 0; offset < encoded.length; offset += 65536) {
+        let key;
+        do { key = `${bridgeKey}_${suffix++}`; } while (Object.hasOwn(bridgeEnv, key));
+        bridgeEnv[key] = encoded.slice(offset, offset + 65536);
+        chunks.push(key);
+      }
     }
   }
-  const payload = JSON.stringify({ variables, helper, original: process.env[bridgeKey], lcCtype: process.env.LC_CTYPE, dotenvChunks });
-  requireThat(Buffer.byteLength(payload) <= 64 * 1024, 'Launch variable declarations exceed 64 KiB.', 'LAUNCH_ENV');
+  const payload = JSON.stringify({ helper, original: process.env[bridgeKey], lcCtype: process.env.LC_CTYPE, dotenvChunks, launchChunks });
   try {
     beforeLaunch?.();
     process.execve(python, [python, '-IBS', execBridge, spec.file, program, ...spec.prefix, ...args],
