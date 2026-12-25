@@ -52,6 +52,7 @@ test('config-only resolve/preview, logical file name, unknown names, and no auth
   assert.deepEqual(foo.assembly.skills.map(({ id, mode }) => [id, mode]), [['fixture', 'disabled']]);
   assert.equal(foo.authorization, 'not-checked');
   assert.equal(foo.digest, undefined);
+  assert.match(ok(f.invoke('preview', '--json', '--entry', 'codex-unavailable-acm-fixture')).issues.join(), /wrapper could not be identified/);
   f.put('config/profiles/obsolete.json', '{"project":"unrelated"}');
   f.put('config/profiles/broken.toml', 'invalid');
   assert.deepEqual(ok(f.invoke('preview', '--json', '--env', 'foo')), foo);

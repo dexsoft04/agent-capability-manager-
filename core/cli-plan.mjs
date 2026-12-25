@@ -112,7 +112,7 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
       try { previewDevice = readLaunchDevice(devicePath); }
       catch { /* Advisory metadata is unavailable. */ }
     }
-    output({ ...selection, ...(action === 'preview' && selection.assembly && { assembly: { ...selection.assembly,
+    output({ ...selection, issues: [...selection.issues, ...entryIssues], ...(action === 'preview' && selection.assembly && { assembly: { ...selection.assembly,
       skills: selection.assembly.skills.map(row => ({ ...row, origin: 'unknown' })) } }),
       ...variableView, simulation: true, authorization: 'not-checked', executionAllowed: false }, previewDevice);
     return selection.issues.length ? 2 : undefined;
