@@ -115,6 +115,12 @@ test('assembly v2 merges IDs and uses one controlled native invocation without c
   assert.ok(ran.argv.includes('mcp_servers.fixture-server.required=true'));
   assert.ok(ran.argv.some(arg => /beta\/SKILL.md",enabled=false/.test(arg)));
   assert.deepEqual([ran.cwd, ran.home, ran.codex], [f.work, f.home, f.nativeRoot]);
+  const stub = f.device.engines.codex.nodeEntry;
+  f.device.engines.codex.nodeEntry = f.put('work/workspace-engine.mjs', fs.readFileSync(stub));
+  f.saveDevice();
+  assert.deepEqual(ok(f.invoke('--env', 'sample', '--', 'codex', ...raw)), ran);
+  f.device.engines.codex.nodeEntry = stub;
+  f.saveDevice();
   assert.equal(fs.readFileSync(f.abs('native/config.toml'), 'utf8'), originalNative);
   assert.equal(fs.readFileSync(projectConfig, 'utf8'), nativeProject);
   const sessionRoot = fs.readdirSync(f.abs('.')).find(name => name.startsWith('acm-sessions-v1-'));

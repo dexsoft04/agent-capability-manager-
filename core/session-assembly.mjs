@@ -104,6 +104,8 @@ function selectedSkill(engine, root, home, cwd, locateSkill, { id, mode }) {
   requireThat(name === id, 'Skill name differs from its ACM ID.', 'SKILL_METADATA');
   const command = engine === 'pi' ? `/skill:${id}` : `/acm-session:${id}`;
   const modeMatches = Boolean(explicit) === (mode === 'explicit');
+  // Claude disables the native slash command when user-invocable is false.
+  // https://code.claude.com/docs/en/skills#control-who-invokes-a-skill
   requireThat(engine === 'pi' || userInvocable !== false, 'Native metadata disables user invocation.', 'SKILL_METADATA');
   if (entries.length) {
     if (entries.some(file => real(file) !== asset.file)) {
@@ -117,6 +119,9 @@ function selectedSkill(engine, root, home, cwd, locateSkill, { id, mode }) {
       reason: 'ACM preserves the invocation metadata of independently discovered native Skills.', standardPaths };
     return { ...row, status: 'native-candidate', standardPaths };
   }
+  // Both engines honor disable-model-invocation in Skill frontmatter.
+  // https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/skills.md
+  // https://code.claude.com/docs/en/skills#control-who-invokes-a-skill
   requireThat(modeMatches || mode === 'explicit', 'ACM does not enable implicit invocation against the source metadata.', 'SKILL_METADATA');
   if (engine === 'pi') checkPiSkillAddition(root, home, cwd, id);
   else requireThat(claudeAdditive, 'New Claude Skills with unverified frontmatter or command expansion stay in the library.', 'SKILL_METADATA');

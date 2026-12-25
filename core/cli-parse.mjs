@@ -21,7 +21,7 @@ function parse(command, args, launch = false) {
       requireThat(['--env', '--json'].includes(token), 'Use acm init or acm init --env NAME.', 'USAGE');
     }
     if (token === '--') {
-      if (action === 'preview' && (opts.engine || opts.entry)) previewArgv = nativeArgv(args);
+      if (action === 'preview' && (opts.engine || opts.entry)) previewArgv = args;
       else {
         requireThat(action === 'run' && args.length === 1, '-- 后只接受一个 prompt，或用 preview --engine 标注原生参数', 'USAGE');
         [prompt] = args;
@@ -85,12 +85,6 @@ function parsePortable({ name, parameters, run }, args) {
   return { run, opts: { ...opts, dryRun: opts['dry-run'] } };
 }
 
-function nativeArgv(args) {
-  requireThat(args.every(arg => typeof arg === 'string' && !arg.includes('\0')),
-    'Native arguments must be strings without NUL characters.', 'LAUNCH_SYNTAX');
-  return args;
-}
-
 export function parseEntry(args) {
   const [action, ...rest] = args;
   const command = findCommand(commands, action);
@@ -107,7 +101,7 @@ export function parseEntry(args) {
     'Expected acm [--quiet] [--env NAME] -- PROGRAM [native arguments...].', 'LAUNCH_SYNTAX');
   const entry = engineEntry(program);
   const prefix = args.slice(0, boundary);
-  const agentArgv = nativeArgv(args.slice(boundary + 2));
+  const agentArgv = args.slice(boundary + 2);
   if ((!engines.includes(program) || program === 'dsh') && !entry) {
     const env = [];
     let quiet = false;

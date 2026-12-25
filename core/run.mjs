@@ -28,7 +28,9 @@ export function processExit(spec, args, options, beforeLaunch) {
   return new Promise((resolve, reject) => {
     const invocation = entryInvocation(spec, args, options.env);
     if (process.platform === 'win32') {
-      // CreateProcessW counts UTF-16 code units including quoting and the terminating NUL.
+      // CreateProcessW and SetEnvironmentVariableW impose the Win32 transport limits.
+      // https://learn.microsoft.com/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessw
+      // https://learn.microsoft.com/windows/win32/api/processenv/nf-processenv-setenvironmentvariablew
       const quotedLength = arg => !arg || /[ \t"]/.test(arg)
         ? 2 + arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1').length : arg.length;
       requireThat([spec.file, ...invocation.args].reduce((n, arg) => n + quotedLength(arg) + 1, 0) <= 32767 &&
@@ -55,7 +57,6 @@ export async function run(policy, device, context, { expect, auth = false, nativ
   if (direct) return runProgram(direct.program, agentArgv, direct.spec, { ...direct, beforeLaunch });
   if (sessionTarget) {
     const spec = entry ?? executable(sessionTarget.device, engine, ambient);
-    requireExecutableOutsideWorkspace(device, spec.file, ...spec.prefix, ...(spec.sources ?? []));
     checkConfiguration();
     requireThat(!plan.view.issues.length, plan.view.issues.join(' '), 'SESSION_BINDING_REQUIRED');
     return launchNativeSession(plan, engine, agentArgv, callerEnv, (args, env) => {
@@ -80,7 +81,9 @@ export async function run(policy, device, context, { expect, auth = false, nativ
   requireThat(engine !== 'dsh' || prompt !== undefined, 'dsh 首期仅支持 headless，请在 -- 后提供单个 prompt', 'PROMPT_REQUIRED');
   engineArgs('', engine, plan.view.items, prompt);
   const spec = entry ?? executable(device, engine, ambient, { nativeCodex: process.platform === 'win32' && engine === 'codex' });
-  requireExecutableOutsideWorkspace(device, spec.file, ...spec.prefix, ...(spec.sources ?? []));
+  if (agentArgv === undefined || policy.version !== 2) {
+    requireExecutableOutsideWorkspace(device, spec.file, ...spec.prefix, ...(spec.sources ?? []));
+  }
   const verifiedPlan = prepare(policy, device, context, prepareOptions);
   store ??= new SessionStore();
   const session = store.apply(verifiedPlan, { expect: plan.view.digest });

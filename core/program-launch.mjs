@@ -172,6 +172,8 @@ export function programEntry(program, env) {
 }
 
 export async function runProgram(program, args, spec, { variables, helper, dotenv, env, beforeLaunch }) {
+  // The Unix transport uses process.execve, introduced in Node 22.15.
+  // https://nodejs.org/docs/latest-v22.x/api/process.html#processexecvefile-args-env
   requireThat(windows || typeof process.execve === 'function',
     'Direct program launch on Unix requires Node.js 22.15 or a later version with process.execve.', 'PROGRAM_RUNTIME');
   if (windows) {
