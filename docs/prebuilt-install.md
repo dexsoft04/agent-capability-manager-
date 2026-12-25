@@ -8,6 +8,8 @@
 | `acm-macos-arm64-x64.tar.gz` | macOS Apple Silicon 或 Intel，两种架构共用脚本包 | `~/Library/Application Support/acm-program/bin/acm` |
 | `acm-win10-x64.zip` | Windows 10 x64，含 PE32+ x64 控制台入口 | `%LOCALAPPDATA%\acm-program\bin\acm.exe` |
 
+构建时将 UTC 日期以 `YYYY-MM-DD` 写入 `release.json` 的 `buildDate`。设置了 `SOURCE_DATE_EPOCH` 时使用该 Unix 时间戳对应的 UTC 日期，否则使用构建时的 UTC 日期。相同源提交和工具链在同一构建日期产出的包逐字节一致。跨日期时，包内只有发行清单日期变化，整包摘要随之更新。日期同时显示在安装后的 `acm --version` 和交互启动提示中。
+
 ## 安装前检查
 
 - 必须有系统支持的 Node.js 22.15 或以上，架构与目标机匹配，且 `node` 或 `node.exe` 可从 PATH 找到。

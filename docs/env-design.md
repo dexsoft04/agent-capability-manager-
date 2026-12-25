@@ -3,6 +3,12 @@
 此页记录 ACM env 的目标和验证边界。ACM env 为当前工作提供启动变量与适用的引擎能力，可以在同一工作目录按任务改选。
 启动选择和变量来源的历史裁决见 [ACM 决策记录](decisions.md)。
 
+## 日常入口
+
+按 [三步开始](../README.md) 安装 ACM、运行 `acm init`，再运行 `acm -- codex`。公共模板默认写入 `~/.agents/acm/config.toml`，同时创建 `profiles/` 目录。`acm init --env NAME` 在其中创建命名模板，只写与公共层的差异。两个命令都保留已有文件，模板中的配置示例按节去掉注释即可启用。`ACM_CONFIG_DIR` 可指定另一配置根。
+
+在项目 `.env` 中写 `ACM_ENVS=NAME`。单独运行 `acm` 会显示找到的 `.env`、它选择的 env、本机 env 和三条下一步命令。用 `acm preview` 查看摘要，或用 `acm preview --env NAME` 临时改选。摘要默认折叠 Skill、MCP 和 Hook 的明细，分别用 `--skills`、`--mcp` 和 `--hooks` 按来源展开。上下文缺少估算依据的分项显示为「不可得」。完整预览使用 `--json` 或 `--porcelain=v1`。
+
 ## 目的
 
 ACM 用于减少每次 Agent 会话默认进入模型上下文的内容。env 按工作场景选择当前所需的 Skill、Hook、MCP 和规则，目录 `.env` 让项目声明默认选择，按需覆盖即可复用同一原生入口。能力隔离服务于减少上下文占用。增加默认内容的改动须记录理由与占用数据。
@@ -51,7 +57,7 @@ Orca 1.4.321 的 Codex Chat 启动 stdio `app-server`，用 RPC 选择线程 cwd
 
 Linux 上可在 Orca Settings → Agents 的 **Command** 栏使用 `acm -- codex`、`acm -- pi` 或 `acm -- claude`。原生选项继续放在 **Arguments** 栏。ACM 保留协议流，识别结构化模式只用于静默提示。
 
-交互式 TTY 启动在原生程序输出前向 stderr 打印选择和来源。提示以 `▶ ` 开头。已安装程序从同一发行目录的 `release.json` 读取版本，源码运行时从 `package.json` 读取。版本与 `acm --version` 和安装收据的 `version` 一致。多个 env 用逗号连接。
+交互式 TTY 启动在原生程序输出前向 stderr 打印选择和来源。提示以 `▶ ` 开头。已安装程序从同一发行目录的 `release.json` 读取版本和 UTC 构建日期，版本部分与 `acm --version` 一致，例如 `acm(0.1.0 2026-12-25)`。源码直接运行时只显示 `package.json` 中的版本。安装收据中的 `version` 仍为原始版本号。多个 env 用逗号连接。
 
 | 情形 | 启动提示 |
 | --- | --- |
@@ -154,7 +160,7 @@ Pi 的原生认证或模型配置也可按需调用 `!agent-key`。同一入口�
 
 ## 帮助、输出与退出码
 
-`acm --help` 与 `acm COMMAND --help` 提供文本帮助，追加 `--json` 输出单个 JSON 对象。`acm help COMMAND --json` 也是有效入口。帮助在读取配置、核验取钥授权或启动程序前返回。首个 `--` 后的 `--help` 和 `--json` 属于目标程序。包内安装器同样支持 `./install.sh --help --json`、`./install.sh status --help --json`（Windows 使用 `install.cmd`），包括 `install`、`status`、`rollback`、`deactivate` 和 `uninstall`。
+`acm --help` 概览初始化、查看当前选择、启动程序和预览。`acm --help --advanced` 显示全部命令，`acm COMMAND --help` 查看单条命令。追加 `--json` 输出完整的机器帮助。`acm help COMMAND --json` 也是有效入口。帮助在读取配置、核验取钥授权或启动程序前返回。首个 `--` 后的 `--help` 和 `--json` 属于目标程序。包内安装器同样支持 `./install.sh --help --json`、`./install.sh status --help --json`（Windows 使用 `install.cmd`），包括 `install`、`status`、`rollback`、`deactivate` 和 `uninstall`。
 
 面向脚本可使用 Git 风格的 `--porcelain=v1`，例如 `acm --help --porcelain=v1`、`acm preview --porcelain=v1` 和 `./install.sh status --porcelain=v1`。`--porcelain` 默认选择 v1，`--porcelain=1` 也是 v1 的写法。它们与 `--json` 使用相同的 JSON 结构和退出码，选择一次即可。未知版本以 `USAGE` 退出 `2`。首个 `--` 后的选项全部交给目标程序。
 
