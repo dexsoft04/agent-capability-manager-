@@ -56,12 +56,12 @@ Windows 的 env 选择与其他平台一致。旧设备文件中的 `win32DailyE
 
 ## 维护和命令
 
-共享 TOML 声明 `version = 2`。命名 TOML 只写需要覆盖的能力。同类同 ID 由命名层覆盖，空列表不会清除公共项。同层重复 ID 及坏名称报错。公共层与名为 `default` 的文件需要分别选择。兄弟文件错误不会阻断按单个名称加载。必需 Hook 从公共层继承后不能取消。两层均未声明的能力可继续按原生机制发现。
+共享 TOML 声明 `version = 2`。用 `acm init` 生成公共模板，用 `acm init --env NAME` 生成命名模板。两层都可在文件顶部填写用于预览的 `description`。命名 TOML 继承公共层的版本，只写需要覆盖的能力。同类同 ID 由命名层覆盖，空列表不会清除公共项。同层重复 ID 及坏名称报错。公共层与名为 `default` 的文件需要分别选择。兄弟文件错误不会阻断按单个名称加载。必需 Hook 从公共层继承后不能取消。两层均未声明的能力可继续按原生机制发现。
 
 | 意图 | 操作 |
 | --- | --- |
 | 查询或比较声明 | `acm preview`、`acm preview --env foo`。静态预览标记 `simulation: true`、`executionAllowed: false`。|
-| 核对来源及适配结果 | `acm preview --env foo --engine codex -p dev`。检查 `assembly`、`native.selection`、`issues` 和 `digest`。无问题的 `native.status: candidate` 表示静态装配候选。 `doctor` 额外调用隔离的 `--version`。|
+| 核对来源及适配结果 | `acm preview --env foo --engine codex --json -- -p dev`。检查 `assembly`、`native.selection`、`issues` 和 `digest`。无问题的 `native.status: candidate` 表示静态装配候选。 `doctor` 额外调用隔离的 `--version`。|
 | 用同一摘要启动已授权的新会话 | `acm --env foo --expect DIGEST -- codex -p dev`。启动前复核源、设备授权、装配摘要及引擎版本。引擎退出后回收 ACM 投影。|
 | 采用、覆盖或禁用能力 | 编辑公共文件或选定命名文件的对应状态列表。更换规则或显式指令时分别编辑 `rules.file` 或 `instructions.file`。|
 | 更新同一资产 | 维护其既有原件。ID 和引用路径稳定时无需改 Profile。独立指令新增投影或内容变更需要按原始字节更新设备批准。原生 Hook 定义变化由原生信任机制处理。|

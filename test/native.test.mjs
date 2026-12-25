@@ -126,7 +126,7 @@ test('Codex CLI 保持 HOME、认证环境及默认入口；可选 -p 和迁移�
   assert.deepEqual(nativeLaunchArgs(f.temp, bare), []);
   assert.match(argv.find((a) => a.startsWith('developer_instructions=')), /Review role/);
   const named = put(path.join(f.codex, 'personal.config.toml'), 'model_reasoning_effort = "low"');
-  const selected = JSON.parse(invoke('preview', ['-p', 'personal']).stdout);
+  const selected = JSON.parse(invoke('preview', ['--json', '-p', 'personal']).stdout);
   assert.equal(selected.native.engineOption.profile, 'personal');
   const signed = invoke('run', ['--profile=personal', '--expect', selected.digest]);
   assert.equal(signed.status, 0, signed.stderr);
@@ -135,7 +135,7 @@ test('Codex CLI 保持 HOME、认证环境及默认入口；可选 -p 和迁移�
   put(named, 'developer_instructions = "NATIVE_OPTION_PREEXISTS"');
   assert.match(invoke('run', ['-p', 'personal']).stderr, /不能安全追加/);
   const projectPolicy = put(path.join(f.work, 'forged-policy.toml'), encodeToml(f.policy));
-  assert.equal(JSON.parse(invoke('preview', [], projectPolicy).stderr).error.code, 'CONFIG_TRUST');
+  assert.equal(JSON.parse(invoke('preview', ['--json'], projectPolicy).stderr).error.code, 'CONFIG_TRUST');
   assert.deepEqual(fs.readdirSync(f.store.root), []);
 });
 

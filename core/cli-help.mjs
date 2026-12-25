@@ -17,26 +17,29 @@ export function normalizeOutputArgs(argv, fail) {
   });
 }
 
-export function helpRequest(argv, root, commands, fail, { defaultHelp = false, helpCommand = false } = {}) {
+export function helpRequest(argv, root, commands, fail, { helpCommand = false, advancedHelp = false } = {}) {
   const firstBoundary = argv.indexOf('--');
   const prefix = firstBoundary < 0 ? argv : argv.slice(0, firstBoundary);
   const [first, ...tail] = prefix;
   const named = helpCommand && first === 'help';
   const flags = new Set(['--help', '-h', '--json']);
+  if (advancedHelp) flags.add('--advanced');
   const wantsHelp = prefix.some(value => value === '--help' || value === '-h');
-  if (!named && !wantsHelp && !(defaultHelp && !argv.length)) return;
+  if (!named && !wantsHelp) return;
   const names = (named ? tail : prefix).filter(value => !flags.has(value));
   const optionTokens = (named ? tail : prefix).filter(value => flags.has(value));
   const target = names[0] ?? (named && wantsHelp ? 'help' : undefined);
   const command = target === undefined ? root : Object.hasOwn(commands, target) ? commands[target] :
     Object.values(commands).find(entry => entry.aliases?.some(item => item.name === target));
-  const helpCount = optionTokens.filter(value => value !== '--json').length;
-  fail(command && firstBoundary < 0 && names.length <= 1 && optionTokens.length - helpCount <= 1 && helpCount <= 1,
+  const count = flag => optionTokens.filter(value => value === flag).length;
+  const advanced = count('--advanced');
+  fail(command && firstBoundary < 0 && names.length <= 1 && count('--json') <= 1 && count('--help') + count('-h') <= 1 &&
+    (!advanced || advanced === 1 && command === root),
     'Use --help [--json] for general help or COMMAND --help [--json] for command help.', 'USAGE');
-  return { command, json: optionTokens.includes('--json') };
+  return { command, json: optionTokens.includes('--json'), advanced: Boolean(advanced) };
 }
 
-export function printHelp({ command, json }, { root, commands, exitCodes }) {
+export function printHelp({ command, json, advanced }, { root, commands, exitCodes }) {
   const page = {
     schemaVersion: 1,
     ...command,
@@ -49,7 +52,8 @@ export function printHelp({ command, json }, { root, commands, exitCodes }) {
   const lines = [page.summary, '', 'Usage', ...page.usage.map(line => '  ' + line)];
   if (page.aliases.length) lines.push('', 'Aliases', ...page.aliases.map(item =>
     '  ' + item.name + (item.deprecated ? ' (deprecated)' : '')));
-  if (page.commands.length) lines.push('', 'Commands', ...page.commands.map(({ name, summary }) => `  ${name.padEnd(13)} ${summary}`));
+  if (page.commands.length) lines.push('', advanced ? 'Advanced commands' : 'Commands',
+    ...page.commands.map(({ name, summary }) => `  ${name.padEnd(13)} ${summary}`));
   if (page.parameters.length) lines.push('', 'Parameters', ...page.parameters.map(item => {
     const aliases = item.aliases.map(({ name, deprecated }) => ', ' + name + (deprecated ? ' (deprecated)' : '')).join('');
     const annotation = item.required ? ' (required)' : item.default === null || item.default === false ? '' :

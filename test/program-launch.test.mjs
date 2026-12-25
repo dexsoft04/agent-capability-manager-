@@ -268,7 +268,7 @@ printf 'fixture-credential-value'
   f.env.ACM_TEST_SECRET = 'inherited-fixture-value';
   const run = (...args) => f.invoke(['--env', 'named', '--', ...args]);
   const checks = [['list', '--names'], ['desc', 'named', '--json'], ['check', 'named'],
-    ...Object.keys(versions).flatMap(engine => ['preview', 'doctor'].map(command => [command, '--engine', engine, '--env', 'named']))];
+    ...Object.keys(versions).flatMap(engine => ['preview', 'doctor'].map(command => [command, '--json', '--engine', engine, '--env', 'named']))];
   for (const args of checks) {
     const result = f.invoke(args);
     assert.equal(result.status, 0, result.stderr || result.stdout);

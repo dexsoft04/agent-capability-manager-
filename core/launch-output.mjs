@@ -2,13 +2,18 @@ import { readFileSync } from 'node:fs';
 import { skillOrigins } from './assembly-size.mjs';
 
 export function readAcmVersion() {
-  const readVersion = file => JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8')).version;
+  const readVersion = file => JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8'));
   try {
-    return readVersion('../release.json');
+    const { version, buildDate } = readVersion('../release.json');
+    return { version: version ?? readVersion('../package.json').version, buildDate };
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
     return readVersion('../package.json');
   }
+}
+
+export function acmVersionLabel({ version, buildDate }) {
+  return `acm(${buildDate ? `${version} ${buildDate}` : version})`;
 }
 
 const sourceOptions = {
@@ -85,7 +90,7 @@ export function launchBanner(program, argv, selection, quiet, ambient = process.
   if (ambient.ACM_BANNER !== '1' && !(streams.stdin.isTTY && streams.stdout.isTTY && streams.stderr.isTTY &&
       !mode)) return;
   const { names, dotenvPath, source } = selection;
-  const prefix = `▶ acm(${readAcmVersion()})`;
+  const prefix = `▶ ${acmVersionLabel(readAcmVersion())}`;
   const shownPath = dotenvPath && escapeControls(dotenvPath);
   const origin = source === 'cli' ? (shownPath ? `--env, .env ${shownPath}` : '--env') :
     source === 'dotenv' ? shownPath : 'ACM_ENVS';

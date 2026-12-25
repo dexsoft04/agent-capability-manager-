@@ -2,6 +2,7 @@
 """Build the offline ACM program archives from a reviewed core commit."""
 
 import argparse
+from datetime import datetime, timezone
 import gzip
 import hashlib
 import io
@@ -94,6 +95,9 @@ def build(revision, output):
     source = release_files(revision)
     program = {name: data for name, data in source.items() if PROGRAM_FILE.fullmatch(name)}
     version = json.loads(program["package.json"])["version"]
+    epoch = os.environ.get("SOURCE_DATE_EPOCH")
+    build_time = datetime.now(timezone.utc) if epoch is None else datetime.fromtimestamp(int(epoch), timezone.utc)
+    build_date = build_time.date().isoformat()
     executable, go_license = windows_launcher(source["packaging/prebuilt/acm_windows.go"])
     output.mkdir(parents=True, exist_ok=True)
     packages = []
@@ -103,7 +107,7 @@ def build(revision, output):
         ("win32", "acm-win10-x64", ["x64"]),
     ]:
         manifest = {
-            "revision": revision, "version": version, "platform": platform, "arches": arches,
+            "revision": revision, "version": version, "buildDate": build_date, "platform": platform, "arches": arches,
             "files": {file: hashlib.sha256(data).hexdigest() for file, data in sorted(program.items())},
         }
         files = {f"program/{file}": (data, 0o644) for file, data in program.items()}

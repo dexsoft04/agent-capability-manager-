@@ -164,7 +164,7 @@ void test('Orca accepts workspace-independent v2 envs and keeps native -p separa
     assert.notEqual(shared.view.digest, panel.view.digest)
     assert.equal(mappedPanel.view.digest, panel.view.digest)
     const cli = fileURLToPath(new URL('../bin/acm.mjs', import.meta.url))
-    const direct = spawnSync(process.execPath, [cli, 'preview', '--policy', tempSpec[0], '--device', tempSpec[1],
+    const direct = spawnSync(process.execPath, [cli, 'preview', '--json', '--policy', tempSpec[0], '--device', tempSpec[1],
       '--env', 'writing', '--engine', 'codex', '--workspace', work, '-p', 'independent'],
     { env, encoding: 'utf8', timeout: 6000 })
     assert.equal(direct.status, 0, direct.stderr || direct.stdout)

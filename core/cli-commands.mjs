@@ -72,6 +72,9 @@ function command(name, summary, usage, parameters, examples, {
 }
 
 export const commands = Object.freeze({
+  init: command('init', 'Create a common or named env configuration template.', ['[--env NAME] [--json]'],
+    [option('env', 'Create a named env template in profiles/NAME.toml.')], ['acm init', 'acm init --env demo'],
+    { readOnly: false }),
   help: command('help', 'Show general or command help.', ['[COMMAND] [--json]'],
     [positional('COMMAND', 'The command whose help should be displayed.', false)], ['acm help preview --json']),
   list: command('list', 'List env names and descriptions.', ['[--source LOCAL_DIR] [--origin ORIGIN] [--names | --json]'], [source,
@@ -84,10 +87,13 @@ export const commands = Object.freeze({
     { requiresConfig: 'required', aliases: [alias('describe')] }),
   check: command('check', 'Check portable dependencies and launch key approvals.', ['NAME [--locations FILE.toml] [--json]'],
     [name, locations], ['acm check demodev --json'], { requiresConfig: 'required', requiresKeyAuthorization: 'conditional' }),
-  preview: command('preview', 'Show how ACM resolves envs and report launch blockers.', ['[--env NAME[,NAME...]]... [--engine ENGINE | --entry PROGRAM] [--json] [-- NATIVE_ARGS...]'],
+  preview: command('preview', 'Show how ACM resolves envs and report launch blockers.', ['[--env NAME[,NAME...]]... [--skills] [--mcp] [--hooks] [--engine ENGINE | --entry PROGRAM] [--json] [-- NATIVE_ARGS...]'],
     [...context.map(item => item === env ? projectEnv : item), option('entry', 'Preview a verified native engine wrapper from PATH.'),
+      toggle('skills', 'Expand the Skill list grouped by origin.'), toggle('mcp', 'Expand the MCP list grouped by source.'),
+      toggle('hooks', 'Expand the Hook list grouped by source.'),
       parameter('NATIVE_ARGS', 'variadic', 'Annotate native modes and loading sources from arguments passed directly to the selected engine.')],
-    ['acm preview --json', 'acm preview --engine pi --env example-dev,example-game --json', 'acm preview --engine claude --json', 'acm preview --engine codex -- -p dev --add-dir /path/to/workspace'],
+    ['acm preview --env demo', 'acm preview --skills --mcp --hooks', 'acm preview --json',
+      'acm preview --engine pi --env example-dev,example-game --json', 'acm preview --engine claude --json', 'acm preview --engine codex -- -p dev --add-dir /path/to/workspace'],
     { requiresConfig: 'conditional', requiresKeyAuthorization: 'conditional',
       outputFields: [...envField, ...dotenvSelection.outputFields], planned: [], features: [dotenvSelection] }),
   registry: command('registry', 'List configured capability registries and env names.', ['[--policy FILE.toml] [--json]'],
@@ -149,8 +155,9 @@ export const commands = Object.freeze({
 export const root = {
   name: 'acm',
   summary: 'Agent Capability Manager. Browse envs, check launch plans, or start a native program.',
-  usage: ['acm --help [--json]', 'acm --version', 'acm COMMAND [OPTIONS]', 'acm [--quiet] [--env NAME[,NAME...]]... -- PROGRAM [ARGUMENTS...]'],
-  parameters: [helpOption, toggle('version', 'Show the ACM version.'), jsonOption, launchEnv, launchQuiet, positional('PROGRAM', 'Executable or shell after --.'),
+  usage: ['acm', 'acm --help [--advanced] [--json]', 'acm --version', 'acm COMMAND [OPTIONS]', 'acm [--quiet] [--env NAME[,NAME...]]... -- PROGRAM [ARGUMENTS...]'],
+  parameters: [helpOption, toggle('advanced', 'Show every command in the top-level text help.'),
+    toggle('version', 'Show the ACM version.'), jsonOption, launchEnv, launchQuiet, positional('PROGRAM', 'Executable or shell after --.'),
     parameter('ARGUMENTS', 'variadic', 'Original program arguments, including the program’s own --help and --json.'),
     ...[policy, device, workspace, project, role, expect, auth, native, limited].map(item => ({
       ...item, description: 'For a named agent only. ' + item.description,
@@ -163,6 +170,19 @@ export const root = {
   examples: ['acm --help --porcelain=v1', 'acm preview --help', 'acm -- sh', 'acm -- codex', 'acm -- pi', 'acm -- claude',
     'acm --env demodev -- git status --short', 'acm --env demodev -- codex -p native-dev'],
 };
+
+export const quickStart = [
+  'Agent Capability Manager',
+  '',
+  '  acm init            Create the common configuration template.',
+  '  acm                 See the current selection and local envs.',
+  '  acm -- PROGRAM      Launch a program, for example acm -- codex.',
+  '',
+  '  acm preview         Preview the current selection.',
+  '',
+  'Advanced',
+  '  acm --help --advanced',
+].join('\n');
 
 export const exitCodes = [
   { code: 0, kind: 'success', description: 'Help, the command, or an unblocked check completed.' },

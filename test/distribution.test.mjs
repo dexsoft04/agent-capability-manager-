@@ -79,7 +79,7 @@ test('one local directory installs on two devices without transferring authority
     assert.equal(fs.readFileSync(path.join(installed, 'skills/third-party/sample/gate.md'), 'utf8'), 'Example.\n');
     for (const name of ['agentic-config', 'skills/active']) assert.equal(fs.existsSync(path.join(installed, name)), false);
     for (const name of ['.codex', '.agents/skills']) assert.equal(fs.existsSync(path.join(d.home, name)), false);
-    assert.equal(d.run('preview', '--acm-profile', 'demo').assembly.instructions.file, 'sample.md');
+    assert.equal(d.run('preview', '--json', '--acm-profile', 'demo').assembly.instructions.file, 'sample.md');
     assert.equal(d.run('update', '--expect', sha256).status, 'unchanged');
     assert.doesNotMatch(fs.readFileSync(result.deviceFile, 'utf8'), /instructionApprovals|allowedWorkspaces|acmProfiles/);
   }

@@ -60,7 +60,7 @@ test('local assets, explicit skill, native Codex and stable links across updates
   fs.writeFileSync(installed.deviceFile, encodeToml({ ...device, allowedWorkspaces: [cwd], acmProfiles: { demo: [cwd] } }));
   const entry = run('link-skill', '--kind', 'third-party', '--id', 'manual-example').entry;
   for (const name of [undefined, 'demo']) {
-    const view = run('preview', '--device', installed.deviceFile, '--engine', 'codex', '--workspace', cwd,
+    const view = run('preview', '--json', '--device', installed.deviceFile, '--engine', 'codex', '--workspace', cwd,
       ...(name ? ['--acm-profile', name] : []));
     assert.deepEqual(view.issues, []);
     assert.equal(view.native.selection.skills[0].status, name ? 'native-skill-matched' : 'session-disabled');

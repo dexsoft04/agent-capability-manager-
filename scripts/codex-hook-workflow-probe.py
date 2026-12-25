@@ -159,7 +159,7 @@ def verify_acm(root, state, cwd, cmd, env, trace):
                       f'[engines.codex]\nexecutable={json.dumps(node)}\nnodeEntry={json.dumps(cmd[-1])}\n')
     prefix = [*FENCE, node, cli]
     local = ['--policy', str(config / 'config.toml'), '--device', str(device)]
-    view = json.loads(subprocess.check_output([*prefix, 'preview', *local, '--acm-profile', 'fixture', '--engine',
+    view = json.loads(subprocess.check_output([*prefix, 'preview', '--json', *local, '--acm-profile', 'fixture', '--engine',
                                               'codex', '-p', 'fixture-native'], cwd=cwd, env=env, text=True, timeout=8))
     assert view['native']['selection']['hooks']['status'] == 'native-trust-matched', view['issues']
     assert view['native']['selection']['rules']['status'] == 'native-file-matched'
@@ -208,11 +208,11 @@ def verify_acm(root, state, cwd, cmd, env, trace):
     source.write_text('---\nname: acm-unseen-skill\ndescription: ACM_THIRD_PARTY_MARKER\n---\nFixture.\n')
     (config / 'profiles/foo.toml').write_text('[skills]\nvisible=["acm-unseen-skill"]\n')
     (config / 'profiles/bar.toml').write_text('')
-    foo = subprocess.run([*prefix, 'preview', *local, '--acm-profile', 'foo', '--engine', 'codex'],
+    foo = subprocess.run([*prefix, 'preview', '--json', *local, '--acm-profile', 'foo', '--engine', 'codex'],
                          cwd=cwd, env=env, capture_output=True, text=True, timeout=8)
     assert foo.returncode == 2 and json.loads(foo.stdout)['native']['selection']['skills'][0]['nativeDiscovery'] == 'missing'
     for selection in ([], ['--acm-profile', 'bar']):
-        result = json.loads(subprocess.check_output([*prefix, 'preview', *local, *selection, '--engine', 'codex'],
+        result = json.loads(subprocess.check_output([*prefix, 'preview', '--json', *local, *selection, '--engine', 'codex'],
                                                     cwd=cwd, env=env, text=True, timeout=8))
         assert not result['assembly']['skills']
     for args in ([], ['-c', f'skills.config=[{{path={json.dumps(str(source))},enabled=true}}]']):
@@ -223,7 +223,7 @@ def verify_acm(root, state, cwd, cmd, env, trace):
     linked = json.loads(subprocess.check_output([*prefix, 'link-skill', '--device', str(device), '--kind', 'third-party',
                                                '--id', 'acm-unseen-skill'], cwd=cwd, env=env, text=True, timeout=8))
     assert linked['created'] and Path(linked['entry']).resolve() == install
-    selected = json.loads(subprocess.check_output([*prefix, 'preview', *local, '--acm-profile', 'foo', '--engine', 'codex'],
+    selected = json.loads(subprocess.check_output([*prefix, 'preview', '--json', *local, '--acm-profile', 'foo', '--engine', 'codex'],
                                                   cwd=cwd, env=env, text=True, timeout=8))
     assert selected['native']['selection']['skills'][0]['status'] == 'native-skill-matched'
     entry = Path(linked['entry']) / 'SKILL.md'

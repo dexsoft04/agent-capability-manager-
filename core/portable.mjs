@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { validateAssemblyLayer, mergeAssembly, mergeLaunchVariables } from './assembly.mjs';
 import { launchDeclarations, launchKeyHelper, launchVariableView, readLaunchDevice } from './program-launch.mjs';
-import { defaultDevicePath, defaultPolicyPath, isId, isLocalPath, parseUserToml, readUserConfig } from './config.mjs';
+import { configDescription, defaultDevicePath, defaultPolicyPath, isId, isLocalPath, parseUserToml, readUserConfig } from './config.mjs';
 import { pythonCommand } from './host.mjs';
 import { publishImport, replace, undoImport, withDeviceLock } from './portable-batch.mjs';
 import { bytesOf, capture, fail, fingerprint, maxBytes, maxFiles, physicalDirectory,
@@ -45,7 +45,7 @@ function browseSource(source) {
 }
 
 function commonLayer(files, forTransfer = true) {
-  const data = parseUserToml(bytesOf(files['']), 'Common config');
+  const { description, ...data } = parseUserToml(bytesOf(files['']), 'Common config');
   validateAssemblyLayer(data, 'Common config', true);
   fail(!forTransfer || !data.rules || path.posix.basename(data.rules.file) === 'AGENTS.md',
     'Common rules must reference a complete AGENTS.md file.', 'PORTABLE_CONFIG');
@@ -54,13 +54,13 @@ function commonLayer(files, forTransfer = true) {
 
 function profileLayer(files, name, forTransfer = true) {
   const { description, ...layer } = parseUserToml(bytesOf(files['']), 'Profile ' + name);
-  const validDescription = typeof description === 'string' && /^[ -~]{1,160}$/.test(description) && description.trim();
+  const validDescription = configDescription(description);
   fail(!forTransfer || description === undefined || validDescription,
     'Profile description must be a short line of printable text.', 'PORTABLE_CONFIG');
   validateAssemblyLayer(layer, name);
   const rule = layer.rules?.file && path.posix.basename(layer.rules.file);
   fail(!forTransfer || !rule || rule === `AGENTS.${name}.md`, `Env rules must reference the complete AGENTS.${name}.md file for transfer.`, 'PORTABLE_CONFIG');
-  return { layer, description: validDescription ? description.trim() : undefined };
+  return { layer, description: validDescription };
 }
 
 function entries(assembly) {

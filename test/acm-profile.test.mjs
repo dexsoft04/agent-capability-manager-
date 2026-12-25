@@ -44,38 +44,38 @@ test('TOML comment, arrays, location, duplicate keys and explicit legacy diagnos
   assert.throws(() => readUserConfig(duplicate, 'device'), { code: 'CONFIG_DUPLICATE', message: /第 3 行/ });
   const broken = put(path.join(f.root, 'broken.toml'), 'x=3\nitems=[x]\n');
   assert.throws(() => readUserConfig(broken, 'policy'), { code: 'CONFIG_TOML', message: /第 2 行/ });
-  error(f.invoke('preview', '--project', 'demogame', '--device', path.join(f.root, 'old.json')), 'CONFIG_MIGRATION');
+  error(f.invoke('preview', '--json', '--project', 'demogame', '--device', path.join(f.root, 'old.json')), 'CONFIG_MIGRATION');
   f.file('missing-key', 'version=1\nroles=["reviewer"]\n');
-  error(f.invoke('preview', '--acm-profile', 'missing-key'), 'ACM_PROFILE_SOURCE');
+  error(f.invoke('preview', '--json', '--acm-profile', 'missing-key'), 'ACM_PROFILE_SOURCE');
   f.file('bad-id', 'version=1\nid="other"\nproject="demogame"\n');
-  error(f.invoke('preview', '--acm-profile', 'bad-id'), 'ACM_PROFILE_SOURCE');
+  error(f.invoke('preview', '--json', '--acm-profile', 'bad-id'), 'ACM_PROFILE_SOURCE');
   // Unselected malformed files cannot affect the shared-only launch.
-  assert.equal(view(f.invoke('preview')).context.project, undefined);
+  assert.equal(view(f.invoke('preview', '--json')).context.project, undefined);
 });
 
 test('same-workspace ACM switching, TOML copy without automatic permission, independent Codex -p and rollback', linux, t => {
   const f = fixture(t);
-  const shared = view(f.invoke('preview'));
+  const shared = view(f.invoke('preview', '--json'));
   assert.equal(shared.native.skillConfig[0].origin, 'config.toml');
   assert.equal(shared.native.skillConfig[0].action, 'inherited');
-  const coding = view(f.invoke('preview', '--acm-profile', 'coding'));
-  const reading = view(f.invoke('preview', '--acm-profile', 'reading'));
+  const coding = view(f.invoke('preview', '--json', '--acm-profile', 'coding'));
+  const reading = view(f.invoke('preview', '--json', '--acm-profile', 'reading'));
   assert.equal(coding.context.acmProfile, 'coding');
   assert.deepEqual([reading.workspace, reading.context.project], [coding.workspace, undefined]);
   assert.equal(reading.native.skillConfig[0].origin, 'profiles/reading.toml');
   assert.equal(reading.native.skillConfig[0].action, 'session-disabled');
-  assert.equal(view(f.invoke('preview', '--acm-profile', 'coding')).digest, coding.digest);
-  error(f.invoke('preview', '--acm-profile', 'reading', '--project', 'demogame'), 'ACM_PROFILE');
-  error(f.invoke('preview', '--acm-profile', 'reading', '--role', 'developer'), 'INVALID');
-  error(f.invoke('preview', '--acm-profile', 'absent'), 'ACM_PROFILE_SOURCE');
-  error(f.invoke('preview', '--acm-profile', 'reading', '--workspace', f.demonotes), 'WORKSPACE_MISMATCH');
+  assert.equal(view(f.invoke('preview', '--json', '--acm-profile', 'coding')).digest, coding.digest);
+  error(f.invoke('preview', '--json', '--acm-profile', 'reading', '--project', 'demogame'), 'ACM_PROFILE');
+  error(f.invoke('preview', '--json', '--acm-profile', 'reading', '--role', 'developer'), 'INVALID');
+  error(f.invoke('preview', '--json', '--acm-profile', 'absent'), 'ACM_PROFILE_SOURCE');
+  error(f.invoke('preview', '--json', '--acm-profile', 'reading', '--workspace', f.demonotes), 'WORKSPACE_MISMATCH');
   fs.copyFileSync(path.join(f.root, 'profiles/reading.toml'), path.join(f.root, 'profiles/copied.toml'));
-  assert.equal(view(f.invoke('preview', '--acm-profile', 'copied')).native.skillConfig[0].action, 'session-disabled');
+  assert.equal(view(f.invoke('preview', '--json', '--acm-profile', 'copied')).native.skillConfig[0].action, 'session-disabled');
   f.device.acmProfiles = { copied: [f.demonotes] };
   fs.writeFileSync(f.deviceFile, encodeToml(f.device));
-  error(f.invoke('preview', '--acm-profile', 'copied'), 'ACM_PROFILE_WORKSPACE');
+  error(f.invoke('preview', '--json', '--acm-profile', 'copied'), 'ACM_PROFILE_WORKSPACE');
   put(path.join(f.codex, 'independent.config.toml'), 'model_reasoning_effort="low"\n');
-  const integrated = view(f.invoke('preview', '--acm-profile', 'reading', '-p', 'independent'));
+  const integrated = view(f.invoke('preview', '--json', '--acm-profile', 'reading', '-p', 'independent'));
   assert.equal(integrated.native.engineOption.profile, 'independent');
   assert.notEqual(integrated.digest, reading.digest);
   const a = view(f.invoke('apply', '--acm-profile', 'coding', '--expect', coding.digest));
@@ -96,23 +96,23 @@ test('native TOML path layering deduplicates canonical sources and does not rela
   const f = fixture(t), original = path.join(f.src, 'fixture-repo-review', 'SKILL.md');
   // The same source by absolute path and ACM root-relative path is one entry across layers.
   f.file('reading', `[[skills.config]]\npath=${JSON.stringify(original)}\nenabled=false\n`);
-  assert.equal(view(f.invoke('preview', '--acm-profile', 'reading')).native.skillConfig.length, 1);
+  assert.equal(view(f.invoke('preview', '--json', '--acm-profile', 'reading')).native.skillConfig.length, 1);
   f.policy.skills.config.push({ path: original, enabled: false });
   fs.writeFileSync(f.configFile, encodeToml(f.policy));
-  error(f.invoke('preview'), 'SKILL_CONFIG_DUPLICATE');
+  error(f.invoke('preview', '--json'), 'SKILL_CONFIG_DUPLICATE');
   f.policy.skills.config.pop();
   fs.writeFileSync(f.configFile, encodeToml(f.policy));
   const body = fs.readFileSync(original, 'utf8');
   fs.writeFileSync(original, body.replace('---\nname:', '---\nuser-invocable: false\nname:'));
-  assert.equal(view(f.invoke('preview')).native.skillConfig[0].claudeCode['user-invocable'], false);
+  assert.equal(view(f.invoke('preview', '--json')).native.skillConfig[0].claudeCode['user-invocable'], false);
   fs.writeFileSync(original, body.replace('---\nname:', '---\ndisable-model-invocation: true\nname:'));
-  assert.match(JSON.parse(f.invoke('preview').stdout).issues.join(), /限制缺失/);
+  assert.match(JSON.parse(f.invoke('preview', '--json').stdout).issues.join(), /限制缺失/);
   const sidecar = put(path.join(f.src, 'fixture-repo-review', 'agents/openai.yaml'), 'policy:\n  allow_implicit_invocation: false\n');
-  assert.equal(view(f.invoke('preview')).native.skillConfig[0].codex.allowImplicitInvocation, false);
+  assert.equal(view(f.invoke('preview', '--json')).native.skillConfig[0].codex.allowImplicitInvocation, false);
   fs.writeFileSync(sidecar, 'policy:\n  allow_implicit_invocation: true\n');
-  assert.match(JSON.parse(f.invoke('preview').stdout).issues.join(), /不一致/);
+  assert.match(JSON.parse(f.invoke('preview', '--json').stdout).issues.join(), /不一致/);
   fs.appendFileSync(path.join(f.codex, 'config.toml'), `\n[[skills.config]]\npath=${JSON.stringify(original)}\nenabled=false\n`);
-  assert.match(JSON.parse(f.invoke('preview').stdout).issues.join(), /不会重新启用/);
+  assert.match(JSON.parse(f.invoke('preview', '--json').stdout).issues.join(), /不会重新启用/);
 });
 
 test('relative skills.config is anchored at the shared config, not cwd or profiles/', linux, t => {
@@ -122,12 +122,12 @@ test('relative skills.config is anchored at the shared config, not cwd or profil
   f.policy.skills.config = [{ path: 'local-assets/copy-fixture/SKILL.md', enabled: true }];
   fs.writeFileSync(f.configFile, encodeToml(f.policy));
   f.file('reading', '[[skills.config]]\npath="local-assets/copy-fixture/SKILL.md"\nenabled=false\n');
-  const plan = view(f.invoke('preview', '--acm-profile', 'reading'));
+  const plan = view(f.invoke('preview', '--json', '--acm-profile', 'reading'));
   assert.deepEqual(plan.native.skillConfig.map(({ id, origin, enabled }) => [id, origin, enabled]), [['copy-fixture', 'profiles/reading.toml', false]]);
   fs.symlinkSync(f.src, path.join(f.root, 'redirect'), 'dir');
   f.policy.skills.config = [{ path: 'redirect/fixture-repo-review/SKILL.md', enabled: true }];
   fs.writeFileSync(f.configFile, encodeToml(f.policy));
-  error(f.invoke('preview'), 'SKILL_CONFIG');
+  error(f.invoke('preview', '--json'), 'SKILL_CONFIG');
 });
 
 test('stable-key layer replaces only named values and keeps shared siblings', () => {

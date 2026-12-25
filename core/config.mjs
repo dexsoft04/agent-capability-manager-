@@ -59,6 +59,8 @@ const portablePart = /^[a-zA-Z0-9._-]{1,96}$/;
 const reserved = /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i;
 const identifier = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const isId = (id) => typeof id === 'string' && id.length <= 64 && identifier.test(id) && !reserved.test(id);
+export const configDescription = value =>
+  typeof value === 'string' && /^[ -~]{1,160}$/.test(value) ? value.trim() || undefined : undefined;
 export const isRelative = (p) => typeof p === 'string' && p.length <= 220 && p.split('/').every((s) =>
   portablePart.test(s) && s !== '.' && s !== '..' && !s.endsWith('.') && !reserved.test(s));
 export const pathFor = (platform) => platform === 'win32' ? path.win32 : path.posix;
@@ -502,9 +504,12 @@ export function loadPolicy(file, { profile, profiles: requested, allProfiles = f
     ? { version: 2 }
     : readUserConfig(file, 'policy');
   requireThat(!own(input, 'acmProfiles'), '共享 TOML 不再内联 acmProfiles；请使用同目录 profiles/<id>.toml', 'ACM_PROFILE_SOURCE');
-  const raw = validatePolicy(input);
+  // Descriptions are display metadata and do not enter plans or digests.
+  const { description, ...common } = input;
+  const raw = validatePolicy(input.version === 2 ? common : input);
+  const commonDescription = configDescription(description);
   const selected = requested?.length ? [...new Set(requested)] : profile === undefined ? [] : [profile];
-  if (!selected.length && !allProfiles) return { policy: raw, profileFiles: [] };
+  if (!selected.length && !allProfiles) return { policy: raw, profileFiles: [], commonDescription };
   requireThat(selected.every(isId), '指定的 ACM env 名称无效', 'ACM_PROFILE_SOURCE');
   const missing = name => `ACM env does not exist: ${name}.`;
   const folder = path.join(path.dirname(file), 'profiles');
@@ -512,7 +517,7 @@ export function loadPolicy(file, { profile, profiles: requested, allProfiles = f
   try { directory = fs.lstatSync(folder); } catch (error) { if (error.code !== 'ENOENT') throw error; }
   if (!directory) {
     requireThat(!selected.length, missing(selected[0]), 'ACM_PROFILE_SOURCE');
-    return { policy: raw, profileFiles: [] };
+    return { policy: raw, profileFiles: [], commonDescription };
   }
   requireThat(directory.isDirectory(), 'profiles/ 必须是实体目录', 'ACM_PROFILE_SOURCE');
   for (const name of selected) {
@@ -536,9 +541,8 @@ export function loadPolicy(file, { profile, profiles: requested, allProfiles = f
       const { description, ...layer } = row;
       validatePolicy({ ...raw, acmProfiles: { [id]: layer } });
       // Display metadata is kept outside the policy used for plans and runtime checks.
-      if (typeof description === 'string' && description.length <= 160 && !/[^ -~]/.test(description) && description.trim()) {
-        profileDescriptions[id] = description.trim();
-      }
+      const label = configDescription(description);
+      if (label) profileDescriptions[id] = label;
       return [id, layer];
     }
     checkScopedProfile(row, raw);
@@ -568,7 +572,7 @@ export function loadPolicy(file, { profile, profiles: requested, allProfiles = f
   }));
   requireThat(raw.version === 2 || (requested?.length ?? selected.length) <= 1,
     'Legacy audit policies accept one ACM env per invocation.', 'ACM_PROFILE_SOURCE');
-  return { policy: validatePolicy({ ...raw, acmProfiles: profiles }), profileFiles, profileErrors, profileDescriptions };
+  return { policy: validatePolicy({ ...raw, acmProfiles: profiles }), profileFiles, profileErrors, commonDescription, profileDescriptions };
 }
 
 const userParser = fileURLToPath(new URL('./acm-toml.py', import.meta.url));

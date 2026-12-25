@@ -80,13 +80,13 @@ function fixture(t) {
 test('assembly v2 merges IDs and uses one controlled native invocation without copying AGENTS or engine settings', unix, t => {
   const f = fixture(t);
   f.put('home/.agents/acm/profiles/bad.toml', 'broken = true');
-  const selected = ok(f.invoke('preview', '--acm-profile', 'sample'));
+  const selected = ok(f.invoke('preview', '--json', '--acm-profile', 'sample'));
   assert.deepEqual(selected.assembly.skills, [{ id: 'alpha', mode: 'visible', origin: 'unknown' },
     { id: 'beta', mode: 'disabled', origin: 'unknown' }]);
   assert.equal(selected.assembly.hooks.require_native, true);
   assert.equal(selected.executionAllowed, false);
   const v2 = ['--acm-profile', 'sample', '--engine', 'codex', '--', '-p', 'dev'];
-  const view = ok(f.invoke('preview', ...v2));
+  const view = ok(f.invoke('preview', '--json', ...v2));
   assert.equal(view.native.status, 'candidate');
   assert.equal(view.launchBlocked, undefined);
   assert.equal(view.native.selection.rules.status, 'native-file-matched');
@@ -105,7 +105,7 @@ test('assembly v2 merges IDs and uses one controlled native invocation without c
   f.put('home/.agents/acm/profiles/sample.toml', encodeToml(withoutWorkflow));
   const nativeProject = 'model = "project-native-model"\n[features]\nplugins = true\n';
   const projectConfig = f.put('work/.codex/config.toml', nativeProject);
-  const supported = ok(f.invoke('preview', ...v2));
+  const supported = ok(f.invoke('preview', '--json', ...v2));
   assert.ok(supported.pollution.some(row => row.path === projectConfig && row.blocked === false &&
     row.reason === '项目含原生 Codex 配置'));
   assert.deepEqual(supported.issues, []);
@@ -121,7 +121,7 @@ test('assembly v2 merges IDs and uses one controlled native invocation without c
   assert.deepEqual(fs.readdirSync(f.abs(sessionRoot)), []);
   f.put('home/.agents/skills/beta/SKILL.md', '---\nname: beta\ndescription: Updated.\n---\nNew content.\n');
   denied(f.invoke('--profile', 'sample', '--expect', supported.digest, '--', 'codex', ...raw), /PREVIEW_DRIFT/);
-  assert.notEqual(ok(f.invoke('preview', ...v2)).digest, supported.digest);
+  assert.notEqual(ok(f.invoke('preview', '--json', ...v2)).digest, supported.digest);
 });
 
 test('a verified prefixed entry checks the wrapper’s Codex home and preserves native arguments', unix, t => {
@@ -231,12 +231,12 @@ test('the shared loader ignores sibling profiles and a named layer needs no nati
   const withoutEngine = resolveSelection(policy, undefined, { acmProfile: 'renamed' });
   const otherEngine = resolveSelection(policy, undefined, { acmProfile: 'renamed', engine: 'pi' });
   assert.deepEqual(otherEngine.assembly, withoutEngine.assembly);
-  assert.deepEqual(ok(f.invoke('preview', '--acm-profile', 'renamed')).assembly, { ...withoutEngine.assembly,
+  assert.deepEqual(ok(f.invoke('preview', '--json', '--acm-profile', 'renamed')).assembly, { ...withoutEngine.assembly,
     skills: withoutEngine.assembly.skills.map(row => ({ ...row, origin: 'unknown' })) });
   f.device.acmProfiles.renamed = [f.work];
   f.saveDevice();
   if (process.platform === 'linux') {
-    const preview = ok(f.invoke('preview', '--env', 'renamed', '--engine', 'pi'));
+    const preview = ok(f.invoke('preview', '--json', '--env', 'renamed', '--engine', 'pi'));
     assert.equal(preview.env, 'renamed');
     assert.equal(preview.instructions.status, 'session-append');
     assert.equal(preview.nativeHookDiscovery, 'preserved');
@@ -248,7 +248,7 @@ test('v2 diff compares saved TOML selections independently of generated files', 
   const f = fixture(t);
   const engine = ['--engine', 'codex'];
   const named = [...engine, '--acm-profile', 'sample'];
-  const desired = ok(f.invoke('preview', ...named));
+  const desired = ok(f.invoke('preview', '--json', ...named));
   const initial = ok(f.invoke('diff', ...named)).assembly;
   assert.deepEqual(initial.mcp, [{ id: 'fixture-server', from: null, to: 'enabled' }]);
   assert.deepEqual(initial.requireNativeHooks, { from: false, to: true });
@@ -278,7 +278,7 @@ test('missing, colliding, untrusted and unsupported required selections fail clo
   fs.copyFileSync(profile, f.abs('home/.agents/acm/profiles/copy.toml'));
   assert.equal(ok(f.invoke('--env', 'copy', '--', 'codex')).cwd, f.work);
   f.put('home/.agents/acm/profiles/collision.toml', '[skills]\nvisible=["alpha"]\nexplicit=["alpha"]\n');
-  denied(f.invoke('preview', '--acm-profile', 'collision'), /ASSEMBLY_CONFLICT/);
+  denied(f.invoke('preview', '--json', '--acm-profile', 'collision'), /ASSEMBLY_CONFLICT/);
   const file = f.abs('library/notes/sample.md');
   fs.renameSync(file, file + '.old');
   denied(launch(), /独立|instructions\.file/);
@@ -287,13 +287,13 @@ test('missing, colliding, untrusted and unsupported required selections fail clo
   denied(launch(), /内容批准/);
   f.put('library/notes/sample.md', f.instruction);
   f.put('native/dev.config.toml', 'developer_instructions="Conflicting native text"\n');
-  const native = ok(f.invoke('preview', '--acm-profile', 'sample', '--engine', 'codex', '--', '-p', 'dev'));
+  const native = ok(f.invoke('preview', '--json', '--acm-profile', 'sample', '--engine', 'codex', '--', '-p', 'dev'));
   assert.deepEqual(native.nativeArguments.sources, [{ option: '-p', kind: 'profile', value: 'dev' }]);
   assert.equal(native.native.selection.instructions.status, 'session-instructions');
   assert.deepEqual(ok(launch('-p', 'dev')).argv.slice(-2), ['-p', 'dev']);
   denied(f.invoke('run', '--engine', 'codex', '--env', 'sample', '-p', 'dev'), /developer_instructions.*冲突/);
   f.put('native/dev.config.toml', encodeToml({ developer_instructions: f.instruction }));
-  const matching = ok(f.invoke('preview', '--acm-profile', 'sample', '--engine', 'codex', '-p', 'dev'));
+  const matching = ok(f.invoke('preview', '--json', '--acm-profile', 'sample', '--engine', 'codex', '-p', 'dev'));
   assert.equal(matching.native.selection.instructions.status, 'native-instructions-matched');
   assert.deepEqual(ok(launch('-p', 'dev')).argv.slice(-2), ['-p', 'dev']);
   const projectSkill = f.put('work/.agents/skills/alpha/SKILL.md', '---\nname: alpha\ndescription: Duplicate.\n---\n');
@@ -312,7 +312,7 @@ test('missing, colliding, untrusted and unsupported required selections fail clo
   denied(launch(), /当前定义的信任/);
 
   if (process.platform === 'linux') {
-    const preview = ok(f.invoke('preview', '--env', 'sample', '--engine', 'pi'));
+    const preview = ok(f.invoke('preview', '--json', '--env', 'sample', '--engine', 'pi'));
     assert.equal(preview.nativeHookDiscovery, 'preserved');
     assert.deepEqual(preview.issues, []);
     assert.deepEqual(preview.unsupported.mcp, [{ id: 'fixture-server', mode: 'enabled' }]);
@@ -326,7 +326,7 @@ test('an exact native pointer to a portable environment rule is still not sessio
   fs.symlinkSync(candidate, f.abs('native/AGENTS.md'));
   f.put('home/.agents/acm/config.toml', 'version = 2\n');
   f.put('home/.agents/acm/profiles/sample.toml', '[rules]\nfile = "AGENTS.sample.md"\n');
-  assert.equal(ok(f.invoke('preview', '--acm-profile', 'sample', '--engine', 'codex')).native.selection.rules.status, 'native-file-matched');
+  assert.equal(ok(f.invoke('preview', '--json', '--acm-profile', 'sample', '--engine', 'codex')).native.selection.rules.status, 'native-file-matched');
   denied(f.invoke('--profile', 'sample', '--', 'codex'), /SESSION_PROJECTION_UNVERIFIED/);
 });
 
@@ -345,7 +345,7 @@ test('a verified Git linked checkout preserves assembly sources and rejects conf
   fs.mkdirSync(primary);
   git(primary, 'init', '-q');
   git(primary, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-q', '--allow-empty', '-m', 'Fixture');
-  const preview = () => f.invoke('preview', '--env', 'sample', '--engine', 'codex');
+  const preview = () => f.invoke('preview', '--json', '--env', 'sample', '--engine', 'codex');
   git(f.work, 'init', '-q');
   assert.equal(ok(preview()).native.selection.mcp[0].status, 'native-configured');
   fs.rmSync(path.join(f.work, '.git'), { recursive: true });
@@ -429,10 +429,10 @@ test('default ACM HOME can link only to its pinned root and CLI install/remove i
   const logical = f.abs('home/.agents/acm'), truth = f.abs('library/acm');
   fs.renameSync(logical, truth);
   fs.symlinkSync(truth, logical);
-  denied(f.invoke('preview'), /policyRoot/);
+  denied(f.invoke('preview', '--json'), /policyRoot/);
   f.device.policyRoot = truth;
   f.saveDevice();
-  assert.ok(ok(f.invoke('preview')).assembly.skills.length);
+  assert.ok(ok(f.invoke('preview', '--json')).assembly.skills.length);
   assert.equal(ok(f.invoke('--profile', 'sample', '--', 'codex')).cwd, f.work);
   const { workflows, ...withoutWorkflow } = f.profile;
   f.put('library/acm/config.toml', encodeToml({ ...f.policy, skills: { visible: ['beta'] } }));
@@ -441,11 +441,11 @@ test('default ACM HOME can link only to its pinned root and CLI install/remove i
   const actual = f.abs('library/acm/profiles/sample.toml');
   fs.renameSync(actual, actual + '.bak');
   fs.symlinkSync(actual + '.bak', actual);
-  denied(f.invoke('preview', '--acm-profile', 'sample'), /ACM_PROFILE_SOURCE/);
+  denied(f.invoke('preview', '--json', '--acm-profile', 'sample'), /ACM_PROFILE_SOURCE/);
   fs.unlinkSync(logical);
   fs.symlinkSync(f.work, logical);
-  assert.deepEqual(ok(f.invoke('preview')).assembly.skills, []);
-  denied(f.invoke('preview', '--env', 'sample'), /policyRoot/);
+  assert.deepEqual(ok(f.invoke('preview', '--json')).assembly.skills, []);
+  denied(f.invoke('preview', '--json', '--env', 'sample'), /policyRoot/);
   const xc = f.put('library/personal/example/SKILL.md', 'Fixture');
   const tc = f.put('library/third-party/another/SKILL.md', 'Fixture');
   f.device.roots['skills-personal'] = path.dirname(path.dirname(xc));
@@ -476,7 +476,7 @@ test('verified direct Linux Skill aliases retain their standard discovery placem
   fs.renameSync(f.abs('home/.agents/skills/beta'), f.abs('library/unused-beta'));
   fs.symlinkSync(path.dirname(canonical), logical);
   fs.symlinkSync(path.dirname(unmanaged), f.abs('home/.agents/skills/beta'));
-  const selection = () => ok(f.invoke('preview', '--engine', 'codex')).native.selection.skills;
+  const selection = () => ok(f.invoke('preview', '--json', '--engine', 'codex')).native.selection.skills;
   assert.deepEqual(selection().map(({ placement }) => placement), ['standard-user', 'standard-user']);
 
   // A link through a second alias may reach the same file but is not a direct standard entry.
@@ -489,7 +489,7 @@ test('verified direct Linux Skill aliases retain their standard discovery placem
   fs.unlinkSync(logical);
   const other = f.put('library/elsewhere/alpha/SKILL.md', fs.readFileSync(canonical));
   fs.symlinkSync(path.dirname(other), logical);
-  const mismatch = f.invoke('preview', '--engine', 'codex');
+  const mismatch = f.invoke('preview', '--json', '--engine', 'codex');
   assert.equal(mismatch.status, 2);
   assert.ok(JSON.parse(mismatch.stdout).issues.some(issue => issue.includes('可信技能库原件不一致')));
 });
@@ -504,15 +504,15 @@ test('third-party installation and profile selection do not widen native discove
   f.saveDevice();
   f.put('home/.agents/acm/config.toml', 'version = 2\n');
   f.put('home/.agents/acm/profiles/bar.toml', '');
-  const before = ok(f.invoke('preview'));
+  const before = ok(f.invoke('preview', '--json'));
   const target = ok(f.invoke('asset-path', '--kind', 'third-party', '--id', 'unseen'));
   assert.equal(target.exists, false);
   f.put('library/third-party/unseen/SKILL.md', '---\nname: unseen\ndescription: Fixture.\n---\nUnseen.\n');
   assert.equal(ok(f.invoke('asset-path', '--kind', 'third-party', '--id', 'unseen')).exists, true);
-  assert.deepEqual(ok(f.invoke('preview')), before);
+  assert.deepEqual(ok(f.invoke('preview', '--json')), before);
   f.put('home/.agents/acm/profiles/foo.toml', '[skills]\nvisible=["unseen"]\n');
-  assert.deepEqual(ok(f.invoke('preview', '--acm-profile', 'foo')).assembly.skills, [{ id: 'unseen', mode: 'visible', origin: 'unknown' }]);
-  const live = f.invoke('preview', '--acm-profile', 'foo', '--engine', 'codex');
+  assert.deepEqual(ok(f.invoke('preview', '--json', '--acm-profile', 'foo')).assembly.skills, [{ id: 'unseen', mode: 'visible', origin: 'unknown' }]);
+  const live = f.invoke('preview', '--json', '--acm-profile', 'foo', '--engine', 'codex');
   assert.equal(live.status, 2);
   assert.deepEqual(JSON.parse(live.stdout).native.selection.skills[0],
     { id: 'unseen', mode: 'visible', origin: 'third-party', status: 'blocked', asset: 'third-party', nativeDiscovery: 'missing' });
@@ -540,7 +540,7 @@ test('common capabilities carry through an empty profile, with per-ID and whole-
   f.put('override/profiles/notes.toml', '[rules]\nfile="notes/AGENTS.md"\n[hooks]\ndisabled=["optional_gate"]\n' +
     '[subagents]\ndisabled=["executor","verifier"]\n[workflows]\ndisabled=["example-flow"]\n');
   f.env.ACM_CONFIG_DIR = f.abs('override');
-  const read = name => ok(f.invoke('preview', ...(name ? ['--acm-profile', name] : []))).assembly;
+  const read = name => ok(f.invoke('preview', '--json', ...(name ? ['--acm-profile', name] : []))).assembly;
   const base = read();
   assert.deepEqual(read('ordinary'), base);
   assert.deepEqual(read('only-beta').skills, [{ id: 'alpha', mode: 'visible', origin: 'unknown' },
@@ -552,7 +552,7 @@ test('common capabilities carry through an empty profile, with per-ID and whole-
   assert.deepEqual(notes.workflows, [{ id: 'example-flow', mode: 'disabled' }]);
   assert.deepEqual(read(), base);
   const explicitPath = f.put('other/config.toml', 'version = 2\n');
-  assert.deepEqual(ok(f.invoke('preview', '--policy', explicitPath)).assembly.skills, []);
+  assert.deepEqual(ok(f.invoke('preview', '--json', '--policy', explicitPath)).assembly.skills, []);
   const outsideDevice = f.put('device-override.toml', encodeToml({ ...f.device, allowedWorkspaces: [] }));
   f.env.ACM_DEVICE_FILE = outsideDevice;
   assert.deepEqual(ok(f.invoke('--policy', explicitPath, '--', 'codex')).argv, []);
@@ -562,7 +562,7 @@ test('common capabilities carry through an empty profile, with per-ID and whole-
 
 test('effective user override is reused by source identity without switching project rules', unix, t => {
   const f = fixture(t);
-  const profile = () => f.invoke('preview', '--engine', 'codex', '--acm-profile', 'sample');
+  const profile = () => f.invoke('preview', '--json', '--engine', 'codex', '--acm-profile', 'sample');
   assert.equal(ok(profile()).native.selection.rules.nativeEntry, 'AGENTS.md');
   const override = f.put('library/rules/dev/AGENTS.override.md', 'Selected user override.\n');
   fs.symlinkSync(override, f.abs('native/AGENTS.override.md'));
@@ -608,7 +608,7 @@ test('session sources preserve native approval, required tools and registered Ho
   f.put('library/hooks/hooks.json', JSON.stringify({ hooks: { SessionStart: [{ hooks: [
     { type: 'command', command: `/usr/bin/python3 -I ${optional}` },
   ] }] } }));
-  const view = ok(f.invoke('preview', '--acm-profile', 'sample', '--engine', 'codex'));
+  const view = ok(f.invoke('preview', '--json', '--acm-profile', 'sample', '--engine', 'codex'));
   assert.equal(view.native.selection.hooks.selection[0].status, 'session-omitted');
   assert.equal(view.native.selection.subagents[0].status, 'session-omitted');
   assert.deepEqual(ok(f.invoke('--profile', 'sample', '--', 'codex')).argv, ['--no-daemon']);
@@ -667,7 +667,7 @@ test('installed direct role links retain their identity and reject other destina
   const source = f.put('library/agents/fixture.toml', fs.readFileSync(role));
   f.device.roots.subagents = path.dirname(source);
   f.saveDevice();
-  const args = ['preview', '--engine', 'codex', '--acm-profile', 'sample'];
+  const args = ['preview', '--json', '--engine', 'codex', '--acm-profile', 'sample'];
   assert.equal(f.invoke(...args).status, 2);
   fs.unlinkSync(role);
   fs.symlinkSync(source, role);
@@ -679,7 +679,7 @@ test('installed direct role links retain their identity and reject other destina
 
 test('project-native roles stay native and cannot be overwritten by ACM', { skip: process.platform !== "linux" }, t => {
   const f = fixture(t);
-  const args = ['preview', '--engine', 'codex', '--env', 'sample'];
+  const args = ['preview', '--json', '--engine', 'codex', '--env', 'sample'];
   const other = f.put('work/.codex/agents/other.toml', 'name="unselected-role"\n');
   fs.chmodSync(other, 0o664);
   assert.equal(ok(f.invoke(...args)).native.selection.subagents[0].status, 'native-definition-matched');

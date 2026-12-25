@@ -103,7 +103,7 @@ test('the native Linux entries preserve cwd and argv and report unmapped selecti
     const namedPreview = invoke('preview', '--engine', engine, '--env', 'custom', '--json');
     assert.equal(namedPreview.status, 0, namedPreview.stderr);
     assert.deepEqual(JSON.parse(namedPreview.stdout).mcp.map(({ id }) => id), ['selected-mcp']);
-    const hookPreview = invoke('preview', '--engine', engine, '--env', 'native-hook');
+    const hookPreview = invoke('preview', '--json', '--engine', engine, '--env', 'native-hook');
     assert.equal(hookPreview.status, 0, hookPreview.stderr || hookPreview.stdout);
     const nativeHookView = JSON.parse(hookPreview.stdout);
     assert.equal(nativeHookView.nativeHookDiscovery, 'preserved');
@@ -131,7 +131,7 @@ test('the native Linux entries preserve cwd and argv and report unmapped selecti
     assert.equal(retained.status, 0, retained.stderr);
     assert.deepEqual(JSON.parse(retained.stdout), [cwd, home, positional]);
     assert.equal(invoke('--env', 'native-hook', '--', engine, '--version').status, 0);
-    const preview = invoke('preview', '--engine', engine, '--env', 'required');
+    const preview = invoke('preview', '--json', '--engine', engine, '--env', 'required');
     assert.equal(preview.status, 2);
     const required = JSON.parse(preview.stdout);
     assert.deepEqual(required.mcp.map(({ id, required }) => [id, required]), [['selected-mcp', true]]);
@@ -152,13 +152,13 @@ test('the native Linux entries preserve cwd and argv and report unmapped selecti
     assert.equal(fs.existsSync(argv[flagIndex+1]), false);
     const projectMcp = put(engine === 'pi' ? 'unregistered/.pi/mcp.json' : 'unregistered/.mcp.json',
       '{"mcpServers":{"fixture_service":{"command":"independent-fixture"}}}');
-    const conflict = invoke('preview', '--engine', engine, '--env', 'projected');
+    const conflict = invoke('preview', '--json', '--engine', engine, '--env', 'projected');
     assert.equal(conflict.status, 0);
     assert.deepEqual(JSON.parse(conflict.stdout).mcp[0].nativeScopes, ['project']);
     fs.unlinkSync(projectMcp);
     if (engine === 'claude') {
       fs.symlinkSync(guide, path.join(cwd, 'CLAUDE.md'));
-      const matchingGuide = invoke('preview', '--engine', engine, '--env', 'guide');
+      const matchingGuide = invoke('preview', '--json', '--engine', engine, '--env', 'guide');
       assert.equal(matchingGuide.status, 0, matchingGuide.stderr);
       assert.equal(JSON.parse(matchingGuide.stdout).rules.status, 'native-candidate');
       const reusedGuide = invoke('--env', 'guide', '--', engine, ...args);
@@ -179,7 +179,7 @@ test('the native Linux entries preserve cwd and argv and report unmapped selecti
       const unreadableState = put('home/.claude.json', 'Not a valid state file.');
       const unset = { ...env };
       delete unset.ENABLE_CLAUDEAI_MCP_SERVERS;
-      const unverified = spawnSync(process.execPath, [cli, 'preview', '--engine', engine, '--env', 'projected'],
+      const unverified = spawnSync(process.execPath, [cli, 'preview', '--json', '--engine', engine, '--env', 'projected'],
         { cwd, env: unset, encoding: 'utf8' });
       assert.equal(unverified.status, 0);
       assert.match(JSON.parse(unverified.stdout).mcp[0].reason, /native Claude connector catalog/);
@@ -197,7 +197,7 @@ test('the native Linux entries preserve cwd and argv and report unmapped selecti
     assert.deepEqual(JSON.parse(inPlace.stdout), [cwd, home, args]);
     fs.appendFileSync(binding, `\n[hooks.audit]\n${hookTarget}\nsha256="${createHash('sha256').update(fs.readFileSync(hook)).digest('hex')}"\n`);
     put('acm/profiles/native-hook.toml', '[hooks]\nrequire_native=true\nenabled=["audit"]\n');
-    const verifiedHook = invoke('preview', '--engine', engine, '--env', 'native-hook');
+    const verifiedHook = invoke('preview', '--json', '--engine', engine, '--env', 'native-hook');
     assert.equal(verifiedHook.status, 0, verifiedHook.stderr || verifiedHook.stdout);
     assert.equal(JSON.parse(verifiedHook.stdout).hooks[0].status, 'native-hook-matched');
     assert.equal(invoke('--env', 'native-hook', '--', engine, ...args).status, 0);
@@ -209,7 +209,7 @@ test('the native Linux entries preserve cwd and argv and report unmapped selecti
     const native = engine === 'pi'
       ? ['--mode', 'rpc', '--extension', 'orca-background-work.ts', '--future-pi-flag=kept']
       : ['--print', '--settings=another-native-source', '--future-claude-flag=kept'];
-    const sourcePreview = invoke('preview', '--engine', engine, '--env', 'native-hook', '--', ...native);
+    const sourcePreview = invoke('preview', '--json', '--engine', engine, '--env', 'native-hook', '--', ...native);
     assert.equal(sourcePreview.status, 0, sourcePreview.stderr);
     const annotated = JSON.parse(sourcePreview.stdout).nativeArguments;
     assert.equal(annotated.mode, engine === 'pi' ? 'rpc' : 'print');

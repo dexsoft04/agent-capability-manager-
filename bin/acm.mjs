@@ -14,20 +14,22 @@ import { hasAssemblyRequests, mergeAssemblyLayers, selectedEnvLayers } from '../
 import { applyLaunchKeys, launchDeclarations, launchKeyHelper, launchVariableView, managedLaunchVariables,
   overlayLaunchVariables, readLaunchDevice, readLaunchPolicy, runProgram } from '../core/program-launch.mjs';
 import { helpRequest, normalizeOutputArgs, printHelp } from '../core/cli-help.mjs';
-import { commands, exitCodes, root } from '../core/cli-commands.mjs';
+import { commands, exitCodes, quickStart, root } from '../core/cli-commands.mjs';
+import { initConfiguration, printCurrentSelection } from '../core/cli-start.mjs';
+import { printPreview } from '../core/cli-preview.mjs';
 import { launchPathRedactor, projectLaunchSelection } from '../core/project-env.mjs';
-import { describeNativeArgs, launchBanner, readAcmVersion } from '../core/launch-output.mjs';
+import { acmVersionLabel, describeNativeArgs, launchBanner, readAcmVersion } from '../core/launch-output.mjs';
 import { engineEntry } from '../core/engine-entry.mjs';
 import { skillOrigins } from '../core/assembly-size.mjs';
 
 const contextFlags = ['policy', 'device', 'project', 'env', 'engine', 'workspace', 'role', 'json'];
-const flags = Object.freeze({ registry: ['policy', 'json'], resolve: [...contextFlags, 'simulate', 'alias'],
-  doctor: contextFlags, preview: [...contextFlags, 'entry'], diff: [...contextFlags, 'against'], apply: [...contextFlags, 'expect'],
+const flags = Object.freeze({ init: ['env', 'json'], registry: ['policy', 'json'], resolve: [...contextFlags, 'simulate', 'alias'],
+  doctor: contextFlags, preview: [...contextFlags, 'entry', 'skills', 'mcp', 'hooks'], diff: [...contextFlags, 'against'], apply: [...contextFlags, 'expect'],
   run: [...contextFlags.filter(key => key !== 'json'), 'expect', 'auth', 'native', 'allow-limited', 'quiet'],
   rollback: ['session', 'json'], install: ['source', 'expect', 'npx', 'dry-run', 'json'],
   update: ['source', 'expect', 'npx', 'dry-run', 'json'], 'link-skill': ['kind', 'id', 'device', 'json'],
   'asset-path': ['kind', 'id', 'device', 'json'] });
-const booleans = new Set(['dry-run', 'simulate', 'auth', 'native', 'allow-limited', 'json', 'quiet']);
+const booleans = new Set(['dry-run', 'simulate', 'auth', 'native', 'allow-limited', 'json', 'quiet', 'skills', 'mcp', 'hooks']);
 const requiredFlags = { apply: ['engine'], doctor: ['engine'], diff: ['engine'], run: ['engine'], rollback: ['session'],
   'asset-path': ['kind', 'id'], 'link-skill': ['kind', 'id'], install: ['source'] };
 function parse([action, ...args], launch = false) {
@@ -36,6 +38,9 @@ function parse([action, ...args], launch = false) {
   let prompt, previewArgv;
   while (args.length) {
     const token = args.shift();
+    if (action === 'init') {
+      requireThat(['--env', '--json'].includes(token), 'Use acm init or acm init --env NAME.', 'USAGE');
+    }
     if (token === '--') {
       if (action === 'preview' && (opts.engine || opts.entry)) previewArgv = nativeArgv(args);
       else {
@@ -148,7 +153,7 @@ function parseEntry(args) {
 }
 let redactLaunchPath = value => value;
 
-function output(data) {
+function outputJson(data) {
   const context = data.context;
   // Keep the plan digest and persisted contexts independent of CLI field aliases.
   const result = context?.acmProfile ? { ...data, context: { ...context, env: context.acmProfile } } : data;
@@ -243,9 +248,9 @@ function outputDevice(action, opts) {
   const result = portable(action, opts);
   if (result.status === 'incomplete' || result.status === 'interrupted') process.exitCode = 2;
   if (['list', 'export'].includes(action) && result.profiles && (opts.json || action === 'export')) {
-    return output({ ...result, envs: result.profiles });
+    return outputJson({ ...result, envs: result.profiles });
   }
-  if (opts.json) return output(result);
+  if (opts.json) return outputJson(result);
   if (action === 'list') {
     const profiles = result.profiles.filter(row => !row.issue);
     if (opts.names) {
@@ -255,7 +260,7 @@ function outputDevice(action, opts) {
     }
     return;
   }
-  if (action !== 'describe') return output(result);
+  if (action !== 'describe') return outputJson(result);
 
   const lines = [`Name: ${result.name}`];
   if (result.description) lines.push(`Description: ${result.description}`);
@@ -270,13 +275,31 @@ function outputDevice(action, opts) {
   console.log(lines.join('\n'));
 }
 
+let humanErrors = false;
 async function main() {
   requireThat(Number(process.versions.node.split('.')[0]) >= 22, '需要 Node.js 22 或更新版本');
   const args = normalizeOutputArgs(process.argv.slice(2), requireThat);
-  if (args.length === 1 && args[0] === '--version') return console.log(readAcmVersion());
-  const help = helpRequest(args, root, commands, requireThat, { defaultHelp: true, helpCommand: true });
-  if (help) return printHelp(help, { root, commands, exitCodes });
-  const { action, opts, prompt, previewArgv, agentArgv, deviceAction, program, programArgs, entry: parsedEntry } = parseEntry(args);
+  const boundary = args.indexOf('--');
+  const prefix = boundary === -1 ? args : args.slice(0, boundary);
+  humanErrors = (!args.length || ['init', 'preview'].includes(args[0])) && !prefix.includes('--json');
+  if (!args.length) return printCurrentSelection();
+  if (args.length === 1 && args[0] === '--version') {
+    const version = readAcmVersion();
+    return console.log(version.buildDate ? acmVersionLabel(version) : version.version);
+  }
+  const help = helpRequest(args, root, commands, requireThat, { advancedHelp: true, helpCommand: true });
+  if (help) {
+    if (help.command === root && !help.json && !help.advanced) return console.log(quickStart);
+    return printHelp(help, { root, commands, exitCodes });
+  }
+  const { action, opts: { skills, mcp, hooks, ...opts }, prompt, previewArgv, agentArgv,
+    deviceAction, program, programArgs, entry: parsedEntry } = parseEntry(args);
+  if (action === 'init') {
+    const result = initConfiguration(opts.env);
+    if (opts.json) return outputJson(result);
+    const detail = result.status === 'created' ? 'Created' : 'Already exists';
+    return console.log(`${detail} ${result.path}. Next, run ${result.next}`);
+  }
   if (action === 'program') {
     const selection = projectLaunchSelection(opts.env);
     const beforeLaunch = launchBanner(program, programArgs, selection, opts.quiet);
@@ -303,9 +326,9 @@ async function main() {
 
   if (['install', 'update'].includes(action)) {
     const result = distribute(action, opts);
-    return output({ ...result, envCount: result.profiles });
+    return outputJson({ ...result, envCount: result.profiles });
   }
-  if (action === 'rollback') return output(new SessionStore().rollback(opts.session));
+  if (action === 'rollback') return outputJson(new SessionStore().rollback(opts.session));
   const policyPath = opts.policy ? path.resolve(opts.policy) : defaultPolicyPath();
   const beforeLaunch = agentArgv === undefined ? undefined : launchBanner(opts.engine, agentArgv, projectEnv, opts.quiet);
   const engineSelectionOnly = ['codex', 'pi', 'claude'].includes(opts.engine) &&
@@ -329,12 +352,17 @@ async function main() {
     const device = readUserConfig(devicePath, 'device');
     requireThat(device?.version === 1 && device.platform === process.platform, '设备 TOML 版本或平台无效');
     requireTrustedConfiguration(device, devicePath);
-    return output((action === 'asset-path' ? skillDestination : linkSkill)(device, opts.kind, opts.id));
+    return outputJson((action === 'asset-path' ? skillDestination : linkSkill)(device, opts.kind, opts.id));
   }
   const loadOptions = { devicePath, explicitPolicy: Boolean(opts.policy), allProfiles: action === 'registry' };
-  const { policy, profileFiles, resolvedPolicy, commonPresent } = readLaunchPolicy(names, policyPath, loadOptions);
+  const { policy, profileFiles, resolvedPolicy, commonPresent, commonDescription, profileDescriptions } = readLaunchPolicy(names, policyPath, loadOptions);
   const conflicts = action === 'preview' ? [] : undefined;
-  const assembly = policy.version === 2 ? mergeAssemblyLayers(selectedEnvLayers(policy, names), conflicts) : undefined;
+  const layers = policy.version === 2 ? selectedEnvLayers(policy, names) : [];
+  const assembly = layers.length ? mergeAssemblyLayers(layers, conflicts) : undefined;
+  const output = action !== 'preview' || opts.json ? outputJson : (report, device) => {
+    const description = names.length ? names.map(name => profileDescriptions?.[name]).filter(Boolean).join(' · ') : commonDescription;
+    printPreview(report, { flags: { skills, mcp, hooks }, layers, assembly, device, description, redact: redactLaunchPath });
+  };
   const variables = launchDeclarations(policy, names, dotenv, conflicts);
   const ambient = overlayLaunchVariables(overlayLaunchVariables(process.env, variables), dotenv);
   const entry = resolveEntry(ambient);
@@ -390,9 +418,14 @@ async function main() {
     const device = opts.device ? deviceInput : undefined;
     const selection = resolveSelection(policy, device, { ...context, alias: opts.alias ?? null });
     if (selection.codex) selection.codexAssembly = assembleCodex(selection.codex).summary;
+    let previewDevice = device;
+    if (action === 'preview' && !opts.json && assembly && hasDevice && !previewDevice) {
+      try { previewDevice = readLaunchDevice(devicePath, 'DEVICE_REQUIRED'); }
+      catch { /* Advisory metadata is unavailable. */ }
+    }
     output({ ...selection, ...(action === 'preview' && selection.assembly && { assembly: { ...selection.assembly,
       skills: selection.assembly.skills.map(row => ({ ...row, origin: 'unknown' })) } }),
-      ...variableView, simulation: true, authorization: 'not-checked', executionAllowed: false });
+      ...variableView, simulation: true, authorization: 'not-checked', executionAllowed: false }, previewDevice);
     if (selection.issues.length) process.exitCode = 2;
     return;
   }
@@ -464,6 +497,7 @@ async function main() {
 try { await main(); } catch (error) {
   // Never echo engine stderr, child environment or raw exceptions containing arbitrary paths/content.
   const safe = error instanceof AcmError ? error : new AcmError('IO', '本机操作失败；检查路径、权限和文件状态');
-  console.error(JSON.stringify({ error: { code: safe.code, message: redactLaunchPath(safe.message) } }));
+  const message = redactLaunchPath(safe.message);
+  console.error(humanErrors ? `ACM ${safe.code}: ${message}` : JSON.stringify({ error: { code: safe.code, message } }));
   process.exitCode = { PROGRAM_NOT_FOUND: 127, PROGRAM_EXEC: 126 }[safe.code] ?? 2;
 }

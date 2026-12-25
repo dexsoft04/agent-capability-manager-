@@ -166,7 +166,7 @@ Pi 的原生认证或模型配置也可按需调用 `!agent-key`。同一入口�
 
 帮助 JSON 的 `schemaVersion` 为 `1`。`name`、`summary`、`usage`、`parameters`、`readOnly`、`requiresConfig`、`requiresKeyAuthorization`、`aliases`、`exitCodes`、`examples`、`commands` 和 `outputFields` 始终存在。`commands` 列出可发现的子命令及其简介、别名。每个参数有 `name`、`type`、`description`、`required`、`default`、`aliases`；`null` 表示无固定默认值，别名项有 `name` 和 `deprecated`。`outputFields` 列出有兼容别名的结果字段及其 `name`、`aliases`。两个 `requires*` 字段取 `never`、`conditional` 或 `required`，描述命令执行条件。每个 `exitCodes` 项有 `code`、`kind` 和 `description`，原生透传的 `code` 为 `null`。示例可以直接复制，命名 env 等输入按示例准备。
 
-所有只读命令和预览模式接受 `--json`，包括 `check`、`resolve`、`doctor`、`diff`、`asset-path`，以及 `install`、`update` 和 `remove` 的 `--dry-run`。成功和含检查发现的报告在 stdout；无法生成报告的 ACM 失败在 stderr 输出单行 `{"error":{"code":"...","message":"..."}}`，stdout 为空。非 TTY 不输出颜色、进度或启动提示。启动以后两个流由原生程序直接使用。脚本应依据退出状态和机器字段判断，文案可变。
+所有只读命令和预览模式接受 `--json`，包括 `check`、`resolve`、`doctor`、`diff`、`asset-path`，以及 `install`、`update` 和 `remove` 的 `--dry-run`。`acm init` 也支持此选项。成功和含检查发现的报告在 stdout。无法生成报告时 stdout 为空，机器模式在 stderr 输出单行 `{"error":{"code":"...","message":"..."}}`，`init` 和 `preview` 的默认模式显示文本错误。非 TTY 不输出颜色、进度或启动提示。启动以后两个流由原生程序直接使用。脚本应依据退出状态和机器字段判断，文案可变。
 
 选择名用 `--env`；旧 `--acm-profile` 和引擎启动位置的 `--profile` 是弃用别名，目标程序自己的 `-p` 保持原生含义。结果内优先读取 `env` / `context.env`、`list`、`registry` 和 `export` 的 `envs`，以及资产 `install`、`update` 的 `envCount`。已有的 `context.acmProfile`、`profiles`、`acmProfiles` 保留为弃用兼容字段，底层配置目录仍叫 `profiles/`。
 

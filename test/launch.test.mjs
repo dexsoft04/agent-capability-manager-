@@ -46,8 +46,8 @@ const err = (result, code) => {
 test('config-only resolve/preview, logical file name, unknown names, and no authority with no device', linux, t => {
   const f = setup(t);
   assert.deepEqual(ok(f.invoke('resolve')).items, []);
-  assert.equal(ok(f.invoke('preview')).executionAllowed, false);
-  const foo = ok(f.invoke('preview', '--acm-profile', 'foo'));
+  assert.equal(ok(f.invoke('preview', '--json')).executionAllowed, false);
+  const foo = ok(f.invoke('preview', '--json', '--acm-profile', 'foo'));
   assert.equal(foo.context.acmProfile, 'foo');
   for (const key of ['project', 'role', 'bot', 'platform']) assert.equal(Object.hasOwn(foo.context, key), false);
   assert.equal(foo.skillConfig.profile[0].enabled, false);
@@ -55,17 +55,17 @@ test('config-only resolve/preview, logical file name, unknown names, and no auth
   assert.equal(foo.digest, undefined);
   f.put('config/profiles/obsolete.json', '{"project":"unrelated"}');
   f.put('config/profiles/broken.toml', 'invalid');
-  assert.deepEqual(ok(f.invoke('preview', '--acm-profile', 'foo')), foo);
-  assert.deepEqual(ok(f.invoke('preview')).skillConfig.profile, []);
+  assert.deepEqual(ok(f.invoke('preview', '--json', '--acm-profile', 'foo')), foo);
+  assert.deepEqual(ok(f.invoke('preview', '--json')).skillConfig.profile, []);
   err(f.invoke('registry'), 'CONFIG_MIGRATION');
   fs.copyFileSync(f.profile, path.join(path.dirname(f.profile), 'default.toml'));
-  assert.deepEqual(ok(f.invoke('preview', '--acm-profile', 'default')).skillConfig, foo.skillConfig);
+  assert.deepEqual(ok(f.invoke('preview', '--json', '--acm-profile', 'default')).skillConfig, foo.skillConfig);
   fs.symlinkSync(f.profile, path.join(path.dirname(f.profile), 'alias.toml'));
-  for (const name of ['missing', '../foo', 'foo.toml', '/tmp/foo', 'alias']) err(f.invoke('preview', '--acm-profile', name), 'ACM_PROFILE_SOURCE');
+  for (const name of ['missing', '../foo', 'foo.toml', '/tmp/foo', 'alias']) err(f.invoke('preview', '--json', '--acm-profile', name), 'ACM_PROFILE_SOURCE');
   err(f.invoke('--profile', 'foo', '--', 'codex'), 'DEVICE_REQUIRED');
   err(f.invoke('apply', '--engine', 'codex'), 'DEVICE_REQUIRED');
   f.put('config/profiles/foo.json', '{"project":"legacy"}');
-  err(f.invoke('preview', '--acm-profile', 'foo'), 'CONFIG_MIGRATION');
+  err(f.invoke('preview', '--json', '--acm-profile', 'foo'), 'CONFIG_MIGRATION');
 });
 
 test('standard launch: default, named and copied; native argv stays ordered and opaque after native --', linux, t => {
@@ -99,7 +99,7 @@ test('dsh is a normal executable while the explicit legacy action preserves its 
   fs.chmodSync(ordinary, 0o700);
   const native = ['--profile', 'acp', '--', text, ''];
   assert.deepEqual(ok(f.invoke('--', 'dsh', ...native)), native);
-  assert.deepEqual(ok(f.invoke('preview', '--engine', 'dsh', '--', ...native)).nativeArguments,
+  assert.deepEqual(ok(f.invoke('preview', '--json', '--engine', 'dsh', '--', ...native)).nativeArguments,
     { mode: 'acp', sources: [{ option: '--profile', kind: 'profile', value: 'acp' }] });
   const legacy = ok(f.invoke('run', '--engine', 'dsh', '--allow-limited', '--', text));
   assert.deepEqual(legacy.slice(0, 3), ['--profile', 'headless', '--patch']);
@@ -120,12 +120,12 @@ test('the Codex App Server receives original transports and config overrides', l
   assert.equal(value.cwd, f.work);
   assert.match(value.argv[2], /^skills\.config=/);
   assert.deepEqual(value.argv.slice(-args.length), args);
-  assert.equal(ok(f.invoke('preview', '--engine', 'codex', '--env', 'foo', '--', ...args)).launchBlocked, undefined);
+  assert.equal(ok(f.invoke('preview', '--json', '--engine', 'codex', '--env', 'foo', '--', ...args)).launchBlocked, undefined);
   for (const native of [['app-server', 'proxy'], ['app-server', '--listen=ws://localhost:8000'],
     ['-c', 'approval_policy="never"', 'app-server'], ['-c', 'hooks.state={}', 'app-server'],
     ['--profile=dev', 'app-server'], ['app-server', '--', 'ignored']]) {
     assert.deepEqual(ok(f.invoke('--', 'codex', ...native)).argv, native);
-    const preview = ok(f.invoke('preview', '--engine', 'codex', '--', ...native));
+    const preview = ok(f.invoke('preview', '--json', '--engine', 'codex', '--', ...native));
     assert.equal(preview.launchBlocked, undefined);
     assert.equal(preview.nativeArguments.mode, 'app-server');
     assert.equal(JSON.stringify(preview.nativeArguments).includes('approval_policy'), false);
@@ -147,7 +147,7 @@ test('native options are opaque and ACM selection still validates its own inputs
     ['-p', '../missing', '--profile', 'other'], ['-p'], ['--future-option', 'a\nb', '']]) {
     assert.deepEqual(ok(f.invoke('--profile', 'foo', '--', 'codex', ...args)).argv.slice(-args.length), args);
   }
-  const preview = ok(f.invoke('preview', '--env', 'foo', '--engine', 'codex', '--', '-p', '../missing',
+  const preview = ok(f.invoke('preview', '--json', '--env', 'foo', '--engine', 'codex', '--', '-p', '../missing',
     '--add-dir=' + f.other, '-C', f.work, '-c', 'secret_value="sample"', '--', '--profile', 'opaque'));
   assert.deepEqual(preview.nativeArguments, { sources: [
     { option: '-p', kind: 'profile', value: '../missing' },
@@ -169,9 +169,9 @@ test('native options are opaque and ACM selection still validates its own inputs
 test('legacy Bot override/selector and legacy scoped Profile get diagnostics, not a broadened selection', linux, t => {
   const f = setup(t);
   f.put('config/profiles/old.toml', 'version=1\nproject="legacy"\nroles=["restricted"]\n');
-  err(f.invoke('preview', '--acm-profile', 'old'), 'ACM_PROFILE_SOURCE');
+  err(f.invoke('preview', '--json', '--acm-profile', 'old'), 'ACM_PROFILE_SOURCE');
   f.put('config/profiles/old.toml', '[bots.old]\nany="disabled"\n');
-  err(f.invoke('preview', '--acm-profile', 'old'), 'BOT_MIGRATION');
+  err(f.invoke('preview', '--json', '--acm-profile', 'old'), 'BOT_MIGRATION');
   f.put('config/config.toml', 'version=1\n[bots.old]\nany="disabled"\n');
-  err(f.invoke('preview'), 'BOT_MIGRATION');
+  err(f.invoke('preview', '--json'), 'BOT_MIGRATION');
 });

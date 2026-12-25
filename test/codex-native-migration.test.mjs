@@ -117,7 +117,7 @@ test('stage a sanitized export, rehearse six native-argument selections and rest
   const args = ['--policy', baseline, '--device', device];
   const options = { cwd: workspace, env, encoding: 'utf8', timeout: 8000 };
   const acm = (...argv) => spawnSync(process.execPath, [entry('bin/acm.mjs'), ...argv], options);
-  const review = acm('preview', ...args, '--engine', 'codex', '--acm-profile', 'demodev');
+  const review = acm('preview', '--json', ...args, '--engine', 'codex', '--acm-profile', 'demodev');
   assert.equal(review.status, 2);
   assert.deepEqual(JSON.parse(review.stdout).native.selection.hooks.nativeReview,
     [{ event: 'SessionStart', group: 0, index: 0, status: 'native-review-required' }]);

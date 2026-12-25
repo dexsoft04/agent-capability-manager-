@@ -35,13 +35,20 @@ test('public help and read-only JSON modes work through the CLI with a zero-conf
   const root = readJson(['--help', '--json']);
   assert.equal(root.schemaVersion, 1);
   assert.equal(root.name, 'acm');
-  assert.match(invoke('--help').stdout, /Agent Capability Manager/);
+  const version = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+  if (!process.env.ACM_HELP_TEST_ENTRY) assert.equal(invoke('--version').stdout.trim(), version);
+  const quickStart = invoke('--help').stdout;
+  assert.match(quickStart, /Agent Capability Manager/);
+  assert.match(quickStart, /acm init.*\n  acm +.*\n  acm -- PROGRAM/);
+  assert.match(quickStart, /acm preview/);
+  assert.doesNotMatch(quickStart, /\brollback\b|\bdoctor\b/);
+  assert.match(invoke('--help', '--advanced').stdout, /\brollback\b/);
   assert.deepEqual(readJson(['--json', '-h']), root);
   for (const flag of ['--porcelain', '--porcelain=v1', '--porcelain=1']) {
     assert.deepEqual(readJson(['--help', flag]), root);
     assert.deepEqual(readJson(['list', flag]), { profiles: [], envs: [] });
   }
-  const names = ['help', 'list', 'desc', 'check', 'preview', 'registry', 'resolve', 'doctor', 'diff', 'asset-path',
+  const names = ['init', 'help', 'list', 'desc', 'check', 'preview', 'registry', 'resolve', 'doctor', 'diff', 'asset-path',
     'apply', 'remove', 'export', 'import', 'undo-import', 'install', 'update', 'link-skill', 'rollback', 'run'];
   assert.deepEqual(root.commands.map(({ name }) => name).sort(), names.sort());
   for (const { name, summary } of root.commands) {
@@ -79,7 +86,8 @@ test('public help and read-only JSON modes work through the CLI with a zero-conf
   assert.deepEqual(readJson(['list', '--json']), { profiles: [], envs: [] });
   assert.equal(readJson(['preview', '--json']).executionAllowed, false);
   for (const engine of ['codex', 'pi', 'claude']) {
-    assert.deepEqual(readJson(['preview', '--engine', engine, '--json']), readJson(['preview', '--engine', engine]));
+    assert.deepEqual(readJson(['preview', '--engine', engine, '--json']), readJson(['preview', '--engine', engine, '--porcelain=v1']));
+    assert.match(invoke('preview', '--engine', engine).stdout, /^Env common/m);
   }
   assert.equal(readJson(['resolve', '--simulate', '--json']).simulation, true);
   assert.deepEqual(readJson(['registry', '--json']).envs, []);
@@ -110,4 +118,71 @@ test('public help and read-only JSON modes work through the CLI with a zero-conf
   assert.equal(selected.context.env, 'example');
   assert.deepEqual(readJson(['preview', '--acm-profile', 'example', '--json']), selected);
   assert.equal(readJson(['desc', 'example', '--json']).name, 'example');
+});
+
+test('init templates, the current selection, and compact preview work together', t => {
+  const home = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'acm-start-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const env = {
+    HOME: home, USERPROFILE: home, LOCALAPPDATA: home, XDG_CONFIG_HOME: path.join(home, 'config'),
+    PATH: path.dirname(process.execPath) + path.delimiter + (process.platform === 'win32' ? process.env.PATH : '/usr/bin:/bin'),
+    ...(process.platform === 'win32' && { SystemRoot: process.env.SystemRoot }),
+  };
+  const invoke = (...args) => process.env.ACM_HELP_TEST_ENTRY
+    ? spawnSync(cli, args, { cwd: home, env, encoding: 'utf8' })
+    : spawnSync(process.execPath, [cli, ...args], { cwd: home, env, encoding: 'utf8' });
+  const ok = (...args) => {
+    const result = invoke(...args);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stderr, '');
+    return result.stdout;
+  };
+  assert.match(ok(), /^\.env none · env none\nLocal envs none\nNext\n  acm init\n  acm preview\n  acm -- codex/m);
+  assert.deepEqual(fs.readdirSync(home), []);
+  const invalid = invoke('init', 'demo');
+  assert.equal(invalid.status, 2);
+  assert.match(invalid.stderr, /acm init --env NAME/);
+
+  const create = JSON.parse(ok('init', '--porcelain=v1'));
+  const named = JSON.parse(ok('init', '--env', 'demo', '--porcelain=v1'));
+  assert.equal(create.status, 'created');
+  assert.equal(create.path, path.join(home, '.agents/acm/config.toml'));
+  assert.equal(named.path, path.join(create.profiles, 'demo.toml'));
+  for (const file of [create.path, named.path]) {
+    const original = fs.readFileSync(file, 'utf8');
+    for (const line of ['description', '[rules]', '[instructions]', '[skills]', '[hooks]', '[mcp]', '[subagents]', '[workflows]', '[launch.env]']) {
+      assert.ok(original.includes('# ' + line));
+    }
+    const args = file === named.path ? ['--env', 'demo'] : [];
+    const preview = ['preview', ...args, '--json'];
+    const blocks = original.split('\n\n').filter(block => block.includes('\n# '));
+    assert.equal(blocks.length, 9);
+    for (const block of blocks) {
+      fs.writeFileSync(file, original.replace(block, block.replace(/^# /gm, '')));
+      ok(...preview);
+    }
+    assert.equal(JSON.parse(ok('init', ...args, '--porcelain=v1')).status, 'exists');
+    assert.equal(fs.readFileSync(file, 'utf8'), original.replace(blocks.at(-1), blocks.at(-1).replace(/^# /gm, '')));
+    fs.writeFileSync(file, original.replace(/^# /gm, ''));
+  }
+  fs.writeFileSync(path.join(home, '.env'), 'ACM_ENVS=demo\n');
+  const current = ok();
+  assert.ok(current.includes(path.join(home, '.env')));
+  assert.match(current, /env demo\nLocal envs demo/);
+  const summary = ok('preview');
+  assert.match(summary, /^Env demo · Tools for a focused work session/);
+  assert.match(summary, /Rules AGENTS.demo.md\nInstructions review-guidance.md/);
+  assert.match(summary, /Skills visible 1 · explicit 1 · disabled 1 \(self 0 · third-party 0 · plugin 0 · official 0 · unknown 3\)/);
+  assert.match(summary, /MCP 2 · docs_search, issue_tracker/);
+  assert.match(summary, /Context 不可得/);
+  assert.match(summary, /Issues none/);
+  assert.doesNotMatch(summary, /repo-review|launch_review|ACM_DEMO_TOKEN/);
+  assert.ok(summary.trimEnd().split('\n').length <= 25);
+  const expanded = ok('preview', '--skills', '--mcp', '--hooks');
+  assert.match(expanded, /Skill list\n  unknown\n/);
+  assert.match(expanded, /repo-review \(visible\)/);
+  assert.match(expanded, /MCP list\n  demo\n/);
+  assert.match(expanded, /launch_review \(enabled\)/);
+  assert.deepEqual(JSON.parse(ok('preview', '--json')),
+    JSON.parse(ok('preview', '--skills', '--mcp', '--hooks', '--porcelain=v1')));
 });
