@@ -22,7 +22,7 @@ export function codexProjectionIssue(assembly, selection) {
 }
 
 export async function run(policy, device, context, { expect, auth = false, prompt, agentArgv, plan, store,
-  ambient = process.env, nativeAmbient = ambient, entry, configRoot, configurationSources,
+  ambient = process.env, nativeAmbient = ambient, entry,
   launchEnvironment = env => env, beforeLaunch, direct, sessionTarget, callerEnv } = {}) {
   const { engine, workspace: cwd } = context;
   if (direct) return runProgram(direct.program, agentArgv, direct.spec, { ...direct, beforeLaunch });
@@ -32,8 +32,7 @@ export async function run(policy, device, context, { expect, auth = false, promp
     return launchNativeSession(plan, engine, agentArgv, callerEnv, (args, env) =>
       processExit(spec, args, { cwd, env: launchEnvironment(env) }, () => beforeLaunch?.(plan.view.assemblySize)));
   }
-  plan ??= prepare(policy, device, context, { ambient: nativeAmbient, configRoot, configurationSources,
-    inspectNativeSources: false, entryRoot: Boolean(entry?.root) });
+  plan ??= prepare(policy, device, context, { ambient: nativeAmbient, inspectNativeSources: false });
   if (plan.native || agentArgv !== undefined) {
     const env = launchEnvironment({ ...ambient, ...plan.native?.envOverrides });
     const args = plan.native ? nativeLaunchArgs(plan, prompt, agentArgv) : agentArgv;
