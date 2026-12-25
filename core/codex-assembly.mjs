@@ -182,7 +182,6 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
         '当前适配器不能可靠禁用已有 MCP（可能约束原生 Hook 或策略）' : '服务被原生禁用，不重新启用');
       if (fromNative) {
         if (enabled && server.command) checkNativeMcp?.(id, server.command);
-        if (enabled && server.required !== true) args.push('-c', `mcp_servers.${id}.required=true`);
         return { status: enabled ? 'native-configured' : 'native-disabled' };
       }
       check(canProjectStdio(server),
@@ -191,7 +190,7 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
       fs.accessSync(server.command, fs.constants.X_OK);
       check(fs.statSync(server.command).isFile(), 'MCP 命令入口不是普通文件');
       addStamp(server.command);
-      const override = `mcp_servers.${id}=${tomlLiteral({ ...server, required: true })}`;
+      const override = `mcp_servers.${id}=${tomlLiteral(server)}`;
       check(Buffer.byteLength(override) < 32 * 1024, 'MCP 会话定义超出参数预算');
       args.push('-c', override);
       return { status: 'session-mcp-configured' };
