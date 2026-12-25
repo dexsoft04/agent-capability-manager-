@@ -217,7 +217,7 @@ const inProjects = (roots, file) => roots.some((root) => {
   const rel = path.relative(root, file);
   return rel === '' || (!path.isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${path.sep}`));
 });
-function requireTrustedPath(device, directories, ...files) {
+function requireTrustedPath(device, directories, files, nativeStateRoot) {
   const roots = projectBoundaries(device);
   for (const file of files) {
     const canonical = fs.realpathSync(file);
@@ -225,14 +225,15 @@ function requireTrustedPath(device, directories, ...files) {
     requireThat((directories ? st.isDirectory() && file === canonical : st.isFile() && st.nlink === 1) &&
       !inProjects(roots, file) && !inProjects(roots, canonical),
       'ACM 策略与设备文件必须由操作者在受管工作区及其 Git 根之外明确指定；不能使用项目配置或文件链接', 'CONFIG_TRUST');
-    if (posixHost) {
+    const nativeState = nativeStateRoot && inProjects([nativeStateRoot], file) && inProjects([nativeStateRoot], canonical);
+    if (posixHost && !(nativeState && directories)) {
       for (const origin of new Set([file, canonical])) {
         for (let p = origin;; p = path.dirname(p)) {
           const entry = fs.statSync(p);
           const stickyParent = p !== origin && entry.isDirectory() && (entry.mode & 0o1000) !== 0;
           requireThat((entry.uid === process.getuid() || entry.uid === 0) && (!(entry.mode & 0o022) || stickyParent),
             'ACM 策略、设备文件及其父目录不得由其他用户写入（系统粘滞目录除外）', 'CONFIG_TRUST');
-          if (path.dirname(p) === p) break;
+          if (nativeState || path.dirname(p) === p) break;
         }
       }
     }
@@ -240,7 +241,7 @@ function requireTrustedPath(device, directories, ...files) {
 }
 
 export function requireTrustedConfiguration(device, ...files) {
-  requireTrustedPath(device, false, ...files);
+  requireTrustedPath(device, false, files);
 }
 
 function approvedSkillLink(device, root, directory, candidate) {
@@ -250,7 +251,7 @@ function approvedSkillLink(device, root, directory, candidate) {
   if (path.resolve(directory, fs.readlinkSync(candidate)) !== target ||
       !fs.lstatSync(target, { throwIfNoEntry: false })?.isDirectory()) return false;
   if (fs.realpathSync(candidate) !== target) return false;
-  requireTrustedPath(device, true, directory, target);
+  requireTrustedPath(device, true, [directory, target]);
   const file = path.join(target, 'SKILL.md');
   if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) return false;
   requireTrustedConfiguration(device, file);
@@ -299,7 +300,7 @@ export function skillDestination(device, kind, id, ambient = process.env) {
   const root = device.roots?.[`skills-${kind}`];
   const opposite = device.roots?.[kind === 'personal' ? 'skills-third-party' : 'skills-personal'];
   requireThat(root && canonicalDirectory(root, '既有技能库') === root, '技能库须由设备明确指向既有本机实体目录', 'ASSET_ROOT');
-  requireTrustedPath(device, true, root);
+  requireTrustedPath(device, true, [root]);
   fs.accessSync(root, fs.constants.W_OK | fs.constants.X_OK);
   if (opposite) requireThat(!overlaps(root, canonicalDirectory(opposite, '另一技能库')), '自研与第三方技能库不能重叠', 'ASSET_ROOT');
   const discovered = [ambient.CODEX_HOME, ambient.PI_CODING_AGENT_DIR, ambient.CLAUDE_CONFIG_DIR, ambient.DSH_HOME]
@@ -324,7 +325,7 @@ export function skillDestination(device, kind, id, ambient = process.env) {
   const collisions = fs.readdirSync(root).filter(name => name.toLowerCase() === id.toLowerCase());
   requireThat(!collisions.length || (collisions.length === 1 && collisions[0] === id), '技能目标含大小写冲突', 'ASSET_CONFLICT');
   const current = fs.lstatSync(destination, { throwIfNoEntry: false });
-  if (current) requireTrustedPath(device, true, destination);
+  if (current) requireTrustedPath(device, true, [destination]);
   return { kind, id, root, destination, exists: Boolean(current) };
 }
 
@@ -336,7 +337,7 @@ export function linkSkill(device, kind, id, ambient = process.env) {
   requireThat(exists && !codexBundled.includes(id), 'Missing or reserved skill', 'ASSET_CONFLICT');
   const other = device.roots[kind === 'personal' ? 'skills-third-party' : 'skills-personal'];
   if (other) {
-    requireTrustedPath(device, true, other);
+    requireTrustedPath(device, true, [other]);
     requireThat(!fs.readdirSync(other).some(name => name.toLowerCase() === id), 'Duplicate skill ID', 'ASSET_CONFLICT');
   }
   const file = path.join(destination, 'SKILL.md');
@@ -345,10 +346,10 @@ export function linkSkill(device, kind, id, ambient = process.env) {
   inventory.scan(destination, 'personal', false, new Set(), true);
   requireThat(inventory.list.size === 1 && inventory.list.get(file)?.name === id, 'Expected one matching SKILL.md', 'ASSET_CONFLICT');
   const directory = path.join(ambient.HOME, '.agents/skills');
-  requireTrustedPath(device, true, ambient.HOME);
+  requireTrustedPath(device, true, [ambient.HOME]);
   for (const dir of [path.dirname(directory), directory]) {
     if (!fs.lstatSync(dir, { throwIfNoEntry: false })) fs.mkdirSync(dir, { mode: 0o700 });
-    requireTrustedPath(device, true, dir);
+    requireTrustedPath(device, true, [dir]);
   }
   const entry = path.join(directory, id);
   const matches = fs.readdirSync(directory).filter(name => name.toLowerCase() === id);
@@ -504,7 +505,7 @@ export function assemblyAssets(device) {
   const readReference = (kind, relative) => {
     requireThat(own(device.roots, kind), `设备未指向既有 ${kind} 来源`, 'ASSEMBLY_REFERENCE');
     const root = device.roots[kind];
-    requireTrustedPath(device, true, root);
+    requireTrustedPath(device, true, [root]);
     const canonical = path.join(root, relative);
     trust(canonical);
     const bytes = readAsset(root, relative);
@@ -517,13 +518,13 @@ export function assemblyAssets(device) {
     for (const kind of ['personal', 'third-party']) {
       const dir = device.roots?.[`skills-${kind}`];
       if (!dir) continue;
-      requireTrustedPath(device, true, dir);
+      requireTrustedPath(device, true, [dir]);
       const names = fs.readdirSync(dir).filter(name => name.toLowerCase() === id);
       requireThat(!names.length || (names.length === 1 && names[0] === id), '可信技能库含同名目录冲突', 'ASSET_CONFLICT');
       const folder = path.join(dir, id), file = path.join(folder, 'SKILL.md');
       addStamp(folder);
       if (!names.length) continue;
-      requireTrustedPath(device, true, folder);
+      requireTrustedPath(device, true, [folder]);
       requireThat(fs.lstatSync(file, { throwIfNoEntry: false })?.isFile(), '可信技能库条目缺少 SKILL.md', 'ASSEMBLY_REFERENCE');
       trust(file);
       addStamp(file);
@@ -535,7 +536,7 @@ export function assemblyAssets(device) {
   const sourceRoot = key => {
     if (!own(device.roots, key)) return null;
     const dir = device.roots[key];
-    requireTrustedPath(device, true, dir);
+    requireTrustedPath(device, true, [dir]);
     return dir;
   };
   return { trust, readReference, locateSkill, sourceRoot };
@@ -588,10 +589,12 @@ export function prepare(policy, device, context, { ambient, home, configRoot, co
     readAsset(contractRoot, relative);
     return file;
   };
+  const nativeStateRoot = isCodex && entryRoot ? codexRoot : undefined;
   const assemblyOptions = selection.assembly ? { assembly: selection.assembly, ...assemblyAssets(device),
     configurationSources: [...configurationSources, ...Object.values(device.roots ?? {}), ...(configRoot ? [configRoot] : [])],
     approveSkillLink: (root, directory, candidate) => approvedSkillLink(device, root, directory, candidate),
-    trustDirectory: dir => requireTrustedPath(device, true, dir),
+    trust: file => requireTrustedPath(device, false, [file], nativeStateRoot),
+    trustDirectory: dir => requireTrustedPath(device, true, [dir], nativeStateRoot),
     trustExecutable: file => requireExecutableOutsideWorkspace(device, file, fs.realpathSync(file)) } : undefined;
   const native = preserving ? nativePlan(context.engine, binding, workspace, selection.items, sourceOf,
     instruction.target && instruction.target !== instructionPreview, ambient, home, projectOwns, context.codexProfile ?? context.entryProfile, selection.codexContract, contractSourceOf, skillRows,

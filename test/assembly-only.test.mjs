@@ -128,10 +128,17 @@ test('a verified prefixed entry checks the wrapper’s Codex home and preserves 
   const f = fixture(t);
   f.put('home/.agents/acm/config.toml', 'version = 2\n');
   f.put('home/.agents/acm/profiles/sample.toml', '[instructions]\nfile="sample.md"\n');
-  f.put('home/notebook/config.toml', 'model = "fixture-notebook"\n');
-  f.put('home/notebook/skills/.system/sample-official/SKILL.md', '---\nname: sample-official\ndescription: Built in.\n---\n');
+  const nativeState = f.abs('home/profiles/notebook');
+  const mask = process.umask(0o002);
+  try {
+    fs.mkdirSync(nativeState, { recursive: true, mode: 0o775 });
+  } finally {
+    process.umask(mask);
+  }
+  f.put('home/profiles/notebook/config.toml', 'model = "fixture-notebook"\n');
+  f.put('home/profiles/notebook/skills/.system/sample-official/SKILL.md', '---\nname: sample-official\ndescription: Built in.\n---\n');
   const direct = f.put('bin/codex', `#!${process.execPath}\nconsole.log(JSON.stringify({ argv: process.argv.slice(2), root: process.env.CODEX_HOME, selection: process.env.ACM_ENVS }));\n`);
-  const wrapper = f.put('bin/codex-alt', '#!/bin/sh\nexport CODEX_HOME="$HOME/notebook"\nexec codex "$@"\n');
+  const wrapper = f.put('bin/codex-alt', '#!/bin/sh\nexport CODEX_HOME="$HOME/profiles/notebook"\nexec codex "$@"\n');
   const freshWrapper = f.put('bin/codex-fresh', '#!/bin/sh\nexport CODEX_HOME="$HOME/fresh"\nexec codex "$@"\n');
   const utility = f.put('bin/codex-mode', '#!/bin/sh\nprintf \'"mode"\\n\'\n');
   for (const file of [direct, wrapper, freshWrapper, utility]) fs.chmodSync(file, 0o700);
@@ -140,14 +147,14 @@ test('a verified prefixed entry checks the wrapper’s Codex home and preserves 
 
   const view = ok(f.invoke('preview', '--entry', 'codex-alt', '--porcelain=v1', '--', '--yolo', '--version'));
   assert.deepEqual(view.entry, { program: 'codex-alt', engine: 'codex' });
-  assert.equal(view.native.root, f.abs('home/notebook'));
+  assert.equal(view.native.root, nativeState);
   assert.equal(view.nativeArguments.mode, 'version');
   assert.equal(view.assemblySize.skills.byOrigin.official.visible, 1);
   assert.equal(view.assemblySize.instructionBytes, Buffer.byteLength(f.instruction));
   const raw = ['--yolo', 'value with spaces', '', '--', 'literal'];
   const native = ok(f.invoke('--', 'codex-alt', ...raw));
   assert.deepEqual(native.argv.slice(-raw.length), raw);
-  assert.equal(native.root, f.abs('home/notebook'));
+  assert.equal(native.root, nativeState);
   assert.equal(native.selection, 'sample');
   const fresh = ok(f.invoke('preview', '--entry', 'codex-fresh', '--porcelain=v1'));
   assert.equal(fresh.native.root, f.abs('home/fresh'));
@@ -157,6 +164,8 @@ test('a verified prefixed entry checks the wrapper’s Codex home and preserves 
   assert.equal(freshRun.root, f.abs('home/fresh'));
   assert.equal(fs.existsSync(f.abs('home/fresh')), false);
   assert.equal(ok(f.invoke('--', 'codex-mode')), 'mode');
+  const policy = f.put('home/profiles/notebook/acm.toml', 'version = 2\n');
+  denied(f.invoke('--policy', policy, '--', 'codex-alt', '--version'), /CONFIG_TRUST/);
 });
 
 test('a verified entry owns a missing native profile without relaxing explicit profile checks', unix, t => {
