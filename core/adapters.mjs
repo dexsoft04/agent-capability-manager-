@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { AcmError, isLocalPath, requireThat, own } from './config.mjs';
+import { AcmError, isLocalPath, requireThat } from './config.mjs';
 import { windowsNpmEntry } from './windows-npm.mjs';
 
 // Pin native versions by host. Test macOS candidates in the native CI matrix.
@@ -69,14 +69,7 @@ export function makeRuntime(session, engine) {
   for (const name of names) fs.mkdirSync(path.join(session, 'runtime', name), { recursive: true, mode: 0o700 });
 }
 
-function validatePrompt(prompt, code = 'INVALID') {
-  if (prompt !== undefined) requireThat(typeof prompt === 'string' && prompt.trim() && !/^[-@]/.test(prompt) &&
-    !/[\u0000-\u001f\u007f]/.test(prompt) && prompt.length <= 8192, '只接受一个非选项、非 @ 文件的单行 prompt', code);
-}
-
-// Forward positional prompts only. This cannot be used to override control flags or restore a session.
 export function engineArgs(session, engine, items, prompt) {
-  validatePrompt(prompt);
   const flags = {
     codex: ['--strict-config'],
     pi: ['--no-skills', '--no-extensions', '--no-mcp', '--no-prompt-templates', '--no-themes', '--offline',
@@ -224,7 +217,6 @@ export function contamination(engine, workspace, ambient, home) {
 }
 
 export function adapterInfo(engine) {
-  requireThat(own(adapters, engine), '未知引擎');
   const { version, explicit, limitations } = adapters[engine];
   return { version, explicit, limitations };
 }
