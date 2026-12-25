@@ -83,7 +83,7 @@ export function engineArgs(session, engine, items, prompt) {
 export const isCodexProfile = (value) => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(value);
 export const codexProfileOption = (token) => /^(?:--profile(?:=(.*))?|-p(?:(?:=)?(.+))?)$/.exec(token);
 
-export function executable(device, engine, ambient = process.env, { nativeCodex = false } = {}) {
+export function executable(device, engine, ambient = process.env, { nativeCodex = false, probe = true } = {}) {
   const options = device.engines?.[engine] ?? {};
   const windows = process.platform === 'win32';
   const pathKey = windows ? Object.keys(ambient).find(key => key.toUpperCase() === 'PATH') : 'PATH';
@@ -117,7 +117,7 @@ export function executable(device, engine, ambient = process.env, { nativeCodex 
       const real = fs.realpathSync(file);
       const entry = prefix.map((p) => fs.realpathSync(p));
       if (![real, ...entry].every((p) => isLocalPath(p, process.platform))) continue;
-      if ((engine === 'pi' || engine === 'codex') && !windows && !prefix.length) {
+      if (probe && (engine === 'pi' || engine === 'codex') && !windows && !prefix.length) {
         const buffer = Buffer.alloc(160), fd = fs.openSync(real, 'r');
         try { fs.readSync(fd, buffer); } finally { fs.closeSync(fd); }
         const first = buffer.toString('utf8').split('\n')[0];
