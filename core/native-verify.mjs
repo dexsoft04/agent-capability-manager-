@@ -139,7 +139,11 @@ function codex(root, home, dirs, addStamp, profile, assemblyOptions, entrySetsPr
       trust, bestEffort: true });
     const args = [...(profile ? ['--profile', profile] : []), ...selected.args];
     if (delta.length) {
-      const override = `skills.config=[${delta.map(file => `{path=${tomlString(file)},enabled=false}`).join(',')}]`;
+      // Codex replaces the entire array for a CLI override. Carry native rules forward.
+      const disabled = delta.map(file => ({ path: file, enabled: false }));
+      const effective = [...new Map([...rules, ...disabled].map(row => [row.path, row])).values()];
+      const override = `skills.config=[${effective.map(row =>
+        `{path=${tomlString(row.path)},enabled=${row.enabled}}`).join(',')}]`;
       stop(Buffer.byteLength(override) < 100 * 1024, 'Codex 技能状态超过单个启动参数的安全长度');
       args.push('-c', override);
     }
