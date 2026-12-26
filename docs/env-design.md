@@ -5,9 +5,9 @@
 
 ## 日常入口
 
-按 [三步开始](../README.md) 安装 ACM、运行 `acm init`，再运行 `acm -- codex`。公共模板默认写入 `~/.agents/acm/config.toml`，同时创建 `profiles/` 目录。`acm init --env NAME` 在其中创建命名模板，只写与公共层的差异。两个命令都保留已有文件，模板中的配置示例按节去掉注释即可启用。`ACM_CONFIG_DIR` 可指定另一配置根。
+按 [三步开始](../README.md) 安装 ACM、运行 `acm init`，再运行 `acm -- codex`。初始化默认写入 `~/.agents/acm/config.toml` 和 `profiles/`。`acm init NAME` 还会建立一个命名 env。初始化保留所有已有配置。`ACM_CONFIG_DIR` 可指定另一配置根。
 
-在项目 `.env` 中写 `ACM_ENVS=NAME`。单独运行 `acm` 会显示找到的 `.env`、它选择的 env、本机 env 和三条下一步命令。用 `acm preview` 查看摘要，或用 `acm preview --env NAME` 临时改选。摘要默认折叠 Skill、MCP 和 Hook 的明细，分别用 `--skills`、`--mcp` 和 `--hooks` 按来源展开。上下文缺少估算依据的分项显示为「不可得」。完整预览使用 `--json` 或 `--porcelain=v1`。
+需要按场景选择时，用 `acm list` 查看本机 env，用 `acm use NAME` 将选择写入项目 `.env`，然后用同一条 `acm -- codex` 启动。裸 `acm` 显示找到的 `.env`、其中选择的 env、本机 env 和三条下一步命令。需诊断或搬运时查看 [高级用法](advanced.md)。
 
 命名 env 可在 TOML 顶层用 `include = ["base-client", "engine-tools"]` 引用同目录的其他 env。先按列表顺序展开引用，再合并当前 env 的选择，同 ID 仍由最后一层决定。在命令行重复选中已被引用的 env 时，它只出现一次。引用缺失和循环会报告配置错误。预览 JSON 的 `selection.resolvedEnvs` 显示发生展开时的合并顺序。
 
@@ -164,7 +164,7 @@ Pi 的原生认证或模型配置也可按需调用 `!agent-key`。同一入口�
 
 ## 帮助、输出与退出码
 
-`acm --help` 概览初始化、查看当前选择、启动程序和预览。`acm --help --advanced` 显示全部命令，`acm COMMAND --help` 查看单条命令。追加 `--json` 输出完整的机器帮助。`acm help COMMAND --json` 也是有效入口。帮助在读取配置、核验取钥授权或启动程序前返回。首个 `--` 后的 `--help` 和 `--json` 属于目标程序。包内安装器同样支持 `./install.sh --help --json`、`./install.sh status --help --json`（Windows 使用 `install.cmd`），包括 `install`、`status`、`rollback`、`deactivate` 和 `uninstall`。
+`acm --help` 概览初始化、选 env 和启动。`acm --help --advanced` 或 `acm --help --all` 显示全部命令，`acm COMMAND --help` 查看单条命令。追加 `--json` 输出完整的机器帮助。`acm help COMMAND --json` 也是有效入口。帮助在读取配置、核验取钥授权或启动程序前返回。首个 `--` 后的 `--help` 和 `--json` 属于目标程序。包内安装器同样支持 `./install.sh --help --json`、`./install.sh status --help --json`（Windows 使用 `install.cmd`），包括 `install`、`status`、`rollback`、`deactivate` 和 `uninstall`。
 
 面向脚本可使用 Git 风格的 `--porcelain=v1`，例如 `acm --help --porcelain=v1`、`acm preview --porcelain=v1` 和 `./install.sh status --porcelain=v1`。`--porcelain` 默认选择 v1，`--porcelain=1` 也是 v1 的写法。它们与 `--json` 使用相同的 JSON 结构和退出码，选择一次即可。未知版本以 `USAGE` 退出 `2`。首个 `--` 后的选项全部交给目标程序。
 

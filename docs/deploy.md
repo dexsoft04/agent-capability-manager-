@@ -18,7 +18,7 @@ explicit = ["release-notes"]
 ```
 
 ```sh
-acm apply --source ./demodev.toml --assets ./skills
+acm apply ./demodev.toml
 acm list
 acm desc demodev
 acm check demodev
@@ -55,7 +55,7 @@ rules = "/home/alice/incoming-review/rules"
 对含绑定资产的环境，使用：
 
 ```sh
-acm apply --source ./review.toml --common ./config.toml --locations ./locations.toml
+acm apply ./review.toml --locations ./locations.toml
 acm check review --locations ./locations.toml
 acm export --output ./environments.zip --locations ./locations.toml
 acm import --source ./environments.zip --locations ./receiving-locations.toml

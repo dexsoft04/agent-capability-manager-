@@ -105,7 +105,7 @@ acm preview --help --porcelain=v1
 ## 安装、检查与搬运
 
 ```sh
-acm apply --source ./demodev.toml --assets ./skills
+acm apply ./demodev.toml
 acm check demodev
 acm export --output ./envs.zip
 acm import --source ./envs.zip
@@ -114,7 +114,7 @@ acm remove demodev
 acm remove demodev --yes
 ```
 
-`apply` 安装指定 TOML，对缺少明确来源的资产报告缺项。Skill 使用 `~/.agents/skills/NAME`。`check` 核对本机启动依赖。`export` 核对规则、独立指令、Workflow、支持的 MCP 定义、角色与受限 Hook 的可搬运资料，可用 `--locations FILE.toml` 指定资料位置。`remove` 默认显示计划，确认后用 `--yes` 撤下本机环境 TOML。可移植范围、冲突处理和撤销见[配置与搬运](deploy.md#配置与搬运)。
+`apply ./demodev.toml` 从 env 文件所在目录读取公共 `config.toml` 和 `skills/`。已安装的配置与资产按现有冲突规则处理。Skill 装入 `~/.agents/skills/NAME`。资产位于其他位置时可指定 `--locations FILE.toml`。`check` 核对本机启动依赖。`export` 核对规则、独立指令、Workflow、支持的 MCP 定义、角色与受限 Hook 的可搬运资料，可用 `--locations FILE.toml` 指定资料位置。`remove` 默认显示计划，确认后用 `--yes` 撤下本机环境 TOML。可移植范围、冲突处理和撤销见[配置与搬运](deploy.md#配置与搬运)。
 
 ## 文档索引
 
