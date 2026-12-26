@@ -1,7 +1,7 @@
 import { alias, helpOption, jsonOption, parameter, printHelp } from './cli-help.mjs';
 import { printCurrentSelection } from './cli-start.mjs';
 import { acmVersionLabel, readAcmVersion } from './launch-output.mjs';
-import { assetPath, init, linkAsset, rollback, runDistribution, runPortable, use } from './cli-operations.mjs';
+import { assetPath, init, linkAsset, rollback, runDistribution, runPortable } from './cli-operations.mjs';
 import { runPlan } from './cli-plan.mjs';
 
 const option = (name, description, settings) => parameter('--' + name, 'string', description, settings);
@@ -77,17 +77,15 @@ function command(name, summary, usage, parameters, examples, {
 }
 
 export const commands = Object.freeze({
-  init: command('init', 'Create the common configuration and optionally a named env.', ['[NAME] [--json]'],
-    [{ ...name, required: false }], ['acm init', 'acm init demo'],
-    { readOnly: false, run: init, syntax: { portable: true } }),
+  init: command('init', 'Create the common configuration and optionally a named env.', ['[--env NAME] [--json]'],
+    [option('env', 'Create a named env template in profiles/NAME.toml.')], ['acm init', 'acm init --env demo'],
+    { readOnly: false, run: init }),
   help: command('help', 'Show general or command help.', ['[COMMAND] [--json]'],
     [positional('COMMAND', 'The command whose help should be displayed.', false)], ['acm help preview --json'], { run: showHelp }),
   list: command('list', 'List env names and descriptions.', ['[--source LOCAL_DIR] [--origin ORIGIN] [--names | --json]'], [source,
     option('origin', 'Select envs with Skill origin self, third-party, plugin or official.'),
     toggle('names', 'Write one bare name per line.'), toggle('long', 'Select the default table format.')],
   ['acm list', 'acm list --names', 'acm list --json'], { outputFields: envListField, run: runPortable('list'), syntax: { portable: true } }),
-  use: command('use', 'Select an env for this project in .env.', ['NAME [--json]'],
-    [name], ['acm use demo'], { readOnly: false, run: use, syntax: { portable: true } }),
   desc: command('desc', 'Summarize an env and its configured capabilities.', ['NAME [--skills] [--mcp] [--hooks] [--source LOCAL_DIR] [--origin ORIGIN] [--json]'],
     [name, source, option('origin', 'Filter Skills by self, third-party, plugin or official. self-developed is an alias for self.'),
       toggle('skills', 'Expand the Skill list.'), toggle('mcp', 'Expand the MCP list.'), toggle('hooks', 'Expand the Hook list.')],
@@ -167,7 +165,7 @@ export const commands = Object.freeze({
 });
 
 export const advancedGroups = {
-  Daily: ['init', 'list', 'use', 'help'],
+  Daily: ['init', 'list', 'help'],
   Configuration: ['registry', 'apply', 'remove', 'link-skill', 'asset-path'],
   Transfer: ['export', 'import', 'undo-import', 'install', 'update'],
   Diagnostics: ['desc', 'preview', 'check', 'doctor', 'resolve', 'diff', 'run', 'rollback'],
@@ -206,10 +204,11 @@ export function showVersion() {
 export const quickStart = [
   'Agent Capability Manager',
   '',
-  '  acm init [NAME]               Create the configuration and optionally an env.',
-  '  acm list                     List envs, then select one with acm use NAME.',
-  '  acm -- codex                  Start Codex, or pass another program after --.',
+  '  acm init [--env NAME]    Create the configuration and optionally an env.',
+  '  acm                      See the current project selection and local envs.',
+  '  acm -- codex             Start Codex, or pass another program after --.',
   '',
+  'In the project directory, set ACM_ENVS=NAME in .env to select an env.',
   'See acm --help --advanced for more commands.',
 ].join('\n');
 

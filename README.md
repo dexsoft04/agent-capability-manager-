@@ -8,6 +8,6 @@ ACM 为新会话选择规则、Skill、MCP 等能力，并注入本次启动使�
 2. **初始化。** 运行 `acm init`。
 3. **启动。** 在项目目录运行 `acm -- codex`。
 
-按场景切换时，用 `acm init NAME` 建立 env，用 `acm list` 查看本机 env，用 `acm use NAME` 为当前项目选定 env。单独运行 `acm` 可查看当前选择。
+按场景切换时，用 `acm init --env NAME` 建立 env，在项目目录的 `.env` 写入 `ACM_ENVS=NAME`。单独运行 `acm` 可查看当前选择和本机 env。
 
 更多命令见 `acm --help --advanced` 和 [高级用法](docs/advanced.md)。

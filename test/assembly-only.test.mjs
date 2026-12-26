@@ -464,7 +464,7 @@ test('symlinked ACM config is readable and CLI install/remove is scoped to the c
   assert.equal(fs.readFileSync(command.path, 'utf8'), 'unrelated');
 });
 
-test('verified direct Linux Skill aliases retain their standard discovery placement', { skip: process.platform !== 'linux' }, t => {
+test('Linux Skill preview distinguishes standard aliases from conflicting packages', { skip: process.platform !== 'linux' }, t => {
   const f = fixture(t);
   const logical = f.abs('home/.agents/skills/alpha');
   const canonical = f.put('library/approved/alpha/SKILL.md', fs.readFileSync(path.join(logical, 'SKILL.md')));
@@ -475,7 +475,8 @@ test('verified direct Linux Skill aliases retain their standard discovery placem
   fs.renameSync(f.abs('home/.agents/skills/beta'), f.abs('library/unused-beta'));
   fs.symlinkSync(path.dirname(canonical), logical);
   fs.symlinkSync(path.dirname(unmanaged), f.abs('home/.agents/skills/beta'));
-  const selection = () => ok(f.invoke('preview', '--json', '--engine', 'codex')).native.selection.skills;
+  const preview = () => ok(f.invoke('preview', '--json', '--engine', 'codex'));
+  const selection = () => preview().native.selection.skills;
   assert.deepEqual(selection().map(({ placement }) => placement), ['standard-user', 'standard-user']);
 
   // A link through a second alias may reach the same file but is not a direct standard entry.
@@ -488,18 +489,19 @@ test('verified direct Linux Skill aliases retain their standard discovery placem
   fs.unlinkSync(logical);
   const other = f.put('library/elsewhere/alpha/SKILL.md', fs.readFileSync(canonical));
   fs.symlinkSync(path.dirname(other), logical);
-  const mismatch = f.invoke('preview', '--json', '--engine', 'codex');
-  assert.equal(mismatch.status, 0);
-  assert.ok(JSON.parse(mismatch.stdout).issues.some(issue => issue.includes('可信技能库原件不一致')));
+  assert.ok(!preview().issues.some(issue => issue.includes('可信技能库原件不一致')));
+  f.put('library/elsewhere/alpha/references/other.md', 'Different package contents.\n');
+  const mismatch = preview();
+  assert.equal(mismatch.native.selection.skills.find(({ id }) => id === 'alpha').status, 'skipped');
+  assert.match(mismatch.issues.join(), /可信技能库原件不一致/);
+  assert.equal(ok(f.invoke('--', 'codex')).cwd, f.work);
 });
 
-test('third-party installation and profile selection do not widen native discovery', unix, t => {
+test('third-party library Skills stay outside permanent discovery and preview reports per-session availability', unix, t => {
   const f = fixture(t);
   const root = f.abs('library/third-party');
   fs.mkdirSync(root, { mode: 0o700 });
   f.device.roots['skills-third-party'] = root;
-  f.device.acmProfiles.foo = [f.work];
-  f.device.acmProfiles.bar = [f.work];
   f.saveDevice();
   f.put('home/.agents/acm/config.toml', 'version = 2\n');
   f.put('home/.agents/acm/profiles/bar.toml', '');
@@ -511,12 +513,14 @@ test('third-party installation and profile selection do not widen native discove
   assert.deepEqual(ok(f.invoke('preview', '--json')), before);
   f.put('home/.agents/acm/profiles/foo.toml', '[skills]\nvisible=["unseen"]\n');
   assert.deepEqual(ok(f.invoke('preview', '--json', '--env', 'foo')).assembly.skills, [{ id: 'unseen', mode: 'visible', origin: 'unknown' }]);
-  const live = f.invoke('preview', '--json', '--env', 'foo', '--engine', 'codex');
-  assert.equal(live.status, 0);
-  assert.deepEqual(JSON.parse(live.stdout).native.selection.skills[0],
-    { id: 'unseen', mode: 'visible', origin: 'third-party', status: 'skipped', asset: 'third-party', nativeDiscovery: 'missing' });
-  assert.match(JSON.parse(live.stdout).issues.join(), /ID 已解析到可信技能库/);
-  assert.deepEqual(ok(f.invoke('--env', 'foo', '--', 'codex')).argv, []);
+  const live = ok(f.invoke('preview', '--json', '--env', 'foo', '--engine', 'codex'));
+  const linux = process.platform === 'linux';
+  assert.deepEqual(live.native.selection.skills[0], {
+    id: 'unseen', mode: 'visible', origin: 'third-party', asset: 'third-party',
+    ...(linux ? { status: 'session-addition' } : { status: 'skipped', nativeDiscovery: 'missing' }),
+  });
+  if (!linux) assert.match(live.issues.join(), /ID 已解析到可信技能库/);
+  assert.equal(ok(f.invoke('--env', 'foo', '--', 'codex', 'features')).argv.at(-1), 'features');
   assert.deepEqual(ok(f.invoke('--', 'codex')).argv, []);
   assert.deepEqual(ok(f.invoke('--env', 'bar', '--', 'codex')).argv, []);
   assert.ok(!fs.existsSync(f.abs('home/.agents/skills/unseen')));

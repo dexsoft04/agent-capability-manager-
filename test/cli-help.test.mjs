@@ -39,7 +39,8 @@ test('public help and read-only JSON modes work through the CLI with a zero-conf
   if (!process.env.ACM_HELP_TEST_ENTRY) assert.equal(invoke('--version').stdout.trim(), version);
   const quickStart = invoke('--help').stdout;
   assert.match(quickStart, /Agent Capability Manager/);
-  assert.match(quickStart, /acm init.*\n  acm list.*acm use NAME.*\n  acm -- codex/);
+  assert.match(quickStart, /acm init \[--env NAME\].*\n  acm\s+See the current project selection.*\n  acm -- codex/);
+  assert.match(quickStart, /set ACM_ENVS=NAME in \.env/);
   assert.doesNotMatch(quickStart, /\b(?:apply|export|import|check|desc|remove|doctor|registry|preview|rollback)\b/);
   const advanced = invoke('--help', '--advanced').stdout;
   assert.match(advanced, /^Daily\n[\s\S]+^Configuration\n[\s\S]+^Transfer\n[\s\S]+^Diagnostics\n/m);
@@ -50,7 +51,7 @@ test('public help and read-only JSON modes work through the CLI with a zero-conf
     assert.deepEqual(readJson(['--help', flag]), root);
     assert.deepEqual(readJson(['list', flag]), { profiles: [], envs: [] });
   }
-  const names = ['init', 'help', 'list', 'use', 'desc', 'check', 'preview', 'registry', 'resolve', 'doctor', 'diff', 'asset-path',
+  const names = ['init', 'help', 'list', 'desc', 'check', 'preview', 'registry', 'resolve', 'doctor', 'diff', 'asset-path',
     'apply', 'remove', 'export', 'import', 'undo-import', 'install', 'update', 'link-skill', 'rollback', 'run'];
   assert.deepEqual(root.commands.map(({ name }) => name).sort(), names.sort());
   for (const { name, summary } of root.commands) {
@@ -146,11 +147,19 @@ test('init templates, the current selection, and compact preview work together',
     assert.equal(result.stderr, '');
     return result.stdout;
   };
-  assert.match(ok(), /^\.env none · env none\nLocal envs none\nNext\n  acm init\n  acm list\n  acm -- codex/m);
+  const start = ok();
+  const next = /\nNext\n  acm init\n  acm list\n  acm -- codex\n$/;
+  assert.match(start, /^\.env none · env none\nLocal envs none\n/);
+  assert.match(start, next);
   assert.deepEqual(fs.readdirSync(home), []);
-  assert.equal(invoke('init', '--env', 'demo').status, 2);
+  for (const args of [['demo'], ['--env'], ['--env', 'demo,other'], ['--env', 'demo', '--env', 'other']]) {
+    const result = invoke('init', ...args, '--json');
+    assert.equal(result.status, 2);
+    assert.equal(JSON.parse(result.stderr).error.code, 'USAGE');
+  }
+  assert.deepEqual(fs.readdirSync(home), []);
 
-  const named = JSON.parse(ok('init', 'demo', '--porcelain=v1'));
+  const named = JSON.parse(ok('init', '--env', 'demo', '--porcelain=v1'));
   const create = named.common;
   assert.equal(create.status, 'created');
   assert.equal(create.path, path.join(home, '.agents/acm/config.toml'));
@@ -168,20 +177,20 @@ test('init templates, the current selection, and compact preview work together',
       fs.writeFileSync(file, original.replace(block, block.replace(/^# /gm, '')));
       ok(...preview);
     }
-    assert.equal(JSON.parse(ok('init', ...(file === named.path ? ['demo'] : []), '--porcelain=v1')).status, 'exists');
+    assert.equal(JSON.parse(ok('init', ...args, '--porcelain=v1')).status, 'exists');
     assert.equal(fs.readFileSync(file, 'utf8'), original.replace(blocks.at(-1), blocks.at(-1).replace(/^# /gm, '')));
     fs.writeFileSync(file, original.replace(/^# /gm, ''));
   }
   const dotenv = path.join(home, '.env');
-  const original = '# Other settings\r\nexport EXAMPLE_VALUE="one\r\nACM_ENVS=inside\r\ntwo"\r\n';
-  fs.writeFileSync(dotenv, original);
-  assert.equal(JSON.parse(ok('use', 'first', '--porcelain=v1')).status, 'updated');
-  assert.equal(JSON.parse(ok('use', 'demo', '--porcelain=v1')).status, 'updated');
-  assert.equal(JSON.parse(ok('use', 'demo', '--porcelain=v1')).status, 'unchanged');
-  assert.equal(fs.readFileSync(dotenv, 'utf8'), original + 'ACM_ENVS=demo\r\n');
+  assert.equal(fs.existsSync(dotenv), false);
+  const projectSelection = '# Project selection\nACM_ENVS=demo\n';
+  fs.writeFileSync(dotenv, projectSelection);
   const current = ok();
   assert.ok(current.includes(path.join(home, '.env')));
-  assert.match(current, /env demo\nLocal envs demo\nNext\n  acm init\n  acm use NAME\n  acm -- codex/);
+  assert.match(current, /env demo\nLocal envs demo\n/);
+  assert.match(current, /set ACM_ENVS=NAME in \.env/);
+  assert.match(current, next);
+  assert.equal(fs.readFileSync(dotenv, 'utf8'), projectSelection);
   const summary = ok('preview');
   assert.match(summary, /^Env demo · Tools for a focused work session/);
   assert.match(summary, /Rules AGENTS.demo.md\nInstructions review-guidance.md/);

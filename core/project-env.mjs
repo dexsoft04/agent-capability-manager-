@@ -6,73 +6,29 @@ import { AcmError, isId, requireThat } from './config.mjs';
 const selector = 'ACM_ENVS';
 export const envKey = name => process.platform === 'win32' ? name.toUpperCase() : name;
 
-function dotenvLocation(cwd) {
+function findDotenv(cwd) {
   let withinWorktree = true;
-  let target = path.join(cwd, '.env');
   for (let directory = cwd;; directory = path.dirname(directory)) {
     const file = path.join(directory, '.env');
-    if (fs.lstatSync(file, { throwIfNoEntry: false })) {
-      return { file, selectorOnly: !withinWorktree, target: withinWorktree ? file : target };
-    }
-    if (withinWorktree && fs.lstatSync(path.join(directory, '.git'), { throwIfNoEntry: false })) {
-      withinWorktree = false;
-      target = file;
-    }
-    if (directory === path.dirname(directory)) return { target };
+    if (fs.lstatSync(file, { throwIfNoEntry: false })) return { file, selectorOnly: !withinWorktree };
+    if (directory === path.dirname(directory)) return null;
+    if (withinWorktree && fs.lstatSync(path.join(directory, '.git'), { throwIfNoEntry: false })) withinWorktree = false;
   }
 }
 
-function readDotenvText(file) {
+function readDotenv(file) {
   try {
     // Open nonblocking so an unexpected pipe or special file cannot hang startup.
     const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
     try {
       if (!fs.fstatSync(fd).isFile()) throw new Error();
-      const content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(fs.readFileSync(fd));
+      const content = new TextDecoder('utf-8', { fatal: true }).decode(fs.readFileSync(fd));
       if (content.includes('\0')) throw new Error();
-      return content;
+      return Object.entries(parseEnv(content));
     } finally { fs.closeSync(fd); }
   } catch {
     throw new AcmError('DOTENV', 'Could not read the selected .env as a UTF-8 dotenv file.');
   }
-}
-
-const readDotenv = file => Object.entries(parseEnv(readDotenvText(file).replace(/^\uFEFF/, '')));
-const dotenvSelector = entries => entries.findLast(([key]) => envKey(key) === selector);
-
-export function writeProjectSelection(name, cwd = process.cwd()) {
-  const { file, target } = dotenvLocation(cwd);
-  const existing = file === target;
-  const destination = existing ? fs.realpathSync(target) : target;
-  const original = existing ? readDotenvText(destination) : '';
-  const entries = text => Object.entries(parseEnv(text.replace(/^\uFEFF/, '')));
-  const before = entries(original);
-  const [key = selector, value] = dotenvSelector(before) ?? [];
-  if (value === name) return { path: target, env: name, status: 'unchanged' };
-
-  const newline = original.includes('\r\n') ? '\r\n' : '\n';
-  const assignment = `${key}=${name}`;
-  // Replace a plain final selector when possible. For other formats, append
-  // a selector so comments and unrelated assignments retain their bytes.
-  const finalLine = new RegExp(`(^|\\n)${key}=[a-z0-9,-]*(?:\\r?\\n)?$`);
-  const updated = original.replace(finalLine, (_, start) => start + assignment + newline);
-  const next = dotenvSelector(entries(updated))?.[1] === name ? updated :
-    original + (original && !original.endsWith('\n') ? newline : '') + assignment + newline;
-  const after = entries(next);
-  const variables = rows => rows.filter(([entry]) => envKey(entry) !== selector);
-  requireThat(dotenvSelector(after)?.[1] === name && JSON.stringify(variables(before)) === JSON.stringify(variables(after)),
-    'Could not update ACM_ENVS in the selected .env.', 'DOTENV');
-
-  const scratch = fs.mkdtempSync(path.join(path.dirname(destination), '.acm-use-'));
-  try {
-    const staged = path.join(scratch, '.env');
-    fs.writeFileSync(staged, next, { mode: 0o600 });
-    if (existing) {
-      fs.chmodSync(staged, fs.statSync(destination).mode & 0o777);
-      fs.renameSync(staged, destination);
-    } else fs.linkSync(staged, destination);
-  } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
-  return { path: target, env: name, status: existing ? 'updated' : 'created' };
 }
 
 export function dotenvReferences(name, cwd, home) {
@@ -108,16 +64,16 @@ export function dotenvReferences(name, cwd, home) {
 }
 
 export function projectLaunchSelection(cli, cwd = process.cwd(), ambient = process.env) {
-  const match = dotenvLocation(cwd);
-  const dotenvPath = match.file ?? null;
+  const match = findDotenv(cwd);
+  const dotenvPath = match?.file ?? null;
   const entries = dotenvPath ? readDotenv(dotenvPath) : [];
-  const local = dotenvSelector(entries)?.[1];
+  const local = entries.findLast(([name]) => envKey(name) === selector)?.[1];
   const inherited = Object.entries(ambient).find(([name]) => envKey(name) === selector)?.[1];
   const source = cli ? 'cli' : local !== undefined ? 'dotenv' : inherited !== undefined ? 'process' : null;
   const raw = cli ?? [(local ?? inherited ?? '').trim()].filter(Boolean);
   const names = raw.flatMap(value => value.split(',').map(name => name.trim()));
   requireThat(names.every(isId), 'Invalid ACM env name in the launch selection.', 'ACM_PROFILE_SOURCE');
-  const variables = match.selectorOnly ? [] : entries.filter(([name]) => envKey(name) !== selector);
+  const variables = match?.selectorOnly ? [] : entries.filter(([name]) => envKey(name) !== selector);
   return { names, dotenvPath, source, variables, launchVariables: source ? [...variables, [selector, names.join(',')]] : variables };
 }
 

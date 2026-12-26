@@ -40,14 +40,14 @@ function createTemplate(file, name) {
 }
 
 export function initConfiguration(name) {
-  requireThat(name === undefined || isId(name), 'Use acm init NAME with a single valid env name.', 'USAGE');
+  requireThat(name === undefined || isId(name), 'Use acm init --env NAME with a single valid env name.', 'USAGE');
   const commonFile = defaultPolicyPath();
   const profiles = path.join(path.dirname(commonFile), 'profiles');
   fs.mkdirSync(profiles, { recursive: true, mode: 0o700 });
   const common = createTemplate(commonFile);
   const env = name ? createTemplate(path.join(profiles, `${name}.toml`), name) : common;
   return { ...env, profiles, ...(name && { env: name, common }),
-    next: name ? `acm use ${name}` : 'acm -- codex' };
+    next: 'acm -- codex' };
 }
 
 export function printCurrentSelection() {
@@ -62,9 +62,10 @@ export function printCurrentSelection() {
     `.env ${dotenvPath ?? 'none'} · env ${source === 'dotenv' ? names.join(', ') || 'none' : 'none'}`,
     ...(source === 'process' ? [`ACM_ENVS ${names.join(', ') || 'none'}`] : []),
     `Local envs ${available.join(', ') || 'none'}`,
+    'In the project directory, set ACM_ENVS=NAME in .env to select an env.',
     'Next',
     '  acm init',
-    available.length ? '  acm use NAME' : '  acm list',
+    '  acm list',
     '  acm -- codex',
   ].join('\n'));
 }
