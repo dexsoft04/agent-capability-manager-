@@ -115,9 +115,12 @@ function exportSample(f) {
 test('apply requires a named TOML, reuses a standard Skill and removes only the local Profile', supported, t => {
   const f = fixture(t), d = f.device('device');
   assert.equal(d.text('list', '--names'), '');
-  assert.deepEqual(d.incomplete('apply', '--source', f.alpha), [{ kind: 'skills', name: 'shared', reason: 'missing' }]);
+  const detached = f.put(path.join(f.root, 'detached/alpha.toml'), profile('alpha'));
+  assert.deepEqual(d.incomplete('apply', detached), [{ kind: 'skills', name: 'shared', reason: 'missing' }]);
   assert.equal(fs.existsSync(d.control), false);
-  assert.equal(d.run('apply', '--source', f.alpha, '--assets', f.assets).status, 'applied');
+  const common = f.put(path.join(path.dirname(f.alpha), 'config.toml'), 'version = 2\n# Shared configuration\n');
+  assert.equal(d.run('apply', f.alpha).status, 'applied');
+  assert.deepEqual(fs.readFileSync(d.config), fs.readFileSync(common));
   const original = fs.statSync(path.join(d.skills, 'shared/SKILL.md'));
   assert.deepEqual(d.run('apply', '--source', f.beta).reused, ['shared']);
   assert.equal(fs.statSync(path.join(d.skills, 'shared/SKILL.md')).ino, original.ino);

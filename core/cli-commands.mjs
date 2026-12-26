@@ -1,7 +1,7 @@
 import { alias, helpOption, jsonOption, parameter, printHelp } from './cli-help.mjs';
 import { printCurrentSelection } from './cli-start.mjs';
 import { acmVersionLabel, readAcmVersion } from './launch-output.mjs';
-import { assetPath, init, linkAsset, rollback, runDistribution, runPortable } from './cli-operations.mjs';
+import { assetPath, init, linkAsset, rollback, runDistribution, runPortable, use } from './cli-operations.mjs';
 import { runPlan } from './cli-plan.mjs';
 
 const option = (name, description, settings) => parameter('--' + name, 'string', description, settings);
@@ -34,9 +34,9 @@ const distribution = [option('source', 'Local asset directory. Required for init
   expect, option('npx', 'Absolute path to the approved local npx launcher.'), dryRun,
   option('verify-source', 'Fetch and verify one declared Skill, including an already installed copy.'),
   toggle('third-party-only', 'Install declared third-party Skills without updating other assets. --expect pins the source manifest.')];
-const portableApply = [option('source', 'Required in portable mode. Read this standalone env TOML file.'),
-  option('common', 'In portable mode, use this common TOML file.'),
-  option('assets', 'In portable mode, install missing Skill packages from this directory.'), locations];
+const applyFile = positional('ENV.toml', 'Read this standalone env TOML file.', false);
+const portableApply = [applyFile, option('source', 'Alternative spelling for the env TOML path.'),
+  option('common', 'Override the adjacent config.toml.'), option('assets', 'Override the adjacent skills/ directory.'), locations];
 const legacyField = (name, previous) => [{ name, aliases: [alias(previous, true)] }];
 const envField = legacyField('context.env', 'context.acmProfile');
 const envListField = legacyField('envs', 'profiles');
@@ -77,15 +77,17 @@ function command(name, summary, usage, parameters, examples, {
 }
 
 export const commands = Object.freeze({
-  init: command('init', 'Create a common or named env configuration template.', ['[--env NAME] [--json]'],
-    [option('env', 'Create a named env template in profiles/NAME.toml.')], ['acm init', 'acm init --env demo'],
-    { readOnly: false, run: init }),
+  init: command('init', 'Create the common configuration and optionally a named env.', ['[NAME] [--json]'],
+    [{ ...name, required: false }], ['acm init', 'acm init demo'],
+    { readOnly: false, run: init, syntax: { portable: true } }),
   help: command('help', 'Show general or command help.', ['[COMMAND] [--json]'],
     [positional('COMMAND', 'The command whose help should be displayed.', false)], ['acm help preview --json'], { run: showHelp }),
   list: command('list', 'List env names and descriptions.', ['[--source LOCAL_DIR] [--origin ORIGIN] [--names | --json]'], [source,
     option('origin', 'Select envs with Skill origin self, third-party, plugin or official.'),
     toggle('names', 'Write one bare name per line.'), toggle('long', 'Select the default table format.')],
   ['acm list', 'acm list --names', 'acm list --json'], { outputFields: envListField, run: runPortable('list'), syntax: { portable: true } }),
+  use: command('use', 'Select an env for this project in .env.', ['NAME [--json]'],
+    [name], ['acm use demo'], { readOnly: false, run: use, syntax: { portable: true } }),
   desc: command('desc', 'Summarize an env and its configured capabilities.', ['NAME [--skills] [--mcp] [--hooks] [--source LOCAL_DIR] [--origin ORIGIN] [--json]'],
     [name, source, option('origin', 'Filter Skills by self, third-party, plugin or official. self-developed is an alias for self.'),
       toggle('skills', 'Expand the Skill list.'), toggle('mcp', 'Expand the MCP list.'), toggle('hooks', 'Expand the Hook list.')],
@@ -120,13 +122,13 @@ export const commands = Object.freeze({
     ['--kind KIND --id ID [--device FILE.toml] [--json]'],
     skill, ['acm asset-path --kind personal --id acm-control-plane --json'], { requiresConfig: 'required', run: assetPath }),
   apply: command('apply', 'Install an env definition or write a verified engine session.',
-    ['--source ENV.toml [--common FILE.toml] [--assets LOCAL_DIR] [--locations FILE.toml]',
+    ['ENV.toml [--locations FILE.toml] [--json]',
       '--engine ENGINE [--env NAME] [--expect DIGEST]'],
     [...portableApply,
       ...context.map(item => item === engine ? { ...item, description: 'Required for engine session mode. ' + item.description } : item), expect],
-    ['acm apply --source ./demodev.toml --assets ./skills', 'acm apply --engine codex --env demodev'],
+    ['acm apply ./demodev.toml', 'acm apply --engine codex --env demodev'],
     { readOnly: false, requiresConfig: 'required', requiresKeyAuthorization: 'conditional', run: runPlan('apply'),
-      syntax: { alternate: { parameters: [{ ...portableApply[0], required: true }, ...portableApply.slice(1), jsonOption],
+      syntax: { alternate: { parameters: [...portableApply, jsonOption],
         run: runPortable('apply') }, required: ['engine'] } }),
   remove: command('remove', 'Plan the removal of a local env definition.',
     ['NAME [--yes | --dry-run] [--json]'], [name, toggle('yes', 'Delete the env definition.'), dryRun],
@@ -165,17 +167,17 @@ export const commands = Object.freeze({
 });
 
 export const advancedGroups = {
-  Daily: ['init', 'list', 'desc', 'preview', 'help'],
+  Daily: ['init', 'list', 'use', 'help'],
   Configuration: ['registry', 'apply', 'remove', 'link-skill', 'asset-path'],
   Transfer: ['export', 'import', 'undo-import', 'install', 'update'],
-  Diagnostics: ['check', 'doctor', 'resolve', 'diff', 'run', 'rollback'],
+  Diagnostics: ['desc', 'preview', 'check', 'doctor', 'resolve', 'diff', 'run', 'rollback'],
 };
 
 export const root = {
   name: 'acm',
   summary: 'Agent Capability Manager. Browse envs, check launch plans, or start a native program.',
-  usage: ['acm', 'acm --help [--advanced] [--json]', 'acm --version', 'acm COMMAND [OPTIONS]', 'acm [--quiet] [--env NAME[,NAME...]]... -- PROGRAM [ARGUMENTS...]'],
-  parameters: [helpOption, toggle('advanced', 'Show every command in the top-level text help.'),
+  usage: ['acm', 'acm --help [--advanced | --all] [--json]', 'acm --version', 'acm COMMAND [OPTIONS]', 'acm [--quiet] [--env NAME[,NAME...]]... -- PROGRAM [ARGUMENTS...]'],
+  parameters: [helpOption, toggle('advanced', 'Show every command in the top-level text help.', [alias('--all')]),
     toggle('version', 'Show the ACM version.'), jsonOption, projectEnv, launchQuiet, positional('PROGRAM', 'Executable or shell after --.'),
     parameter('ARGUMENTS', 'variadic', 'Original program arguments, including the program’s own --help and --json.'),
     ...[policy, device, workspace, expect, auth, native, limited].map(item => ({
@@ -204,14 +206,11 @@ export function showVersion() {
 export const quickStart = [
   'Agent Capability Manager',
   '',
-  '  acm init            Create the common configuration template.',
-  '  acm                 See the current selection and local envs.',
-  '  acm -- PROGRAM      Launch a program, for example acm -- codex.',
+  '  acm init [NAME]               Create the configuration and optionally an env.',
+  '  acm list                     List envs, then select one with acm use NAME.',
+  '  acm -- codex                  Start Codex, or pass another program after --.',
   '',
-  '  acm preview         Preview the current selection.',
-  '',
-  'Advanced',
-  '  acm --help --advanced',
+  'See acm --help --advanced for more commands.',
 ].join('\n');
 
 export const exitCodes = [

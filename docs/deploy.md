@@ -26,7 +26,7 @@ acm remove demodev
 acm remove demodev --yes
 ```
 
-`./skills/release-notes/SKILL.md` 声明同名 Skill。已有同一份定义及包内资料便复用；只有缺少且用户提供 `--assets` 时才从该来源安装。首次可用 `--common ./config.toml` 提供公共 TOML；省略则建最小 `version = 2`。已有不同环境文件或公共文件时，`apply` 拒绝覆盖。`remove demodev` 显示同名 TOML 路径和当前项目及其父目录中发现的 `.env` 引用。加 `--yes` 才移除本机 TOML，`.env` 引用仍由项目维护。
+`./skills/release-notes/SKILL.md` 声明同名 Skill。已有同一份定义及包内资料便复用。缺少时从 env 文件同目录下的 `skills/` 安装。公共配置取同目录的 `config.toml`，文件缺失时复用已装公共配置或创建最小 `version = 2`。已有不同环境文件或公共文件时，`apply` 拒绝覆盖。`remove demodev` 显示同名 TOML 路径和当前项目及其父目录中发现的 `.env` 引用。加 `--yes` 才移除本机 TOML，`.env` 引用仍由项目维护。
 
 ```sh
 acm export --output ./environments.zip
@@ -50,6 +50,7 @@ hooks = "/home/alice/material/hook-material"
 # 可选，只供 apply 读取原件
 [sources]
 rules = "/home/alice/incoming-review/rules"
+skills = "/home/alice/incoming-review/skill-packages"
 ```
 
 对含绑定资产的环境，使用：

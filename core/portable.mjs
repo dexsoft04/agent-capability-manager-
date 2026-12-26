@@ -316,14 +316,20 @@ function fromToml(file, parser) {
 function apply(dir, opts) {
   const name = path.basename(opts.source, '.toml');
   fail(isId(name), 'Source filename must be NAME.toml.');
-  fail(!contains(dir.control, path.resolve(opts.source)), 'Use a source outside the local ACM control plane.');
-  const profile = fromToml(opts.source, files => profileLayer(files, name).layer);
+  const profileFile = path.resolve(opts.source);
+  fail(!contains(dir.control, profileFile), 'Use a source outside the local ACM control plane.');
+  const profile = fromToml(profileFile, files => profileLayer(files, name).layer);
   const current = commonSnapshot(dir);
-  const common = opts.common ? fromToml(opts.common, commonLayer) : { ...current, files: current.files ?? minimalCommon };
+  const folder = path.dirname(profileFile);
+  const nearbyCommon = path.join(folder, 'config.toml');
+  const commonFile = opts.common ?? (profileFile !== nearbyCommon && stat(nearbyCommon) && nearbyCommon);
+  const common = commonFile ? fromToml(commonFile, commonLayer) : { ...current, files: current.files ?? minimalCommon };
   fail(!current.files || fingerprint(current.files) === fingerprint(common.files), 'Common config differs. Apply cannot replace it.', 'PORTABLE_CONFLICT');
   const ordinary = capture(dir, 'profile', name);
   fail(!ordinary || fingerprint(ordinary) === fingerprint(profile.files), 'Profile already exists with different content. Edit it directly or remove it first.', 'PORTABLE_CONFLICT');
-  const sources = opts.assets && physicalDirectory(path.resolve(opts.assets));
+  const nearbySkills = path.join(folder, 'skills');
+  const assetRoot = opts.assets ?? dir.sources.skills ?? (stat(nearbySkills) && nearbySkills);
+  const sources = assetRoot && physicalDirectory(path.resolve(assetRoot));
   const sourceDir = { ...dir, roots: dir.sources, skills: sources || dir.skills, writeLocations: false };
   const acmProfiles = { ...envMap(activeProfiles(dir)), [name]: profile.layer };
   const assembled = mergeAssemblyLayers(selectedEnvLayers({ ...common.layer, acmProfiles }, [name]));

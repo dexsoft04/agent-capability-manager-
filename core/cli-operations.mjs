@@ -5,13 +5,23 @@ import { distribute } from './distribution.mjs';
 import { portable } from './portable.mjs';
 import { SessionStore } from './store.mjs';
 import { initConfiguration } from './cli-start.mjs';
+import { writeProjectSelection } from './project-env.mjs';
 import { outputJson, printDevice, printOperation } from './cli-report.mjs';
 
 export function init({ opts }) {
-  const result = initConfiguration(opts.env);
+  const result = initConfiguration(opts.name);
   if (opts.json) return outputJson(result);
-  const detail = result.status === 'created' ? 'Created' : 'Already exists';
-  console.log(`${detail} ${result.path}. Next, run ${result.next}`);
+  for (const file of result.common ? [result.common, result] : [result]) {
+    const detail = file.status === 'created' ? 'Created' : 'Already exists';
+    console.log(`${detail} ${file.path}`);
+  }
+  console.log(`Next, run ${result.next}`);
+}
+
+export function use({ opts }) {
+  const result = writeProjectSelection(opts.name);
+  if (opts.json) return outputJson(result);
+  console.log(`Selected ${result.env} in ${result.path}. Next, run acm -- codex`);
 }
 
 export const runPortable = action => ({ opts }) => {

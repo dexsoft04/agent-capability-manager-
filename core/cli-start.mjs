@@ -29,21 +29,25 @@ function template(name) {
   ].join('\n\n');
 }
 
-export function initConfiguration(name) {
-  requireThat(name === undefined || isId(name), 'Use acm init --env NAME with a single valid env name.', 'USAGE');
-  const common = defaultPolicyPath();
-  const profiles = path.join(path.dirname(common), 'profiles');
-  const file = name ? path.join(profiles, `${name}.toml`) : common;
-  fs.mkdirSync(profiles, { recursive: true, mode: 0o700 });
-  let status = 'created';
+function createTemplate(file, name) {
   try {
     fs.writeFileSync(file, template(name), { flag: 'wx', mode: 0o600 });
+    return { path: file, status: 'created' };
   } catch (error) {
     if (error.code !== 'EEXIST') throw error;
-    status = 'exists';
+    return { path: file, status: 'exists' };
   }
-  return { status, path: file, profiles, ...(name && { env: name }),
-    next: name ? `acm preview --env ${name}` : 'acm preview' };
+}
+
+export function initConfiguration(name) {
+  requireThat(name === undefined || isId(name), 'Use acm init NAME with a single valid env name.', 'USAGE');
+  const commonFile = defaultPolicyPath();
+  const profiles = path.join(path.dirname(commonFile), 'profiles');
+  fs.mkdirSync(profiles, { recursive: true, mode: 0o700 });
+  const common = createTemplate(commonFile);
+  const env = name ? createTemplate(path.join(profiles, `${name}.toml`), name) : common;
+  return { ...env, profiles, ...(name && { env: name, common }),
+    next: name ? `acm use ${name}` : 'acm -- codex' };
 }
 
 export function printCurrentSelection() {
@@ -60,7 +64,7 @@ export function printCurrentSelection() {
     `Local envs ${available.join(', ') || 'none'}`,
     'Next',
     '  acm init',
-    '  acm preview',
+    available.length ? '  acm use NAME' : '  acm list',
     '  acm -- codex',
   ].join('\n'));
 }

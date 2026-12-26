@@ -7,7 +7,7 @@
 
 按 [三步开始](../README.md) 安装 ACM、运行 `acm init`，再运行 `acm -- codex`。初始化默认写入 `~/.agents/acm/config.toml` 和 `profiles/`。`acm init NAME` 还会建立一个命名 env。初始化保留所有已有配置。`ACM_CONFIG_DIR` 可指定另一配置根。
 
-需要按场景选择时，用 `acm list` 查看本机 env，用 `acm use NAME` 将选择写入项目 `.env`，然后用同一条 `acm -- codex` 启动。裸 `acm` 显示找到的 `.env`、其中选择的 env、本机 env 和三条下一步命令。需诊断或搬运时查看 [高级用法](advanced.md)。
+需要按场景选择时，用 `acm list` 查看本机 env，用 `acm use NAME` 将选择写入项目 `.env`。在 Git 工作树中，优先更新从当前目录找到的工作树内文件，其次在工作树根创建；工作树外更新最近的 `.env`，没有文件时在当前目录创建。然后用同一条 `acm -- codex` 启动。裸 `acm` 显示找到的 `.env`、其中选择的 env、本机 env 和三条下一步命令。需诊断或搬运时查看 [高级用法](advanced.md)。
 
 命名 env 可在 TOML 顶层用 `include = ["base-client", "engine-tools"]` 引用同目录的其他 env。先按列表顺序展开引用，再合并当前 env 的选择，同 ID 仍由最后一层决定。在命令行重复选中已被引用的 env 时，它只出现一次。引用缺失和循环会报告配置错误。预览 JSON 的 `selection.resolvedEnvs` 显示发生展开时的合并顺序。
 

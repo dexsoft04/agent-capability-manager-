@@ -16,9 +16,6 @@ function parse(command, args, launch = false) {
   let prompt, previewArgv;
   while (args.length) {
     const token = args.shift();
-    if (action === 'init') {
-      requireThat(['--env', '--json'].includes(token), 'Use acm init or acm init --env NAME.', 'USAGE');
-    }
     if (token === '--') {
       if (action === 'preview' && (opts.engine || opts.entry)) previewArgv = args;
       else {
@@ -48,10 +45,13 @@ function parsePortable({ name, parameters, run }, args) {
   const options = optionsOf(parameters);
   const opts = {};
   const positional = parameters.find(item => item.type === 'positional');
-  if (positional) {
+  if (positional && (positional.required || args[0] && !args[0].startsWith('-'))) {
     const value = args.shift();
-    requireThat(positional.name === 'IMPORT_ID' ? Boolean(value) : isId(value), `${action} requires a valid name`, 'USAGE');
-    opts.name = value;
+    if (positional.name === 'ENV.toml') opts.source = value;
+    else {
+      requireThat(positional.name === 'IMPORT_ID' ? Boolean(value) : isId(value), `${action} requires a valid name`, 'USAGE');
+      opts.name = value;
+    }
   }
   while (args.length) {
     const token = args.shift();
@@ -73,6 +73,7 @@ function parsePortable({ name, parameters, run }, args) {
   for (const option of options.values()) {
     if (option.required) requireThat(opts[option.name.slice(2)], `${action} requires ${option.name}`, 'USAGE');
   }
+  if (action === 'apply') requireThat(opts.source, 'Use acm apply ENV.toml or acm apply --engine ENGINE.', 'USAGE');
   return { run, opts: { ...opts, dryRun: opts['dry-run'] } };
 }
 
@@ -81,7 +82,8 @@ export function parseEntry(args) {
   const command = findCommand(commands, action);
   if (command) {
     const alternate = command.syntax?.alternate;
-    if (alternate && (!rest.length || alternate.parameters.some(item => item.name !== '--json' && rest.includes(item.name)))) {
+    if (alternate && (!rest.length || !rest[0].startsWith('-') ||
+      alternate.parameters.some(item => item.name !== '--json' && rest.includes(item.name)))) {
       return parsePortable({ name: command.name, ...alternate }, rest);
     }
     return command.syntax?.portable ? parsePortable(command, rest) : parse(command, rest);

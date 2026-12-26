@@ -27,7 +27,8 @@ export function loadLocations(file, dir) {
   const protectedRoots = [dir.agents, dir.control, dir.state, path.join(dir.home, '.local', 'share', 'acm'), ...dir.native];
   for (const group of ['roots', 'sources']) {
     const values = data[group] ?? {};
-    fail(only(values, boundKinds), 'Unknown portable asset location type.', 'PORTABLE_LOCATION');
+    fail(only(values, group === 'sources' ? [...boundKinds, 'skills'] : boundKinds),
+      'Unknown portable asset location type.', 'PORTABLE_LOCATION');
     const locations = Object.fromEntries(Object.entries(values).map(([kind, value]) => {
       fail(isLocalPath(value, process.platform), 'Asset locations must be absolute local directories.', 'PORTABLE_LOCATION');
       const root = path.resolve(value);

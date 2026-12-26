@@ -28,7 +28,10 @@ export function helpRequest(argv, root, commands, fail, { helpCommand = false, a
   const [first, ...tail] = prefix;
   const named = helpCommand && first === 'help';
   const flags = new Set(['--help', '-h', '--json']);
-  if (advancedHelp) flags.add('--advanced');
+  if (advancedHelp) {
+    flags.add('--advanced');
+    flags.add('--all');
+  }
   const wantsHelp = prefix.some(value => value === '--help' || value === '-h');
   if (!named && !wantsHelp) return;
   const names = (named ? tail : prefix).filter(value => !flags.has(value));
@@ -36,7 +39,7 @@ export function helpRequest(argv, root, commands, fail, { helpCommand = false, a
   const target = names[0] ?? (named && wantsHelp ? 'help' : undefined);
   const command = target === undefined ? root : findCommand(commands, target);
   const count = flag => optionTokens.filter(value => value === flag).length;
-  const advanced = count('--advanced');
+  const advanced = count('--advanced') + count('--all');
   fail(command && firstBoundary < 0 && names.length <= 1 && count('--json') <= 1 && count('--help') + count('-h') <= 1 &&
     (!advanced || advanced === 1 && command === root),
     'Use --help [--json] for general help or COMMAND --help [--json] for command help.', 'USAGE');
