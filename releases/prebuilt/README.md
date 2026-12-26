@@ -8,13 +8,23 @@
 
 整包摘要见 [SHA256SUMS](SHA256SUMS)。依赖、解包、安装、更新、回退和清理命令见 [用户级安装指南](../../docs/prebuilt-install.md)。
 
-这三个包由 `main` 的源码提交 `2fa5d1d7bc5ecf240460ea1cfa60640a96e25c68` 于 2026-12-25 UTC 构建。
+这三个包由 `main` 的源码提交 `8e85b925dd81d43a400cbc5c64be404eeb0583e5` 于 2026-12-26 UTC 构建。
 
 ```sh
-python3 scripts/build-prebuilt.py 2fa5d1d7bc5ecf240460ea1cfa60640a96e25c68 /path/to/output
+python3 scripts/build-prebuilt.py 8e85b925dd81d43a400cbc5c64be404eeb0583e5 /path/to/output
 ```
 
 ## 本次验证
+
+三个包通过 SHA-256 校验。用同一源码提交重复打包，三个包与摘要清单逐字节一致。
+
+**Linux x64。** 空 HOME 安装并初始化成功，现用入口更新至本次源码。使用现用入口在另一个空 HOME 中运行 `acm init`，`acm -- codex` 在 PTY 中进入欢迎或登录界面。`acm init demo` 后用 `acm use demo` 选定 env，`acm -- printenv ACM_ENVS` 返回 `demo`。重复初始化后两份 TOML 的摘要一致，现用配置目录和链接的核对结果一致。默认帮助显示三步，`--advanced` 与 `--all` 的输出一致，v1 机器帮助列出 22 个命令。
+
+**测试。** `npm test` 共 94 项，87 项通过，5 项跳过，2 项失败。两项失败均在改动前的 `0c8451b` 复现，涉及原生 Skill 别名验证和发现范围。
+
+**macOS 和 Windows 10。** 已构建和校验安装包，实机待验。
+
+## 历史验收（源码 2fa5d1d）
 
 `npm test` 通过 88 项，按条件跳过 5 项。Orca 插件测试通过 98 项，按条件跳过 5 项。三个包通过 SHA-256 校验。
 
