@@ -5,7 +5,8 @@ import { AcmError, isId, isRelative, own, parseConfigJson, parseUserToml, requir
 import { codexHookEvents, codexHookMatcherEvents, verifyNativeHooks } from './codex-hooks.mjs';
 import { parentDirs } from './native-discovery.mjs';
 
-const versions = { codex: '0.180.0', claude: '2.1.358', pi: '1.11.0' };
+// Native Hook delivery is verified separately from ordinary engine sessions.
+const hookVersions = { codex: ['0.180.0'], claude: ['2.1.358'], pi: ['1.11.0', '1.12.0'] };
 const sessionFlags = '/<session-flags>/config.toml';
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const table = value => value && typeof value === 'object' && !Array.isArray(value);
@@ -417,7 +418,9 @@ export function prepareManagedHooks(ids, { context, device, ambient, argv = [], 
   try {
     check(process.platform === 'linux' && device.platform === 'linux', 'Managed Hook projection is verified only on Linux.');
     view.engineVersion = version();
-    check(view.engineVersion === versions[engine], `Managed ${engine} Hooks require verified native version ${versions[engine]}.`);
+    const supported = hookVersions[engine];
+    check(supported.includes(view.engineVersion),
+      `Managed ${engine} Hooks require verified native version ${supported.join(' or ')}.`);
     const base = assets.sourceRoot('managed-hooks') ?? assets.sourceRoot('hooks');
     check(base, 'Managed Hooks require a device hooks asset root.');
     const name = `managed/${engine}.json`;

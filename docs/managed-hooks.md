@@ -1,6 +1,6 @@
 # 受管会话 Hooks
 
-`acm -- ENGINE` 可显式要求本次会话由 ACM 投递 Hooks，由原生引擎加载和执行。该入口在选中 Hook 的来源、审批或已知加载条件缺失时停止。普通原生启动和原有 `hooks.enabled`、`hooks.required`、`hooks.require_native` 照常运行。这里的实现已验证 Linux Codex 0.180.0、Claude Code 2.1.358 和 Pi 1.11.0。
+`acm -- ENGINE` 可显式要求本次会话由 ACM 投递 Hooks，由原生引擎加载和执行。该入口在选中 Hook 的来源、审批或已知加载条件缺失时停止。普通原生启动和原有 `hooks.enabled`、`hooks.required`、`hooks.require_native` 照常运行。Linux 已验证 Codex 0.180.0、Claude Code 2.1.358，以及 Pi 1.11.0 和 1.12.0。受管 Hook 按引擎的已验证完整版本接受；未选中受管 Hook 时跳过该检查。
 
 ```toml
 version = 2
@@ -51,7 +51,7 @@ ID 可标识多个事件、匹配组或同一组的多个处理器。命令、�
 
 迁移期间，若旧 Codex 投递与受管投递生成完全相同的事件参数，ACM 只传递一次并沿用对应槽位的原生批准。旧投递还有其他或不同的 Hook 参数时，ACM 报告冲突。与独立原生登记的重叠仍会阻断。每次启动按当前公共层、env 及账号选择重新生成参数和会话资源。已有会话继续使用各自的资源，普通 env 切换不改用户配置。
 
-Pi 的 `extensions` 以 ID 指向 `files` 中已经核对的原生入口，可保留多文件目录与原模块导入关系。`events` 是操作者提供的事件清单，用于预览，回调注册仍由原扩展完成。ACM 将临时加载器作为原生 `--extension` 传入。导入或注册失败时，该次受管进程停止。扩展加载后的回调仍遵循 Pi 原生失败语义。
+Pi 的 `extensions` 以 ID 指向 `files` 中已经核对的原生入口，可保留多文件目录与原模块导入关系。`events` 是操作者提供的事件清单，用于预览，回调注册与工具匹配仍由原扩展完成。ACM 将临时加载器作为原生 `--extension` 传入。导入或注册失败时，该次受管进程停止。两版 Pi 的原生流程中，`tool_call` 返回 `block: true` 可在执行前阻断工具，未执行的调用不进入 `tool_result`；正常执行后 `tool_result` 可替换工具输出。扩展加载后的回调错误遵循 Pi 原生语义，`ready` 仅确认投递预检通过。
 
 ```json
 {
@@ -73,4 +73,4 @@ Pi 的 `extensions` 以 ID 指向 `files` 中已经核对的原生入口，可�
 
 切换时应先备份原注册、其原生审批和 ACM 选择。逐入口确认受管会话与裸启动的差异，由操作者决定哪些入口改用 ACM。在确认正反事件各触发一次并核对审计后，才退役重复原生条目。回退时恢复原注册与 ACM 选择的原始字节，再起一个独立验证会话检查原生行为。
 
-可用 `python3 scripts/managed-hooks-probe.py --pi /path/to/pi-release-binary` 在完整 Linux 验证环境中重跑三引擎探针。它使用临时 HOME、合成脚本和网络隔离。Codex 只通过引擎原生审核新建的测试登记。
+可用 `python3 scripts/managed-hooks-probe.py --pi /path/to/pi-release-binary` 在完整 Linux 验证环境中重跑三引擎探针。添加 `--engine pi` 仅检查 Pi，添加 `--acm-entry /path/to/acm` 检查正式启动器。探针使用临时 HOME、合成脚本与网络隔离。Pi 使用本地生成的模型响应测试 `session_start`、`tool_call`、`tool_result`，并核对审批、摘要和重叠发现。Codex 只通过引擎原生审核新建的测试登记。

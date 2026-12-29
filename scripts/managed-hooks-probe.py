@@ -3,6 +3,7 @@
 
 import argparse
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -12,6 +13,7 @@ import select
 import shutil
 import subprocess
 import tempfile
+from threading import Barrier
 import time
 
 
@@ -313,10 +315,154 @@ def test_pi(f):
     print('Pi: pinned multi-file extension, native positive/negative RPC events, one execution, bare-path separation, and registration failure')
 
 
+def test_pi_tool_events(f):
+    """Drive native tool events with synthetic model output and no network."""
+    hooks = f.library / 'tool-events.mjs'
+    hooks.write_text('''import { appendFileSync } from 'node:fs';
+import { basename } from 'node:path';
+const trace = (event, ...fields) => appendFileSync(process.env.ACM_FIXTURE_TRACE,
+  JSON.stringify([event, ...fields]) + '\\n');
+const matches = event => event.toolName === 'read' && /^fixture-(allow|deny)\\.txt$/.test(basename(event.input.path));
+export default function (pi) {
+  pi.on('session_start', event => trace(event.type, event.reason));
+  pi.on('tool_call', event => {
+    if (!matches(event)) return;
+    trace(event.type, event.toolName, event.toolCallId);
+    if (basename(event.input.path) === 'fixture-deny.txt') return { block: true, reason: 'ACM_FIXTURE_BLOCKED' };
+  });
+  pi.on('tool_result', event => {
+    if (!matches(event)) return;
+    trace(event.type, event.toolName, event.toolCallId, event.isError,
+      event.content.some(item => item.text?.includes('FIXTURE_READ_ALLOW')));
+    return { content: [{ type: 'text', text: 'ACM_FIXTURE_RESULT_REPLACED' }] };
+  });
+}
+''')
+    provider = f.root / 'fixture-provider.mjs'
+    # Both vetted Pi distributions make the native stream implementation available here.
+    modules = Path(f.pi).parents[3]
+    stream_module = modules / 'pi-ai/dist/utils/event-stream.js'
+    assert stream_module.is_file()
+    provider.write_text(f'import {{createAssistantMessageEventStream}} from {json.dumps(stream_module.as_uri())};\n' + '''
+export default function (pi) {
+  pi.registerProvider('fixture', {
+    baseUrl: 'http://127.0.0.1:1', apiKey: 'offline-fixture', api: 'openai-completions',
+    models: [{ id: 'local', name: 'Synthetic', reasoning: false, input: ['text'],
+      contextWindow: 4096, maxTokens: 128, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
+    streamSimple(model, context) {
+      const result = context.messages.find(message => message.role === 'toolResult');
+      const input = context.messages.find(message => message.role === 'user').content;
+      const target = (typeof input === 'string' ? input : input[0].text).trim();
+      if (!['allow', 'deny', 'other'].includes(target)) throw new Error('Unexpected fixture prompt');
+      const message = {
+        role: 'assistant', api: model.api, model: model.id, provider: model.provider, timestamp: Date.now(),
+        usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        stopReason: result ? 'stop' : 'toolUse',
+        content: result ? [{ type: 'text', text: result.content.map(item => item.text).join(' ') }]
+          : [{ type: 'toolCall', id: 'fixture-read', name: 'read', arguments: { path: `fixture-${target}.txt` } }],
+      };
+      const stream = createAssistantMessageEventStream();
+      stream.push({ type: 'start', partial: message });
+      stream.push({ type: 'done', reason: message.stopReason, message });
+      return stream;
+    },
+  });
+}
+''')
+    for name in ('allow', 'deny', 'other'):
+        (f.work / f'fixture-{name}.txt').write_text(f'FIXTURE_READ_{name.upper()}\n')
+    f.policy.write_text('version=2\n')
+    (f.config / 'profiles/on.toml').write_text('[hooks.managed]\npi=["tool-events"]\n')
+    manifest = f.manifest('pi', {'files': {hooks.name: digest(hooks)}, 'extensions': {
+        'tool-events': {'entry': hooks.name, 'events': ['session_start', 'tool_call', 'tool_result']}}})
+    records = {}
+
+    def preview(action, scope, label, code, status, message=None):
+        result = f.run([*f.acm, action, '--json', *f.flags, '--engine', 'pi', *scope], expected=code)
+        report = json.loads(result.stdout)
+        actual = report.get('managedHooks', {}).get('status')
+        assert actual == status, report
+        if message:
+            assert message in ' '.join(report['issues']), report
+        records[label] = {'exit': result.returncode, 'stdout': report, 'stderr': result.stderr}
+
+    def invoke(label, scope, case, expected_trace, expected_output, *, bare=False, code=0, barrier=None):
+        trace = f.root / f'{label}.jsonl'
+        command = [*fence, f.pi] if bare else f.managed('pi', *scope)
+        args = ['--offline', '--no-session', '--no-mcp', '--extension', provider,
+                '--tools', 'read', '--model', 'fixture/local', '--print', '--', case]
+        if barrier:
+            barrier.wait(timeout=10)
+        started = time.monotonic()
+        result = f.run([*command, *args], expected=code, env={**f.env, 'ACM_FIXTURE_TRACE': str(trace)})
+        ended = time.monotonic()
+        observed = [json.loads(line) for line in trace.read_text().splitlines()] if trace.exists() else []
+        assert observed == expected_trace, (label, observed, result.stdout, result.stderr)
+        assert expected_output in (result.stdout if code == 0 else result.stderr), (label, result.stdout, result.stderr)
+        if code == 0 and case == 'deny' and expected_trace:
+            assert 'FIXTURE_READ_DENY' not in result.stdout
+        return {'exit': result.returncode, 'stdout': result.stdout, 'stderr': result.stderr, 'trace': observed,
+                'started': started, 'ended': ended}
+
+    on = ['--env', 'on']
+    startup = [['session_start', 'startup']]
+    call = ['tool_call', 'read', 'fixture-read']
+    allowed = [*startup, call, ['tool_result', 'read', 'fixture-read', False, True]]
+    rejected = [*startup, call]
+    for action in ('preview', 'doctor'):
+        preview(action, on, f'{action}-unapproved', 2, 'device-review-required', 'requires device approval')
+    records['start-unapproved'] = invoke('unapproved', on, 'allow', [], 'requires device approval', code=2)
+    f.approve('pi', manifest)
+    for action in ('preview', 'doctor'):
+        preview(action, on, f'{action}-on', 0, 'ready')
+        preview(action, [], f'{action}-common', 0, None)
+        preview(action, ['--env', 'on,without'], f'{action}-empty', 0, None)
+    records['bare'] = invoke('bare', [], 'deny', [], 'FIXTURE_READ_DENY', bare=True)
+    records['allow'] = invoke('allow', on, 'allow', allowed, 'ACM_FIXTURE_RESULT_REPLACED')
+    records['deny'] = invoke('deny', on, 'deny', rejected, 'ACM_FIXTURE_BLOCKED')
+    records['other'] = invoke('other', on, 'other', startup, 'FIXTURE_READ_OTHER')
+    records['empty'] = invoke('empty', ['--env', 'on,without'], 'deny', [], 'FIXTURE_READ_DENY')
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        barrier = Barrier(2)
+        selected = pool.submit(invoke, 'parallel-on', on, 'deny', rejected, 'ACM_FIXTURE_BLOCKED', barrier=barrier)
+        unselected = pool.submit(invoke, 'parallel-common', [], 'deny', [], 'FIXTURE_READ_DENY', barrier=barrier)
+        records['parallel-on'], records['parallel-common'] = selected.result(), unselected.result()
+        pair = [records['parallel-on'], records['parallel-common']]
+        assert max(row['started'] for row in pair) < min(row['ended'] for row in pair)
+    records['back-common'] = invoke('back-common', [], 'deny', [], 'FIXTURE_READ_DENY')
+    assert not list(f.root.glob('acm-native-*')), 'A disposable session directory leaked'
+
+    snapshot = hooks.read_bytes()
+    hooks.write_bytes(snapshot + b'\n// fixture changed\n')
+    for action in ('preview', 'doctor'):
+        preview(action, on, f'{action}-asset-changed', 2, 'blocked', 'asset changed')
+    records['start-asset-changed'] = invoke('asset-changed', on, 'allow', [], 'asset changed', code=2)
+    hooks.write_bytes(snapshot)
+    snapshot = manifest.read_bytes()
+    manifest.write_bytes(snapshot + b'\n')
+    for action in ('preview', 'doctor'):
+        preview(action, on, f'{action}-manifest-changed', 2, 'device-review-required', 'requires device approval')
+    records['start-manifest-changed'] = invoke('manifest-changed', on, 'allow', [], 'requires device approval', code=2)
+    manifest.write_bytes(snapshot)
+    native = f.work / '.pi/extensions/duplicate.js'
+    native.parent.mkdir(parents=True)
+    shutil.copyfile(hooks, native)
+    for action in ('preview', 'doctor'):
+        preview(action, on, f'{action}-native-conflict', 2, 'blocked', 'already reachable')
+    records['start-native-conflict'] = invoke('native-conflict', on, 'allow', [], 'already reachable', code=2)
+    native.unlink()
+    version = f.run([*fence, f.pi, '--version']).stdout.strip()
+    print(json.dumps({'pi': f.pi, 'version': version, 'toolEventCases': records}, ensure_ascii=False))
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--pi', required=True, help='Path to the real Pi 1.11.0 release executable, without a repair wrapper.')
-    parser.add_argument('--acm-program', type=Path, help='Path to an installed release directory to test instead of the checkout.')
+    parser.add_argument('--pi', required=True, help='Path to a verified Pi release executable, without a repair wrapper.')
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument('--acm-program', type=Path, help='Path to an installed release directory to test instead of the checkout.')
+    source.add_argument('--acm-entry', type=Path, help='Path to the actual installed ACM launcher.')
+    parser.add_argument('--engine', choices=('codex', 'claude', 'pi'), help='Test only the selected engine.')
     args = parser.parse_args()
     os.umask(0o077)
     original['checklist']()
@@ -324,6 +470,15 @@ if __name__ == '__main__':
         fixture = Fixture(Path(root), args.pi)
         if args.acm_program:
             fixture.acm = [*fence, fixture.node, str(args.acm_program.resolve(strict=True) / 'bin/acm.mjs')]
-        test_codex(fixture)
-        test_claude(fixture)
-        test_pi(fixture)
+        elif args.acm_entry:
+            fixture.acm = [*fence, str(args.acm_entry.resolve(strict=True))]
+        if args.engine in (None, 'codex'):
+            test_codex(fixture)
+        if args.engine in (None, 'claude'):
+            test_claude(fixture)
+        if args.engine in (None, 'pi'):
+            test_pi(fixture)
+            with tempfile.TemporaryDirectory(prefix='acm-pi-tool-event-probe-') as pi_root:
+                tools = Fixture(Path(pi_root), args.pi)
+                tools.acm = fixture.acm
+                test_pi_tool_events(tools)

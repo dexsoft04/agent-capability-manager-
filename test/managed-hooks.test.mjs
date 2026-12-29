@@ -22,6 +22,23 @@ test('managed Hook selection is scoped by engine and replaced by an explicit env
   assert.throws(() => validateAssemblyLayer({ hooks: { managed: { pi: ['guard', 'guard'] } } }, 'duplicate'), /distinct Hook IDs/);
 });
 
+test('selected Pi Hooks accept only natively verified release versions', { skip: process.platform !== 'linux' }, () => {
+  const prepare = (ids, version) => prepareManagedHooks(ids, {
+    context: { engine: 'pi' }, device: { platform: 'linux' }, ambient: {}, version,
+    assets: { sourceRoot: () => undefined },
+  });
+  assert.equal(prepare([], () => assert.fail('Unselected Hooks must not check the Hook version.')), undefined);
+  for (const version of ['1.11.0', '1.12.0']) {
+    assert.equal(prepare(['guard'], () => version).error, 'Managed Hooks require a device hooks asset root.');
+  }
+  for (const version of ['1.12.0-beta.1', '1.12.1', '1.13.0']) {
+    const rejected = prepare(['guard'], () => version);
+    assert.equal(rejected.view.status, 'blocked');
+    assert.equal(rejected.view.engineVersion, version);
+    assert.equal(rejected.error, 'Managed pi Hooks require verified native version 1.11.0 or 1.12.0.');
+  }
+});
+
 test('the Codex account HOME selects Hooks independently of named envs', t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'acm-codex-accounts-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
