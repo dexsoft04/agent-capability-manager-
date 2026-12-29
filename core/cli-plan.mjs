@@ -49,7 +49,7 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
     if (action === 'registry') return printRegistry(report, launchVariables, io.redact);
     if (!['preview', 'doctor', 'resolve'].includes(action)) return printOperation(action, report, io.redact);
     const description = names.length ? names.map(name => profileDescriptions?.[name]).filter(Boolean).join(' · ') : commonDescription;
-    printPreview(report, { flags: { skills: action === 'preview' || skills, mcp, hooks },
+    printPreview(report, { flags: { skills: action === 'preview' || skills, mcp, hooks, verbose: opts.verbose },
       layers, assembly, device, description, action, skillFiles, nativeGuidance, redact: io.redact });
   };
   const variables = launchDeclarations(policy, names, dotenv, conflicts);

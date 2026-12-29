@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { libraryOrigin, skillIndexBytes, skillOrigins } from './assembly-size.mjs';
 import { capabilityDescriptions, skillModes } from './assembly.mjs';
@@ -152,51 +153,101 @@ const guidanceStatuses = {
   unverified: 'Engine check failed',
 };
 
-function guidanceLines(name, selection, observed, entries, source, attempted, columns, safe) {
-  const lines = [name];
+function guidanceRows(selection, observed, entries, scope, attempted) {
   const files = new Map();
   for (const entry of entries) {
-    let file;
-    try { file = fs.realpathSync(entry.file); }
-    catch { file = entry.file; }
-    const row = files.get(file) ?? { status: 'Native source found', entries: [] };
+    let file = entry.file, problem;
+    try { file = fs.realpathSync(file); }
+    catch { problem = 'Native entry could not be resolved'; }
+    const row = files.get(file) ?? { file, source: 'Native', scope: entry.scope.toLowerCase(),
+      status: problem ?? 'Native source found', problem, entries: [] };
     row.entries.push(entry);
     files.set(file, row);
   }
+  const rows = [...files.values()];
   if (selection) {
-    const row = files.get(selection.file) ?? { entries: [] };
-    row.status = selection.problem ?? guidanceStatuses[observed?.status] ??
+    const matched = files.get(selection.file);
+    const row = { ...matched, file: selection.file, entries: matched?.entries ?? [],
+      source: 'ACM', scope, problem: selection.problem };
+    row.status = row.problem ?? guidanceStatuses[observed?.status] ??
       (attempted ? 'Engine check unavailable' : 'Engine not probed');
-    row.source = source;
     if (row.status === 'Engine check failed' && row.entries.length) row.status += ' / Native source found';
-    files.set(selection.file, row);
+    if (matched) rows[rows.indexOf(matched)] = row;
+    else rows.push(row);
   }
-  if (!files.size) lines.push('  None selected');
+  return rows;
+}
+
+function pathLines(file, width) {
+  const lines = [];
+  let part = '', used = 0;
+  for (const { segment } of graphemes.segment(file)) {
+    const size = segmentWidth(segment);
+    if (used + size > width) {
+      lines.push(part);
+      part = '';
+      used = 0;
+    }
+    part += segment;
+    used += size;
+  }
+  return [...lines, part];
+}
+
+function guidanceDetails(type, rows, columns, safe) {
+  const lines = [type];
+  if (!rows.length) lines.push('  None selected');
   const appendPath = (file, indent) => {
-    let part = '', width = 0;
-    for (const { segment } of graphemes.segment(safe(file))) {
-      const size = segmentWidth(segment);
-      if (width + size > columns - indent.length) {
-        lines.push(indent + part);
-        part = '';
-        width = 0;
-      }
-      part += segment;
-      width += size;
-    }
-    lines.push(indent + part);
+    lines.push(...pathLines(safe(file), columns - indent.length).map(line => indent + line));
   };
-  for (const [file, row] of files) {
-    lines.push(...previewFields([[row.source ? `ACM / ${row.source}` : `Native / ${row.entries[0].scope}`, row.status]], columns - 2, safe)
-      .map(line => '  ' + line));
+  for (const { file, source, scope, status, entries } of rows) {
+    const sourceScope = source === 'Native' ? entries[0].scope : scope;
+    lines.push(...previewFields([[`${source} / ${sourceScope}`, status]], columns - 2, safe).map(line => '  ' + line));
     appendPath(file, '    ');
-    for (const entry of row.entries.filter(entry => entry.file !== file)) {
-      lines.push(`    ${entry.scope} entry`);
-      appendPath(entry.file, '      ');
+    for (const entry of entries) {
+      if (entry.file === file) lines.push(`    ${entry.scope} entry (path above)`);
+      else {
+        lines.push(`    ${entry.scope} entry`);
+        appendPath(entry.file, '      ');
+      }
     }
-    if (row.entries.length > 1) lines.push(`    Native entries  ${row.entries.length}`);
+    if (entries.length > 1) lines.push(`    Native entries  ${entries.length}`);
   }
   return lines;
+}
+
+function shortHomePath(file) {
+  const home = os.homedir();
+  if (!home || !path.isAbsolute(file)) return file;
+  const relative = path.relative(home, file);
+  if (path.isAbsolute(relative) || relative.split(path.sep)[0] === '..') return file;
+  return relative ? `~${path.sep}${relative}` : '~';
+}
+
+function guidanceTable(rows, columns, safe, displayPath) {
+  const headings = ['Type', 'Source', 'Scope', 'Path'];
+  const cells = rows.map(({ type, source, scope, file }) => [type, source, safe(scope), displayPath(file)]);
+  if (columns < 48) {
+    return [...wrapText(headings.join('  '), columns), ...cells.flatMap(([type, source, scope, file]) => [
+      ...wrapText([type, source, scope].join('  '), columns),
+      ...pathLines(file, columns - 2).map(line => '  ' + line),
+    ])];
+  }
+  const widths = [
+    Math.max(...cells.map(([type]) => textWidth(type)), textWidth(headings[0])),
+    textWidth(headings[1]),
+    Math.min(Math.max(...cells.map(row => textWidth(row[2])), textWidth(headings[2])), Math.floor(columns / 4)),
+  ];
+  const prefix = cells => cells.map((value, i) => padText(value, widths[i])).join('  ') + '  ';
+  const blank = prefix(['', '', '']);
+  return [prefix(headings.slice(0, 3)) + headings[3], ...cells.flatMap(([type, source, scope, file]) => {
+    const scopes = wrapText(scope, widths[2]);
+    const paths = pathLines(file, columns - blank.length);
+    return Array.from({ length: Math.max(scopes.length, paths.length) }, (_, i) => {
+      const start = i && !scopes[i] ? blank : prefix([i ? '' : type, i ? '' : source, scopes[i] ?? '']);
+      return paths[i] === undefined ? start.trimEnd() : start + paths[i];
+    });
+  })];
 }
 
 function previewFields(fields, columns, safe, minimumWidth = 0) {
@@ -264,11 +315,21 @@ export function printPreview(report, { flags, layers, assembly, device, descript
       ['Engine', engineLabel],
     ];
     const lines = previewFields(fields, columns, safe, 16);
-    for (const [kind, name] of [['rules', 'Rules'], ['instructions', 'Instructions']]) {
+    const displayPath = file => label(flags.verbose ? redact(file) : shortHomePath(redact(file)));
+    const paths = [];
+    const guidanceIssues = [];
+    for (const [kind, type] of [['rules', 'Rules'], ['instructions', 'Instructions']]) {
       const layer = layers.findLast(([, item]) => item[kind]?.file);
-      lines.push('', ...guidanceLines(name, guidance[kind], native?.[kind] ?? report[kind],
-        nativeGuidance.filter(row => row.kind === kind), layer?.[0] ?? 'common', nativeInspection, columns, safe));
+      const rows = guidanceRows(guidance[kind], native?.[kind] ?? report[kind],
+        nativeGuidance.filter(row => row.kind === kind), layer?.[0] ?? 'common', nativeInspection);
+      if (flags.verbose) lines.push('', ...guidanceDetails(type, rows, columns, safe));
+      for (const row of rows) {
+        if (row.problem) guidanceIssues.push(`${type} (${row.source} ${row.scope})  ${row.problem}  ${displayPath(row.file)}`);
+        else paths.push({ type, ...row });
+      }
     }
+    if (!flags.verbose && paths.length) lines.push('', ...guidanceTable(paths, columns, safe, displayPath));
+    const previewIssues = [...issues.map(safe), ...guidanceIssues];
     const total = `${Number.isFinite(estimate.contextBytes) ? '~' : ''}${byteLabel(estimate.contextBytes)}`;
     lines.push('', ...previewFields([
       ['Skills', Object.entries(modes).map(([name, mode]) => `${name} ${skillCount(mode)}`).join('  ')],
@@ -282,9 +343,9 @@ export function printPreview(report, { flags, layers, assembly, device, descript
       ['Skill index', byteLabel(estimate.skillIndexBytes)],
       ['Guidance', byteLabel(estimate.instructionBytes)],
       ['MCP schema', byteLabel(estimate.mcpSchemaBytes)],
-      ['Issues', issues.length ? String(issues.length) : 'None'],
+      ['Issues', previewIssues.length ? String(previewIssues.length) : 'None'],
     ], columns, safe, 16));
-    for (const issue of issues) lines.push(...wrapText(safe(issue), columns - 2).map(part => `  ${part}`));
+    for (const issue of previewIssues) lines.push(...wrapText(issue, columns - 2).map(part => `  ${part}`));
     const addTable = (name, rows) => {
       if (rows.length) lines.push('', ...previewTable(name, rows.map(row => row.map(safe)), columns));
     };

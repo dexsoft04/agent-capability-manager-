@@ -132,6 +132,7 @@ test('public help and read-only JSON modes work through the CLI with a zero-conf
   assert.deepEqual(previewHelp.features, root.features);
   assert.match(previewHelp.usage[0], /\[ENGINE \| --engine ENGINE \| --entry PROGRAM\]/);
   assert.ok(previewHelp.examples.includes('acm preview --env demo codex'));
+  assert.ok(previewHelp.examples.includes('acm preview --env demo codex --verbose'));
   assert.match(invoke('preview', '--help').stdout, /ENGINE +Select codex, pi, claude, or dsh/);
   const [dotenv] = root.features;
   assert.equal(dotenv.status, 'supported');
@@ -281,12 +282,14 @@ test('init templates, the current selection, and the default Skill list work tog
   assert.equal(fs.readFileSync(dotenv, 'utf8'), projectSelection);
   const summary = ok('preview');
   assert.match(summary, /^Env +demo\nDescription +Tools for a focused work session/);
-  assert.match(summary, /Rules\n  ACM \/ demo +No device source\n    AGENTS.demo.md\n\nInstructions\n  ACM \/ demo +No device source\n    review-guidance.md/);
+  assert.doesNotMatch(summary, /^Type +Source +Scope +Path$/m);
   assert.match(summary, /Skills +Auto 1 +Manual 1 +Disabled 1\nOwners +Self 0 +Other 0 +Plugin 0 +Official 0 +Unknown 3/);
   assert.match(summary, /MCP +Selected 2/);
   assert.match(summary, /Hooks +Selected 2 +Managed 0\nNative Hooks +Required\nRegistrations +Not probed/);
   assert.match(summary, /Context +unavailable\nSkill index +unavailable\nGuidance +unavailable\nMCP schema +unavailable/);
-  assert.match(summary, /Issues +1\n  (?:无法读取 device TOML 文件|agent-key references require the Linux agent-key integration)/);
+  assert.match(summary, /Issues +3\n  (?:无法读取 device TOML 文件|agent-key references require the Linux agent-key integration)/);
+  assert.match(summary, /Rules \(ACM demo\) +No device source +AGENTS.demo.md/);
+  assert.match(summary, /Instructions \(ACM demo\) +No device source +review-guidance.md/);
   assert.doesNotMatch(summary, /ACM_DEMO_TOKEN/);
   assert.match(summary, /- +repo-review +Auto +Review repository changes for correctness and missing checks\./);
   assert.match(summary, /- +release-check +Manual +No description available/);
