@@ -224,6 +224,17 @@ acm preview --env demogame
 
 同源同版本且绑定未变返回 `unchanged`。本机副本被改写、链接冲突、发现入口失效或校验失败时停止。Linux 通过支持 `--exchange --no-copy` 的 `/usr/bin/mv` 和文件系统交换目录。macOS 使用同卷的 `renamex_np(RENAME_SWAP)` 原子交换，文件系统不支持时保留原版本并报错。Windows 在同卷先保留旧目录再切入新目录，切入失败会尝试恢复旧目录，切换期间存在短暂间隔。记录返回的 `backup`、`backupAssetRoot` 和 `previous`。先预览，再以 `acm update --source "<backupAssetRoot>" --expect "<previous>"` 回退。没有 `backupAssetRoot` 的旧收据使用 `<backup>/07_AI-Assets`。回退后下一次更新需重新指定知识库目录。设备授权、原生信任和凭据独立维护。
 
+### 定向对账个人 Skill
+
+Linux 和 macOS 支持按已审核的文件清单更新现有资产。清单同时固定原收据的文件 SHA-256 `receiptSha256`、现机完整资产树的 `installedTreeSha256` 和允许更新的文件。`version` 为 `1`，`files` 以相对路径为键，每项包含 `before` 与 `after` 文件 SHA-256。新增文件的 `before` 为 `null`。支持已有 `skills/personal/<id>/` 下的 `SKILL.md`、`agents/openai.yaml` 和 `references/` 内的 Markdown。提供经过审核的候选目录与清单摘要，先预览，再用同一命令去掉 `--dry-run`。
+
+```sh
+acm update --reconcile "$plan" --source "$candidate" --expect "$plan_sha256" --dry-run --json
+acm update --rollback-reconciliation --expect "$plan_sha256" --dry-run --json
+```
+
+成功应用后收据记录定向更新后的树摘要和回退目录，回退恢复原树及原收据字节。现机、候选或回退材料变化会中止对应操作。没有确认的本地差异仍会阻止普通更新，定向更新后执行普通更新须明确指定 `--source`。
+
 ## 独立终端
 
 标准入口是 `acm [--env NAME] -- PROGRAM [原生参数...]`。Codex、Pi、Claude Code 可使用 ACM 会话装配。其他程序经同一入口透传原生参数。例如 `acm -- codex`、`acm --env foo -- codex -p dev`。独立 Notebook 账号用 `acm -- codex-notebook`。

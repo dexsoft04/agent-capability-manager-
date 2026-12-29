@@ -121,14 +121,14 @@ function commandText() {
   return '@echo off\r\n"' + process.execPath + '" "' + cli + '" %*\r\n';
 }
 
-function programFile(file, limit, executable = false) {
+function programFile(file, limit, executable = false, label = 'ACM program file') {
   const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
   try {
     const info = fs.fstatSync(fd);
     check(info.isFile() && info.nlink === 1 && info.uid === process.getuid() &&
-      !(info.mode & 0o022) && (!executable || info.mode & 0o100) && info.size <= limit, 'Untrusted ACM program file');
+      !(info.mode & 0o022) && (!executable || info.mode & 0o100) && info.size <= limit, `Untrusted ${label}`);
     const data = fs.readFileSync(fd);
-    check(data.length === info.size, 'ACM program file changed during review');
+    check(data.length === info.size, `${label} changed during review`);
     return data;
   } finally { fs.closeSync(fd); }
 }
@@ -271,6 +271,182 @@ function assertLink(file, target, required) {
   check((!entry && !required) || (entry?.isSymbolicLink() && fs.readlinkSync(file) === target), 'Conflicting installation link');
 }
 
+function swapAssetRelease(stage, current) {
+  const previous = fs.statSync(current, { bigint: true });
+  const exchanged = mac ? swapMacRelease(stage, current) :
+    spawnSync('/usr/bin/mv', ['--exchange', '--no-copy', '-T', '--', stage, current]);
+  // A helper can exit after the exchange. Keep any directory holding the previous installation.
+  if (exchanged.status !== 0) {
+    const saved = fs.statSync(stage, { bigint: true, throwIfNoEntry: false });
+    check(saved?.dev === previous.dev && saved.ino === previous.ino,
+      'Atomic directory exchange unavailable. Previous version retained.');
+  }
+}
+
+const sha256Pattern = /^[a-f0-9]{64}$/;
+const reconciliationPath = /^skills\/personal\/[a-z0-9]+(?:-[a-z0-9]+)*\/(?:SKILL\.md|agents\/openai\.yaml|references\/(?:[\w.-]+\/)*[\w.-]+\.md)$/;
+const assetBackupName = /^release-reconcile-[a-zA-Z0-9]+$/;
+
+function reviewedFile(root, relative) {
+  const file = path.join(root, relative);
+  secureDir(path.dirname(file), false);
+  if (!stat(file)) return { sha256: null };
+  const bytes = programFile(file, 1024 * 1024, false, 'reconciliation asset');
+  return { bytes, sha256: digest(bytes), mode: stat(file).mode & 0o7777 };
+}
+
+function copyInstalledRelease(current, stage) {
+  fs.cpSync(current, stage, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true,
+    force: false, errorOnExist: true });
+  // fs.cp creates directories using the process umask, independently of the source mode.
+  function restoreDirectoryModes(relative) {
+    const source = path.join(current, relative);
+    const info = stat(source);
+    if (!info?.isDirectory()) return;
+    for (const name of fs.readdirSync(source)) restoreDirectoryModes(path.join(relative, name));
+    fs.chmodSync(path.join(stage, relative), info.mode & 0o7777);
+  }
+  restoreDirectoryModes('');
+}
+
+function reconcileAssets(opts, { home, store, current, installed, legacy, deviceFile, policyRoot, checkEntrypoints }) {
+  check(posixHost, 'Scoped asset reconciliation requires an atomic POSIX directory exchange.');
+  check(!opts.npx && !opts['verify-source'] && !opts['third-party-only'], 'Reconciliation cannot install dependencies or change bindings.');
+  check(sha256Pattern.test(opts.expect ?? ''), 'Reconciliation requires --expect with the reviewed plan SHA-256.');
+  const rollback = opts['rollback-reconciliation'];
+  check(rollback ? !opts.reconcile && !opts.source : Boolean(opts.reconcile && opts.source),
+    'Use a reconciliation plan and source, or roll back the installed reconciliation.');
+  check(stat(current)?.isDirectory() && stat(installed)?.isDirectory(), 'Missing installed release');
+  secureDir(installed, false);
+  const checkContainer = root => {
+    if (legacy) check(JSON.stringify(fs.readdirSync(root).sort()) === '["07_AI-Assets","receipt.json"]',
+      'Unexpected entries in the legacy release container.');
+  };
+  checkContainer(current);
+  const readReceipt = root => programFile(path.join(root, 'receipt.json'), 128 * 1024, false, 'asset receipt');
+  const receipt = readReceipt(current);
+  const before = JSON.parse(receipt);
+  const currentTree = () => treeHash(installed, { receiptInRoot: !legacy });
+  const baseline = currentTree();
+  const policy = loadPolicy(path.join(installed, 'acm/config.toml'), { allProfiles: true }).policy;
+  requireTrustedConfiguration({}, deviceFile);
+  const device = validateDevice(readUserConfig(deviceFile, 'device'), policy, { platform: process.platform });
+  check(device.policyRoot === policyRoot, 'Missing or differently pinned device configuration');
+  const deviceBytes = fs.readFileSync(deviceFile);
+  const provenance = before.reconciliation;
+  const unchanged = provenance?.planSha256 === opts.expect && baseline === before.tree;
+  let plan, files, backup, verifyCandidateInputs;
+  if (rollback) {
+    check(unchanged && assetBackupName.test(provenance.backup), 'The installed revision is not the reviewed reconciliation.');
+    backup = path.join(store, provenance.backup);
+  } else {
+    const planFile = path.resolve(opts.reconcile);
+    secureDir(path.dirname(planFile), false);
+    const bytes = programFile(planFile, 128 * 1024, false, 'reviewed reconciliation plan');
+    check(digest(bytes) === opts.expect, 'Reconciliation plan SHA-256 mismatch.');
+    plan = JSON.parse(bytes);
+    check(plan?.version === 1 && sha256Pattern.test(plan.receiptSha256) && sha256Pattern.test(plan.installedTreeSha256) &&
+      plan.files && typeof plan.files === 'object' && !Array.isArray(plan.files), 'Invalid reconciliation plan');
+    files = Object.entries(plan.files);
+    check(files.length > 0 && files.length <= 128 && files.every(([name, row]) =>
+      reconciliationPath.test(name) && !name.split('/').some(part => part === '.' || part === '..') &&
+      row && (row.before === null || sha256Pattern.test(row.before)) && sha256Pattern.test(row.after) &&
+      row.before !== row.after) && new Set(files.map(([name]) => name.toLowerCase())).size === files.length,
+    'Reconciliation accepts only distinct, changed personal Skill files.');
+    if (!unchanged) {
+      check(digest(receipt) === plan.receiptSha256, 'The previous asset receipt changed since review.');
+      check(baseline === plan.installedTreeSha256, 'The installed asset tree changed since review.');
+    } else check(provenance.receiptSha256 === plan.receiptSha256 && provenance.installedTreeSha256 === plan.installedTreeSha256,
+      'The installed receipt does not describe the reviewed reconciliation.');
+    const source = localDirectory(opts.source);
+    // Only files in the plan can be read from the candidate or delivered to the staged tree.
+    verifyCandidateInputs = () => {
+      check(digest(programFile(planFile, 128 * 1024, false, 'reviewed reconciliation plan')) === opts.expect,
+        'The reconciliation plan changed during installation.');
+      for (const [name, row] of Object.entries(plan.files)) {
+        check(reviewedFile(source, name).sha256 === row.after, `Reviewed reconciliation bytes changed: ${name}`);
+      }
+    };
+    files = files.map(([name, row]) => {
+      const from = reviewedFile(source, name);
+      const active = reviewedFile(installed, name);
+      check(from.sha256 === row.after && active.sha256 === (unchanged ? row.after : row.before),
+        `Reviewed reconciliation bytes changed: ${name}`);
+      check(stat(path.join(installed, name.split('/').slice(0, 3).join('/')))?.isDirectory(),
+        `Missing installed personal Skill: ${name}`);
+      return { name, bytes: from.bytes, mode: active.mode ?? 0o600 };
+    });
+  }
+  const verifyBackup = () => {
+    const assets = legacy ? path.join(backup, '07_AI-Assets') : backup;
+    secureDir(assets, false);
+    checkContainer(backup);
+    const prior = readReceipt(backup);
+    check(digest(prior) === provenance.receiptSha256 &&
+      treeHash(assets, { receiptInRoot: !legacy }) === provenance.installedTreeSha256,
+    'The recorded pre-reconciliation backup changed.');
+    check(JSON.stringify({ ...JSON.parse(prior), tree: baseline, reconciliation: provenance }) === JSON.stringify(before),
+      'The installed receipt changed after reconciliation.');
+  };
+  if (rollback || unchanged) {
+    check(assetBackupName.test(provenance.backup), 'Invalid reconciliation backup.');
+    backup ??= path.join(store, provenance.backup);
+    verifyBackup();
+  }
+  const report = { policyRoot, deviceFile, planSha256: opts.expect, installedTreeSha256: baseline,
+    ...(files && { files: files.map(({ name }) => name) }) };
+  if (!rollback && unchanged) return { ...report, status: 'unchanged', backup: path.join(store, provenance.backup) };
+  if (opts['dry-run']) return { ...report, status: 'preview', ...(backup && { backup }) };
+
+  const lock = path.join(store, 'install.lock');
+  write(lock, String(process.pid));
+  let stage;
+  const checkCurrent = () => {
+    checkEntrypoints();
+    checkContainer(current);
+    requireTrustedConfiguration(device, deviceFile);
+    check(fs.readFileSync(deviceFile).equals(deviceBytes), 'Device configuration changed during reconciliation.');
+    check(readReceipt(current).equals(receipt) && currentTree() === baseline, 'Installation changed during reconciliation.');
+  };
+  try {
+    checkCurrent();
+    if (rollback) {
+      verifyBackup();
+      checkCurrent();
+      swapAssetRelease(backup, current);
+      return { ...report, status: 'rolled-back', tree: provenance.installedTreeSha256, backup };
+    }
+    stage = fs.mkdtempSync(path.join(store, 'release-reconcile-'));
+    copyInstalledRelease(current, stage);
+    const assets = legacy ? path.join(stage, '07_AI-Assets') : stage;
+    check(readReceipt(stage).equals(receipt) && treeHash(assets, { receiptInRoot: !legacy }) === baseline,
+      'The private staging tree does not match the reviewed baseline.');
+    for (const { name, bytes, mode } of files) {
+      const file = path.join(assets, name);
+      secureDir(path.dirname(file), true);
+      if (stat(file)) fs.unlinkSync(file);
+      fs.writeFileSync(file, bytes, { flag: 'wx', mode });
+      fs.chmodSync(file, mode);
+    }
+    const tree = treeHash(assets, { receiptInRoot: !legacy });
+    const stagedReceipt = path.join(stage, 'receipt.json');
+    const reconciled = { planSha256: opts.expect, receiptSha256: plan.receiptSha256,
+      installedTreeSha256: baseline, backup: path.basename(stage) };
+    fs.unlinkSync(stagedReceipt);
+    write(stagedReceipt, JSON.stringify({ ...before, tree, reconciliation: reconciled }));
+    verifyLinkedSkills(home, installed, assets);
+    verifyCandidateInputs();
+    checkCurrent();
+    swapAssetRelease(stage, current);
+    backup = stage;
+    stage = undefined;
+    return { ...report, status: 'reconciled', tree, backup };
+  } finally {
+    if (stage) fs.rmSync(stage, { recursive: true, force: true });
+    fs.unlinkSync(lock);
+  }
+}
+
 export function distribute(action, opts) {
   check(['install', 'update'].includes(action), 'Unknown installation action');
   const home = windows ? process.env.USERPROFILE : process.env.HOME;
@@ -284,6 +460,8 @@ export function distribute(action, opts) {
   const installed = legacy ? path.join(current, '07_AI-Assets') : current;
   const installedTreeHash = () => treeHash(installed, { receiptInRoot: !legacy });
   const installedReceipt = stat(path.join(current, 'receipt.json'));
+  check(!(opts.reconcile || opts['rollback-reconciliation']) || !opts['third-party-only'],
+    'Reconciliation cannot install dependencies or change bindings.');
   if (opts['third-party-only'] || action === 'install' && installedReceipt?.isFile()) {
     if (!opts['third-party-only']) {
       assertLink(path.join(home, '.agents/acm'), path.join(installed, 'acm'), true);
@@ -317,10 +495,20 @@ export function distribute(action, opts) {
     for (const dir of [store, path.dirname(deviceFile), path.dirname(link), path.dirname(bin)]) secureDir(dir, false);
     assertLink(link, policyRoot, update);
     const programOwnsCommand = checkCommand(bin, update, home);
+    if (opts.reconcile || opts['rollback-reconciliation']) {
+      check(update, 'Reconciliation is only available for an existing installation.');
+      return reconcileAssets(opts, { home, store, current, installed, legacy, deviceFile, policyRoot, checkEntrypoints() {
+        check(Boolean(stat(legacyRoot)) === legacy && (!legacy || !stat(flatRoot)),
+          'ACM asset installation layout changed during review.');
+        assertLink(link, policyRoot, true);
+        check(checkCommand(bin, true, home) === programOwnsCommand, 'ACM launcher layout changed during review');
+      } });
+    }
     if (update) {
       check(stat(current)?.isDirectory() && stat(path.join(current, 'receipt.json'))?.isFile(), 'Missing installed release');
       before = JSON.parse(fs.readFileSync(path.join(current, 'receipt.json'), 'utf8'));
       check(installedTreeHash() === before.tree, 'Local assets changed. Preserve and reconcile them before updating.');
+      check(!before.reconciliation || opts.source, 'Specify a reviewed --source after a scoped reconciliation.');
     } else check(!stat(current), 'Already installed. Use update.');
     const source = localDirectory(opts.source ?? before?.source);
     const candidate = path.join(scratch, '07_AI-Assets');
@@ -403,17 +591,7 @@ export function distribute(action, opts) {
         }
         stage = saved;
       } else if (update) {
-        const previous = fs.statSync(current, { bigint: true });
-        const exchanged = mac ? swapMacRelease(stage, current) :
-          spawnSync('/usr/bin/mv', ['--exchange', '--no-copy', '-T', '--', stage, current]);
-        // A helper may exit after the swap but before reporting success.
-        // Never clean up a stage that now holds the previous installation.
-        if (exchanged.status !== 0) {
-          const saved = fs.statSync(stage, { bigint: true, throwIfNoEntry: false });
-          if (saved?.dev !== previous.dev || saved.ino !== previous.ino) {
-            check(false, 'Atomic directory exchange unavailable. Previous version retained.');
-          }
-        }
+        swapAssetRelease(stage, current);
       } else fs.renameSync(stage, current);
     } catch (error) {
       for (const file of created.reverse()) {

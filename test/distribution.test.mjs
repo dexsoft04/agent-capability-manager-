@@ -200,6 +200,85 @@ test('asset updates preserve a verified prebuilt launcher and reject unknown rep
   assert.equal(fs.existsSync(alias), false);
 });
 
+test('a pinned reconciliation preserves unrelated drift and can restore the exact previous receipt', { skip: windows || supported.skip }, t => {
+  const { source, put, device, tmp } = fixture(t);
+  const skill = 'skills/personal/review/SKILL.md';
+  const sidecar = 'skills/personal/review/agents/openai.yaml';
+  const old = '---\nname: review\ndescription: Review.\n---\nDevice text.\n';
+  const updated = old.replace('---\nDevice', 'disable-model-invocation: true\n---\nDevice');
+  const sidecarBytes = 'policy:\n  allow_implicit_invocation: false\n';
+  put(skill, old);
+  const d = device('scoped');
+  const initial = d.run('install', '--source', source);
+  const installed = path.dirname(initial.policyRoot);
+  const receiptFile = path.join(installed, 'receipt.json');
+  const receipt = fs.readFileSync(receiptFile);
+  const other = path.join(installed, 'rules/AGENTS.md');
+  fs.appendFileSync(other, 'Local variation.\n');
+  const priorRules = fs.readFileSync(other);
+  const retainedDevice = fs.readFileSync(initial.deviceFile);
+  const digest = data => createHash('sha256').update(data).digest('hex');
+  function tree() {
+    const hash = createHash('sha256');
+    function walk(relative) {
+      const file = path.join(installed, relative);
+      const stat = fs.lstatSync(file);
+      hash.update(JSON.stringify([relative, stat.mode, stat.isDirectory() ? null :
+        stat.isSymbolicLink() ? fs.readlinkSync(file) : digest(fs.readFileSync(file))]));
+      if (stat.isDirectory()) for (const name of fs.readdirSync(file).sort()) {
+        if (!relative && name === 'receipt.json') continue;
+        walk(path.join(relative, name));
+      }
+    }
+    walk('');
+    return hash.digest('hex');
+  }
+  const baseline = tree();
+  const manifest = path.join(tmp, 'approved.json');
+  const plan = { version: 1, receiptSha256: digest(receipt), installedTreeSha256: baseline,
+    files: { [skill]: { before: digest(old), after: digest(updated) }, [sidecar]: { before: null, after: digest(sidecarBytes) } } };
+  const metadata = JSON.stringify(plan);
+  fs.writeFileSync(manifest, metadata, { mode: 0o600 });
+  const args = ['update', '--reconcile', manifest, '--source', source, '--expect', digest(metadata)];
+  put(skill, updated);
+  put(sidecar, sidecarBytes);
+  for (const dir of ['.', 'skills', 'skills/personal', 'skills/personal/review', 'skills/personal/review/agents'])
+    fs.chmodSync(path.join(source, dir), 0o700);
+  fs.chmodSync(path.join(source, skill), 0o600);
+  fs.chmodSync(path.join(source, sidecar), 0o600);
+  d.refuse('update', '--source', source);
+  d.refuse(...args, '--third-party-only');
+  d.refuse(...args.slice(0, -2));
+  assert.equal(d.run(...args, '--dry-run').status, 'preview');
+  fs.appendFileSync(other, 'Parallel edit.\n');
+  d.refuse(...args);
+  fs.writeFileSync(other, priorRules);
+  fs.appendFileSync(receiptFile, ' ');
+  d.refuse(...args);
+  fs.writeFileSync(receiptFile, receipt);
+  const result = d.run(...args);
+  assert.equal(result.status, 'reconciled');
+  assert.equal(result.tree, tree());
+  assert.equal(fs.readFileSync(path.join(installed, skill), 'utf8'), updated);
+  assert.equal(fs.readFileSync(path.join(installed, sidecar), 'utf8'), sidecarBytes);
+  assert.deepEqual(fs.readFileSync(other), priorRules);
+  assert.deepEqual(fs.readFileSync(initial.deviceFile), retainedDevice);
+  assert.deepEqual(fs.readFileSync(path.join(result.backup, 'receipt.json')), receipt);
+  assert.equal(d.run(...args).status, 'unchanged');
+  d.refuse('update');
+  const undo = ['update', '--rollback-reconciliation', '--expect', digest(metadata)];
+  assert.equal(d.run(...undo, '--dry-run').status, 'preview');
+  const backupRules = path.join(result.backup, 'rules/AGENTS.md');
+  fs.appendFileSync(backupRules, 'Changed backup.\n');
+  d.refuse(...undo);
+  fs.writeFileSync(backupRules, priorRules);
+  assert.equal(d.run(...undo).status, 'rolled-back');
+  assert.deepEqual(fs.readFileSync(receiptFile), receipt);
+  assert.equal(tree(), baseline);
+  assert.equal(fs.existsSync(path.join(installed, sidecar)), false);
+  d.refuse('update', '--source', source);
+});
+
 test('foreign links and out-of-tree entries fail before activation', supported, t => {
   const { source, put, device } = fixture(t);
   const a = device('a');
