@@ -163,8 +163,9 @@ test('doctor compares each registered adapter and distinguishes a planned native
   const role = report.capabilities.find(row => row.id === 'fixture_agent');
   assert.equal(role.engines.codex.status, 'native-definition-matched');
   for (const engine of engines.filter(name => name !== 'codex')) {
-    assert.deepEqual(role.engines[engine], { status: 'unsupported', result: 'gap' });
+    assert.equal(role.engines[engine].result, 'gap');
   }
+  assert.match(role.engines.pi.reason, /trusted ACM role library/);
   const extra = compareEnginePlans({ subagents: [{ id: 'role', mode: 'enabled' }] }, {
     source: { subagents: [{ id: 'role', status: 'native-project-role-preserved' }] },
     added: { subagents: [{ id: 'role', status: 'native-project-role-preserved', nativeTrust: 'locally-untrusted' }] },
