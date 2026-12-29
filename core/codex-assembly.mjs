@@ -47,7 +47,7 @@ function document(file, limit = 1024 * 1024) {
   } finally { fs.closeSync(fd); }
 }
 
-export function inspectCodexSelection(assembly, { root, dirs, config, named, addStamp, trust, readReference, skills, locateSkill, nativeSkills, sourceRoot, trustDirectory, trustExecutable, bestEffort, checkNativeMcp }) {
+export function inspectCodexSelection(assembly, { root, dirs, config, named, addStamp, trust, readReference, skills, locateSkill, nativeSkills, sourceRoot, trustDirectory, trustExecutable, bestEffort, checkNativeMcp, nativeGuidance }) {
   const results = {}, args = [], issues = [], fingerprints = [];
   function inspect(group, fn) {
     const argCount = args.length;
@@ -97,6 +97,8 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
       const user = findGuide(root, names);
       const project = dirs.slice(0, rootIndex + 1 || 1).reverse().filter(dir => dir !== root)
         .map(dir => findGuide(dir, [...names, ...fallback])).filter(Boolean);
+      if (user) nativeGuidance?.push({ kind: 'rules', scope: 'User', file: user.file });
+      for (const { file } of project) nativeGuidance?.push({ kind: 'rules', scope: 'Project', file });
       return { user, files: [user, ...project].filter(Boolean), budget };
     });
     if (assembly.rules) results.rules = inspect('rules.file', () => {

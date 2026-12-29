@@ -6,6 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { previewTable } from '../core/cli-preview.mjs';
+import { readSkillAuthor } from '../core/skill-summary.mjs';
 import { textWidth } from '../core/terminal-text.mjs';
 
 const cli = process.env.ACM_HELP_TEST_ENTRY ?? fileURLToPath(new URL('../bin/acm.mjs', import.meta.url));
@@ -13,23 +14,57 @@ const cli = process.env.ACM_HELP_TEST_ENTRY ?? fileURLToPath(new URL('../bin/acm
 test('preview columns wrap wide text and long IDs without dropping content', () => {
   const id = 'very-long-skill-id-for-an-installation-with-many-subsystem-workflows';
   const mixed = '用工具检查多语言项目的配置和上下文是否一致，并保留字段值。 Review findings and verify configuration.';
-  const rows = [['third-party', id, 'explicit', mixed], ['self', 'plain', 'visible', 'English description.']];
+  const author = 'An independent group with a long author attribution';
+  const rows = [[author, id, 'Manual', mixed], ['-', 'plain', 'Auto', 'English description.']];
   for (const width of [80, 120]) {
     const [header, ...lines] = previewTable('Skill', rows, width);
-    assert.match(header, /^Source +Skill +Mode +Description$/);
+    assert.match(header, /^Author +Skill +Trigger +Description$/);
     assert.ok(lines.every(line => textWidth(line) <= width));
     const skillStart = header.indexOf('Skill');
-    const modeStart = header.indexOf('Mode');
+    const modeStart = header.indexOf('Trigger');
     const start = header.indexOf('Description');
     const first = lines.slice(0, -1);
     assert.equal(first.map(line => line.slice(skillStart, modeStart).trim()).join(''), id);
+    assert.equal(first.map(line => line.slice(0, skillStart).replaceAll(' ', '')).join(''), author.replaceAll(' ', ''));
     assert.equal(first.map(line => line.slice(start).replaceAll(' ', '')).join(''), mixed.replaceAll(' ', ''));
     assert.equal(lines.at(-1).slice(start), 'English description.');
     assert.doesNotMatch(lines.join('\n'), /\n[-─]+\n|\|/);
   }
   const narrow = previewTable('Skill', rows, 32);
   assert.ok(narrow.every(line => textWidth(line) <= 32));
-  assert.match(narrow.join('\n'), /English description\./);
+  assert.match(narrow.join('\n'), /Description +English\n +description\./);
+});
+
+test('Skill authorship uses explicit local attribution and omits contacts, ambiguities and publisher names', t => {
+  const directory = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'acm-skill-author-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const file = path.join(directory, 'SKILL.md');
+  const put = value => fs.writeFileSync(file, `---\nname: example\ndescription: Example\n${value}---\n`);
+  const manifest = value => fs.writeFileSync(path.join(directory, 'package.json'), JSON.stringify(value));
+  const author = () => readSkillAuthor(file, 'example');
+  put('metadata:\n  author: 研发生态工具团队\n');
+  assert.equal(author(), '研发生态工具团队');
+  put('author: Team Example <maintainer@example.org>\n');
+  assert.equal(author(), 'Team Example');
+  put('metadata:\n  contributors:\n    author: Unrelated\n');
+  assert.equal(author(), undefined);
+  put('author: "Example \\u001b[31m"\n');
+  assert.equal(author(), undefined);
+  put('author: 作者@example.org\n');
+  assert.equal(author(), undefined);
+  put('author: Team Example\nmetadata:\n  author: Different Team\n');
+  assert.equal(author(), undefined);
+  put('author: Team Example\nauthor: Team Example\n');
+  assert.equal(author(), undefined);
+  put('');
+  manifest({ name: 'different-package', author: 'Unrelated', repository: 'https://github.com/org/repo' });
+  assert.equal(author(), undefined);
+  manifest({ name: 'example', publisher: 'Unrelated', repository: 'https://github.com/org/repo' });
+  assert.equal(author(), undefined);
+  manifest({ name: '@fixture/example', author: { name: 'Package Team', email: 'maintainer@example.org' } });
+  assert.equal(author(), 'Package Team');
+  put('author: Different Team\n');
+  assert.equal(author(), undefined);
 });
 
 test('public help and read-only JSON modes work through the CLI with a zero-config home', t => {
@@ -216,20 +251,21 @@ test('init templates, the current selection, and the default Skill list work tog
   assert.match(current, next);
   assert.equal(fs.readFileSync(dotenv, 'utf8'), projectSelection);
   const summary = ok('preview');
-  assert.match(summary, /^Env +demo, Tools for a focused work session/);
-  assert.match(summary, /Rules +AGENTS.demo.md, source demo, configured, native not checked\nInstructions +review-guidance.md/);
-  assert.match(summary, /Skills +visible 1, explicit 1, disabled 1 \(self 0, third-party 0, plugin 0, official 0, unknown 3\)/);
-  assert.match(summary, /MCP +2/);
-  assert.match(summary, /Hooks +2 selected, native required, native registrations not checked/);
-  assert.match(summary, /Context +unavailable/);
+  assert.match(summary, /^Env +demo\nDescription +Tools for a focused work session/);
+  assert.match(summary, /Rules\n  ACM \/ demo +No device source\n    AGENTS.demo.md\n\nInstructions\n  ACM \/ demo +No device source\n    review-guidance.md/);
+  assert.match(summary, /Skills +Auto 1 +Manual 1 +Disabled 1\nOwners +Self 0 +Other 0 +Plugin 0 +Official 0 +Unknown 3/);
+  assert.match(summary, /MCP +Selected 2/);
+  assert.match(summary, /Hooks +Selected 2 +Managed 0\nNative Hooks +Required\nRegistrations +Not probed/);
+  assert.match(summary, /Context +unavailable\nSkill index +unavailable\nGuidance +unavailable\nMCP schema +unavailable/);
   assert.match(summary, /Issues +1\n  (?:无法读取 device TOML 文件|agent-key references require the Linux agent-key integration)/);
   assert.doesNotMatch(summary, /ACM_DEMO_TOKEN/);
-  assert.match(summary, /unknown +repo-review +visible +Review repository changes for correctness and missing checks\./);
-  assert.match(summary, /unknown +release-check +explicit +No description available/);
+  assert.match(summary, /- +repo-review +Auto +Review repository changes for correctness and missing checks\./);
+  assert.match(summary, /- +release-check +Manual +No description available/);
+  assert.match(summary, /- +media-index +- +No description available/);
   assert.equal(ok('preview', '--skills'), summary);
   const expanded = ok('preview', '--skills', '--mcp', '--hooks');
   assert.equal(expanded, summary);
-  assert.match(expanded, /^Source +Skill +Mode +Description$/m);
+  assert.match(expanded, /^Author +Skill +Trigger +Description$/m);
   assert.match(expanded, /^Source +MCP +Mode +Description$/m);
   assert.match(expanded, /^demo +docs_search +enabled +Search the project documentation\.$/m);
   assert.match(expanded, /^Source +Hook +Mode +Description$/m);

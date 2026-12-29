@@ -1,18 +1,20 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { libraryOrigin, skillIndexBytes, skillOrigins } from './assembly-size.mjs';
 import { capabilityDescriptions, skillModes } from './assembly.mjs';
 import { assemblyAssets } from './plan.mjs';
-import { readSkillSummary } from './skill-summary.mjs';
-import { padText, textWidth, wrapText } from './terminal-text.mjs';
+import { readSkillAuthor, readSkillSummary } from './skill-summary.mjs';
+import { graphemes, padText, segmentWidth, textWidth, wrapText } from './terminal-text.mjs';
 
 const origins = [...skillOrigins, 'unknown'];
 const unavailable = 'unavailable';
 const noDescription = 'No description available';
 const byteLabel = value => Number.isFinite(value) ? `${value} B` : unavailable;
 const label = value => value.replace(/[\p{Cc}\u2028\u2029]+/gu, ' ').trim();
+const ownerLabels = { self: 'Self', 'third-party': 'Other', plugin: 'Plugin', official: 'Official', unknown: 'Unknown' };
+const triggers = { visible: 'Auto', explicit: 'Manual', disabled: '-' };
 
-function staticMetadata(assembly, device) {
-  const assets = assemblyAssets(device);
+function staticMetadata(assembly, assets, guidance, skillFiles) {
   const skills = [], estimate = {};
   for (const row of assembly.skills) {
     let origin = 'unknown';
@@ -20,18 +22,15 @@ function staticMetadata(assembly, device) {
       const asset = assets.locateSkill(row.id, () => {});
       if (asset) {
         origin = libraryOrigin(asset.kind);
+        skillFiles?.set(row.id, asset.file);
         const bytes = row.mode === 'visible' ? skillIndexBytes(asset.file, row.id) : undefined;
         if (bytes !== undefined) estimate.skillIndexBytes = (estimate.skillIndexBytes ?? 0) + bytes;
       }
     } catch { /* Unverifiable assets do not contribute to an estimate. */ }
     skills.push({ ...row, origin });
   }
-  for (const kind of ['rules', 'instructions']) {
-    if (!assembly[kind]) continue;
-    try {
-      const { body } = assets.readReference(kind, assembly[kind].file);
-      estimate.instructionBytes = (estimate.instructionBytes ?? 0) + Buffer.byteLength(body);
-    } catch { /* The document size is unavailable. */ }
+  for (const { bytes } of Object.values(guidance)) {
+    if (bytes !== undefined) estimate.instructionBytes = (estimate.instructionBytes ?? 0) + bytes;
   }
   if (Object.keys(estimate).length) estimate.contextBytes = Object.values(estimate).reduce((sum, bytes) => sum + bytes, 0);
   return { skills, estimate };
@@ -44,12 +43,10 @@ function expand(rows, source) {
   ]);
 }
 
-function skillRows(skills, layers, device, nativeRows, skillFiles) {
+function skillRows(skills, layers, assets, nativeRows, skillFiles, preview = false) {
   const configured = capabilityDescriptions(layers, 'skills');
   const verified = new Map(nativeRows.map(row => [row.id, row]));
-  const assets = device && assemblyAssets(device);
-  function purpose(row) {
-    if (configured.has(row.id)) return configured.get(row.id);
+  function metadataFile(row) {
     const native = verified.get(row.id);
     let file = skillFiles?.get(row.id);
     if (!file && native?.status === 'native-skill-matched') file = native.nativePath;
@@ -57,9 +54,15 @@ function skillRows(skills, layers, device, nativeRows, skillFiles) {
       try { file = assets?.locateSkill(row.id, () => {})?.file; }
       catch { /* An unverified asset has no display metadata. */ }
     }
-    return (file && readSkillSummary(file, row.id.split(':').at(-1))?.description) || noDescription;
+    return file;
   }
-  return groupedRows(skills, row => libraryOrigin(row.origin), purpose);
+  return [...Map.groupBy(skills, row => libraryOrigin(row.origin))].flatMap(([owner, rows]) => rows.map(row => {
+    const file = metadataFile(row);
+    const id = row.id.split(':').at(-1);
+    const description = configured.get(row.id) ?? (file && readSkillSummary(file, id)?.description) ?? noDescription;
+    const author = preview && file && readSkillAuthor(file, id);
+    return [preview ? author || '-' : owner, row.id, preview ? triggers[row.mode] ?? '-' : row.mode, description];
+  }));
 }
 
 function groupedRows(rows, sourceOf, descriptionOf, modeOf = row => row.required ? 'required' : row.mode ?? row.status ?? 'selected') {
@@ -67,19 +70,23 @@ function groupedRows(rows, sourceOf, descriptionOf, modeOf = row => row.required
     [source, row.event ? `${row.id} ${row.event}` : row.id, modeOf(row), descriptionOf(row) || noDescription]));
 }
 
-export function previewTable(name, rows, columns) {
-  const headings = ['Source', name, 'Mode', 'Description'];
+export function previewTable(name, rows, columns, skills = name === 'Skill') {
+  const headings = skills ? ['Author', name, 'Trigger', 'Description'] : ['Source', name, 'Mode', 'Description'];
   if (columns < 48) {
-    return [...wrapText(headings.join('  '), columns), ...rows.flatMap(([source, id, mode, description]) => [
-      '', ...wrapText([source, id, mode].join('  '), columns), ...wrapText(description, columns - 2).map(line => `  ${line}`),
-    ])];
+    return rows.flatMap((row, rowIndex) => [
+      ...(rowIndex ? [''] : []), ...row.flatMap((value, index) => {
+        const heading = headings[index].padEnd(13);
+        return wrapText(value, columns - heading.length).map((line, number) =>
+          `${number ? ' '.repeat(heading.length) : heading}${line}`);
+      }),
+    ]);
   }
   const naturalWidths = rows.reduce((widths, row) => widths.map((width, index) => Math.max(width, textWidth(row[index]))),
     headings.slice(0, -1).map(textWidth));
-  const source = Math.min(naturalWidths[0], Math.max(11, Math.floor(columns / 6)));
+  const source = Math.min(naturalWidths[0], Math.max(11, Math.floor(columns / (skills ? 5 : 6))));
   const mode = Math.min(naturalWidths[2], Math.max(8, Math.floor(columns / 7)));
   const remaining = columns - source - mode - 6;
-  const title = Math.min(naturalWidths[1], Math.floor(remaining / 2));
+  const title = Math.min(naturalWidths[1], Math.ceil(remaining / 2));
   const widths = [source, title, mode, remaining - title];
   return [headings, ...rows].flatMap(row => {
     const cells = row.map((text, index) => wrapText(text, widths[index]));
@@ -97,26 +104,104 @@ function bindingSource(kind, layers, row) {
   return declaration ? (declaration[0] ?? 'common') : 'unknown';
 }
 
-function guidanceField(kind, assembly, native, report, layers) {
-  const declared = assembly?.[kind];
-  const observed = native?.[kind] ?? report[kind];
-  const name = declared?.file ?? observed?.file;
-  if (!name) return 'none';
-  const layer = layers.findLast(([, item]) => item[kind]?.file === name);
-  const source = layer ? layer[0] ?? 'common' : 'native';
-  return [name, `source ${source}`, observed?.status ?? 'configured, native not checked', observed?.description].filter(Boolean).join(', ');
+function resolveGuidance(assembly, assets, device) {
+  const rows = {};
+  for (const kind of ['rules', 'instructions']) {
+    const file = assembly?.[kind]?.file;
+    if (!file) continue;
+    const root = device?.roots?.[kind];
+    if (typeof root !== 'string' || !path.isAbsolute(root)) {
+      rows[kind] = { file, problem: 'No device source' };
+      continue;
+    }
+    try {
+      const { canonical, body } = assets.readReference(kind, file);
+      rows[kind] = { file: canonical, bytes: Buffer.byteLength(body) };
+    } catch (error) {
+      const missing = ['ENOENT', 'ENOTDIR'].includes(error.code);
+      rows[kind] = { file: path.join(root, file), problem: missing ? 'Source missing' : 'Source unverified' };
+    }
+  }
+  return rows;
 }
 
-function previewFields(fields, columns, safe) {
-  const width = Math.max(...fields.map(([name]) => name.length)) + 2;
+const guidanceStatuses = {
+  'native-file-matched': 'Native path matched',
+  'native-candidate': 'Native path matched',
+  'native-instructions-matched': 'Native configuration matched',
+  'session-instructions': 'Session delivery planned',
+  'session-append': 'Session delivery planned',
+  skipped: 'Engine check failed',
+  blocked: 'Engine check failed',
+  unverified: 'Engine check failed',
+};
+
+function guidanceLines(name, selection, observed, entries, source, attempted, columns, safe) {
+  const lines = [name];
+  const files = new Map();
+  for (const entry of entries) {
+    let file;
+    try { file = fs.realpathSync(entry.file); }
+    catch { file = entry.file; }
+    const row = files.get(file) ?? { status: 'Native source found', entries: [] };
+    row.entries.push(entry);
+    files.set(file, row);
+  }
+  if (selection) {
+    const row = files.get(selection.file) ?? { entries: [] };
+    row.status = selection.problem ?? guidanceStatuses[observed?.status] ??
+      (attempted ? 'Engine check unavailable' : 'Engine not probed');
+    row.source = source;
+    if (row.status === 'Engine check failed' && row.entries.length) row.status += ' / Native source found';
+    files.set(selection.file, row);
+  }
+  if (!files.size) lines.push('  None selected');
+  const appendPath = (file, indent) => {
+    let part = '', width = 0;
+    for (const { segment } of graphemes.segment(safe(file))) {
+      const size = segmentWidth(segment);
+      if (width + size > columns - indent.length) {
+        lines.push(indent + part);
+        part = '';
+        width = 0;
+      }
+      part += segment;
+      width += size;
+    }
+    lines.push(indent + part);
+  };
+  for (const [file, row] of files) {
+    lines.push(...previewFields([[row.source ? `ACM / ${row.source}` : `Native / ${row.entries[0].scope}`, row.status]], columns - 2, safe)
+      .map(line => '  ' + line));
+    appendPath(file, '    ');
+    for (const entry of row.entries.filter(entry => entry.file !== file)) {
+      lines.push(`    ${entry.scope} entry`);
+      appendPath(entry.file, '      ');
+    }
+    if (row.entries.length > 1) lines.push(`    Native entries  ${row.entries.length}`);
+  }
+  return lines;
+}
+
+function previewFields(fields, columns, safe, minimumWidth = 0) {
+  const width = Math.max(minimumWidth, Math.max(...fields.map(([name]) => name.length)) + 2);
+  if (columns - width < 20) {
+    return fields.flatMap(([name, value]) => [
+      ...wrapText(safe(name), columns), ...wrapText(safe(value), columns - 2).map(line => '  ' + line),
+    ]);
+  }
   const indent = ' '.repeat(width);
   return fields.flatMap(([name, value]) => wrapText(safe(value), columns - width)
     .map((part, index) => `${index ? indent : name.padEnd(width)}${part}`));
 }
 
-export function printPreview(report, { flags, layers, assembly, device, description, action = 'preview', skillFiles, redact }) {
+export function printPreview(report, { flags, layers, assembly, device, description, action = 'preview', skillFiles, nativeGuidance = [], redact }) {
   const native = report.native?.selection;
-  const metadata = !report.engine && !report.context?.engine && assembly && device ? staticMetadata(assembly, device) : undefined;
+  const assets = device && assemblyAssets(device);
+  const guidance = action === 'preview' || !report.engine && !report.context?.engine
+    ? resolveGuidance(assembly, assets, device) : {};
+  const metadata = !report.engine && !report.context?.engine && assembly && assets
+    ? staticMetadata(assembly, assets, guidance, skillFiles) : undefined;
   const skills = report.assembly?.skills && native ? report.assembly.skills :
     report.skills ?? metadata?.skills ?? report.assembly?.skills ??
     (report.items ?? []).map(row => ({ ...row, mode: row.mode === 'universal' ? 'visible' : row.mode, origin: 'unknown' }));
@@ -148,26 +233,45 @@ export function printPreview(report, { flags, layers, assembly, device, descript
   if (action === 'preview') {
     const columns = Math.max(20, process.stdout.columns || 120);
     const safe = value => label(redact(value));
-    const hookRegistration = Array.isArray(native?.hooks?.bindings)
-      ? `${registrations.length} native registration${registrations.length === 1 ? '' : 's'} verified` : 'native registrations not checked';
+    const engine = report.context?.engine ?? (typeof report.engine === 'string' ? report.engine : undefined);
+    const guidanceChecked = ['codex', 'pi', 'claude'].includes(engine) && !report.simulation;
+    const modes = { Auto: 'visible', Manual: 'explicit', Disabled: 'disabled' };
+    const skillCount = mode => skills.filter(row => row.mode === mode).length;
+    const selectionSource = { cli: 'CLI', dotenv: 'Project .env', process: 'Process ACM_ENVS' };
+    const source = selectionSource[report.selection?.envs[0]?.source];
     const fields = [
-      ['Env', `${names.join(', ') || 'common'}${description ? `, ${description}` : ''}`],
-      ['Rules', guidanceField('rules', assembly, native, report, layers)],
-      ['Instructions', guidanceField('instructions', assembly, native, report, layers)],
-      ['Skills', `${skillModeCounts.replaceAll(' · ', ', ')} (${skillOriginCounts.replaceAll(' · ', ', ')})`],
-      ['MCP', String(mcpNames.length)],
-      ['Hooks', `${hookCount} selected, ${required ? 'native required' : 'native not required by ACM'}, ${hookRegistration}${report.codexHookAccount ? `, Codex account ${report.codexHookAccount}` : ''}${report.claudeHookAccount ? `, Claude account ${report.claudeHookAccount}` : ''}`],
-      ['Context', `${typeof estimate.contextBytes === 'number' ? '~' : ''}${byteLabel(estimate.contextBytes)} (Skill index ${byteLabel(estimate.skillIndexBytes)}, instructions ${byteLabel(estimate.instructionBytes)}, MCP schema ${byteLabel(estimate.mcpSchemaBytes)})`],
-      ['Issues', issues.length ? String(issues.length) : 'none'],
+      ['Env', names.join(', ') || 'common'],
+      ...(description ? [['Description', description]] : []),
+      ...(source ? [['Selection', source]] : []),
+      ...(layers.length > 1 ? [['Layers', layers.map(([name]) => name ?? 'common').join(' → ')]] : []),
+      ['Engine', engine ?? 'Not probed'],
     ];
-    const lines = previewFields(fields, columns, safe);
-    const limit = 16;
-    for (const issue of issues.slice(0, limit)) lines.push(...wrapText(safe(issue), columns - 2).map(part => `  ${part}`));
-    if (issues.length > limit) lines.push(`  ${issues.length - limit} more. Run acm preview --json.`);
+    const lines = previewFields(fields, columns, safe, 16);
+    for (const [kind, name] of [['rules', 'Rules'], ['instructions', 'Instructions']]) {
+      const layer = layers.findLast(([, item]) => item[kind]?.file);
+      lines.push('', ...guidanceLines(name, guidance[kind], native?.[kind] ?? report[kind],
+        nativeGuidance.filter(row => row.kind === kind), layer?.[0] ?? 'common', guidanceChecked, columns, safe));
+    }
+    const total = `${Number.isFinite(estimate.contextBytes) ? '~' : ''}${byteLabel(estimate.contextBytes)}`;
+    lines.push('', ...previewFields([
+      ['Skills', Object.entries(modes).map(([name, mode]) => `${name} ${skillCount(mode)}`).join('  ')],
+      ['Owners', origins.map(origin => `${ownerLabels[origin]} ${skills.filter(row => libraryOrigin(row.origin) === origin).length}`).join('  ')],
+      ['MCP', `Selected ${mcpNames.length}`],
+      ['Hooks', `Selected ${hookCount - managed.length}  Managed ${managed.length}`],
+      ['Native Hooks', required ? 'Required' : 'Optional'],
+      ['Registrations', Array.isArray(native?.hooks?.bindings) ? `Verified ${registrations.length}` : 'Not probed'],
+      ...[['Codex account', report.codexHookAccount], ['Claude account', report.claudeHookAccount]].filter(([, account]) => account),
+      ['Context', total],
+      ['Skill index', byteLabel(estimate.skillIndexBytes)],
+      ['Guidance', byteLabel(estimate.instructionBytes)],
+      ['MCP schema', byteLabel(estimate.mcpSchemaBytes)],
+      ['Issues', issues.length ? String(issues.length) : 'None'],
+    ], columns, safe, 16));
+    for (const issue of issues) lines.push(...wrapText(safe(issue), columns - 2).map(part => `  ${part}`));
     const addTable = (name, rows) => {
       if (rows.length) lines.push('', ...previewTable(name, rows.map(row => row.map(safe)), columns));
     };
-    addTable('Skill', skillRows(skills, layers, device, native?.skills ?? [], skillFiles));
+    addTable('Skill', skillRows(skills, layers, assets, native?.skills ?? [], skillFiles, true));
     const mcpDescriptions = capabilityDescriptions(layers, 'mcp');
     addTable('MCP', groupedRows(mcp, row => bindingSource('mcp', layers, row), row =>
       mcpDescriptions.get(row.id.toLowerCase()) ?? row.description));
@@ -200,7 +304,7 @@ export function printPreview(report, { flags, layers, assembly, device, descript
     lines.push(...shown.map(issue => `  ${label(issue)}`));
     if (shown.length < issues.length) lines.push(`  ${issues.length - shown.length} more. Run ${action} with --json.`);
   }
-  if (flags.skills && skills.length) lines.push('', ...previewTable('Skill', skillRows(skills, layers, device, native?.skills ?? [], skillFiles), 120));
+  if (flags.skills && skills.length) lines.push('', ...previewTable('Skill', skillRows(skills, layers, assets, native?.skills ?? [], skillFiles), 120, false));
   if (flags.mcp) lines.push('MCP list', ...expand(mcp, row => bindingSource('mcp', layers, row)));
   if (flags.hooks) lines.push('Hook list', ...expand([...hooks, ...registrations], row => bindingSource('hooks', layers, row)));
   if (managed.length) lines.push('', ...previewTable('Hook', managed, 120));

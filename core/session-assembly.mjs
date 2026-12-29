@@ -157,11 +157,14 @@ function checkGuide(readReference, kind, file) {
   return ref;
 }
 
-function claudeHasNativeGuide(root, workspace, file) {
-  if (real(path.join(root, 'CLAUDE.md')) === file) return true;
+function claudeNativeGuide(root, workspace, file) {
+  const user = path.join(root, 'CLAUDE.md');
+  if (real(user) === file) return { scope: 'User', file: user };
   for (let dir = workspace; ; dir = path.dirname(dir)) {
-    if (['CLAUDE.md', '.claude/CLAUDE.md', 'CLAUDE.local.md'].some(name => real(path.join(dir, name)) === file)) return true;
-    if (dir === path.dirname(dir)) return false;
+    const entry = ['CLAUDE.md', '.claude/CLAUDE.md', 'CLAUDE.local.md'].map(name => path.join(dir, name))
+      .find(candidate => real(candidate) === file);
+    if (entry) return { scope: 'Project', file: entry };
+    if (dir === path.dirname(dir)) return;
   }
 }
 
@@ -171,7 +174,7 @@ const outcome = (fn, keys) => {
   }
 };
 
-export function prepareNativeSession(policy, device, context, ambient = process.env) {
+export function prepareNativeSession(policy, device, context, ambient = process.env, nativeGuidance) {
   const { engine, workspace } = context;
   const verifiedVersions = nativeEngines[engine].versions;
   const { assembly } = resolveSelection(policy, device, context);
@@ -185,7 +188,9 @@ export function prepareNativeSession(policy, device, context, ambient = process.
     if (!file) continue;
     guidance[kind] = outcome(() => {
       const ref = checkGuide(readReference, kind, file);
-      if (engine === 'claude' && claudeHasNativeGuide(root, workspace, ref.canonical)) {
+      const native = engine === 'claude' && claudeNativeGuide(root, workspace, ref.canonical);
+      if (native) {
+        nativeGuidance?.push({ kind, ...native });
         return { status: 'native-candidate', bytes: Buffer.byteLength(ref.body) };
       }
       documents[kind] = ref;

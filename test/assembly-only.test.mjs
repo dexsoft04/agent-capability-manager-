@@ -168,8 +168,8 @@ test('preview lists inherited Skill purposes without changing plans or native la
     assert.equal(result.status, 0, result.stderr || result.stdout);
     return result.stdout;
   };
-  assert.match(human('preview', ...native), /alpha +visible +Fixture skill\./);
-  assert.match(human('preview', ...native), /Hooks +0 selected, native required, 1 native registration verified/);
+  assert.match(human('preview', ...native), /alpha +Auto +Fixture skill\./);
+  assert.match(human('preview', ...native), /Hooks +Selected 0 +Managed 0\nNative Hooks +Required\nRegistrations +Verified 1/);
   assert.match(human('preview', ...native), /^native +SessionStart 1\.1 +registered +No description available$/m);
 
   f.policy.skills.descriptions = { alpha: '公共用途。', beta: '另一个用途。', 'doc-only': 'Unselected.' };
@@ -183,20 +183,29 @@ test('preview lists inherited Skill purposes without changing plans or native la
   assert.deepEqual(ok(f.invoke('preview', ...native, '--skills', '--json')), before);
   assert.deepEqual(ok(f.invoke(...launch)).argv, argv);
   const nativePreview = human('preview', ...native);
-  assert.match(nativePreview, /alpha +visible +继承层用途。/);
-  assert.match(nativePreview, /beta +disabled +另一个用途。/);
-  assert.match(nativePreview, /sample-official +visible +Built-in summary\./);
-  assert.match(nativePreview, /sample:format +visible +Format text\./);
-  assert.match(nativePreview, /^Rules +dev\/AGENTS\.md, source sample, native-file-matched$/m);
-  assert.match(nativePreview, /^Instructions +sample\.md, source sample, session-instructions$/m);
+  assert.match(nativePreview, /alpha +Auto +继承层用途。/);
+  assert.match(nativePreview, /beta +- +另一个用途。/);
+  assert.match(nativePreview, /sample-official +Auto +Built-in summary\./);
+  assert.match(nativePreview, /sample:format +Auto +Format text\./);
+  assert.match(nativePreview, /^Rules\n  ACM \/ sample +Native path matched$/m);
+  assert.match(nativePreview, /^Instructions\n  ACM \/ sample +Session delivery planned$/m);
+  const rules = f.abs('library/rules/dev/AGENTS.md');
+  const nativeRule = f.abs('native/AGENTS.md');
+  const projectRule = f.abs('work/AGENTS.override.md');
+  const instructions = f.abs('library/notes/sample.md');
+  for (const file of [rules, nativeRule, projectRule, instructions]) {
+    assert.equal(nativePreview.split(file).length, 2);
+  }
+  assert.ok(nativePreview.indexOf(rules) < nativePreview.indexOf(projectRule));
+  assert.doesNotMatch(nativePreview, /^    .*\/work\/AGENTS\.md$/m);
   assert.match(nativePreview, /^native +fixture-server +enabled +查询 fixture records 与事件。$/m);
   assert.doesNotMatch(nativePreview, /Hidden body|doc-only|\/usr\/bin\/true|Fixture independent developer text/);
   const common = human('preview');
-  assert.match(common, /alpha +visible +公共用途。/);
+  assert.match(common, /alpha +Auto +公共用途。/);
   assert.match(common, /^common +fixture-server +enabled +Search fixture records\.$/m);
   const named = human('preview', '--env', 'project');
-  assert.match(named, /alpha +disabled +继承层用途。/);
-  assert.match(named, /beta +disabled +项目用途。/);
+  assert.match(named, /alpha +- +继承层用途。/);
+  assert.match(named, /beta +- +项目用途。/);
   assert.match(human('desc', 'project', '--skills'), /项目用途。/);
 
   const ids = Array.from({ length: 40 }, (_, index) => `notebook-${String(index).padStart(2, '0')}`);
@@ -204,8 +213,29 @@ test('preview lists inherited Skill purposes without changing plans or native la
   f.put('work/.env', 'ACM_ENVS=notebook\n');
   const notebook = human('preview');
   assert.match(notebook, /^Env +notebook\b/);
-  assert.equal(notebook.match(/notebook-\d+ +explicit +No description available/g)?.length, ids.length);
+  assert.equal(notebook.match(/notebook-\d+ +Manual +No description available/g)?.length, ids.length);
   assert.equal(human('preview', '--skills'), notebook);
+});
+
+test('text preview resolves only effective guidance and distinguishes missing or rejected paths', unix, t => {
+  const f = fixture(t);
+  const inherited = 'long directory with spaces/配置与工程约束/AGENTS.md';
+  const original = f.put(`library/rules/${inherited}`, 'Inherited project rules.\n');
+  const root = 'home/.agents/acm/';
+  f.put(root + 'config.toml', encodeToml({ ...f.policy, rules: { file: 'dev/AGENTS.md' } }));
+  f.put(root + 'profiles/base-guide.toml', encodeToml({ rules: { file: inherited } }));
+  f.put(root + 'profiles/guide.toml', encodeToml({ include: ['base-guide'], instructions: { file: 'missing.md' } }));
+  const result = f.invoke('preview', '--env', 'guide');
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^  ACM \/ base-guide +Engine not probed$/m);
+  assert.ok(result.stdout.includes(original));
+  assert.ok(!result.stdout.includes(f.abs('library/rules/dev/AGENTS.md')));
+  assert.match(result.stdout, /^  ACM \/ guide +Source missing$/m);
+  assert.ok(result.stdout.includes(f.abs('library/notes/missing.md')));
+  fs.symlinkSync(f.abs('library/notes/sample.md'), f.abs('library/notes/missing.md'));
+  const redirected = f.invoke('preview', '--env', 'guide');
+  assert.match(redirected.stdout, /^  ACM \/ guide +Source unverified$/m);
+  assert.ok(!redirected.stdout.includes(f.abs('library/notes/sample.md')));
 });
 
 test('a verified prefixed entry checks the wrapper’s Codex home and preserves native arguments', unix, t => {

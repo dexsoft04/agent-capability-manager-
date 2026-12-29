@@ -44,12 +44,13 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
   const resolvedEnvs = layers.slice(1).map(([name]) => name);
   const assembly = mergeAssemblyLayers(layers, conflicts);
   const skillFiles = action === 'preview' && !opts.json ? new Map() : undefined;
+  const nativeGuidance = skillFiles && [];
   const output = opts.json ? data => outputJson(data, io.redact) : (report, device) => {
     if (action === 'registry') return printRegistry(report, launchVariables, io.redact);
     if (!['preview', 'doctor', 'resolve'].includes(action)) return printOperation(action, report, io.redact);
     const description = names.length ? names.map(name => profileDescriptions?.[name]).filter(Boolean).join(' · ') : commonDescription;
     printPreview(report, { flags: { skills: action === 'preview' || skills, mcp, hooks },
-      layers, assembly, device, description, action, skillFiles, redact: io.redact });
+      layers, assembly, device, description, action, skillFiles, nativeGuidance, redact: io.redact });
   };
   const variables = launchDeclarations(policy, names, dotenv, conflicts);
   const ambient = overlayLaunchVariables(overlayLaunchVariables(process.env, variables), dotenv);
@@ -137,10 +138,10 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
   const target = nativeAdapter && !entry && opts.engine === 'pi' ? managedPiDevice(device, ambient) : { device };
   const callerEnv = target.installRoot ? { ...ambient, PI_MANAGED_INSTALL_ROOT: target.installRoot } : ambient;
   const mcpIssues = [];
-  const planOptions = { ambient: nativeAmbient, skillFiles, ...(inspecting && { checkNativeMcp: (id, command) => {
+  const planOptions = { ambient: nativeAmbient, skillFiles, nativeGuidance, ...(inspecting && { checkNativeMcp: (id, command) => {
     if (!hasExecutable(command, ambient, context.workspace)) mcpIssues.push(`MCP ${id}: command is unavailable.`);
   } }) };
-  const plan = nativeAdapter ? prepareNativeSession(policy, device, context, target.installRoot ? callerEnv : nativeAmbient)
+  const plan = nativeAdapter ? prepareNativeSession(policy, device, context, target.installRoot ? callerEnv : nativeAmbient, nativeGuidance)
     : prepare(policy, device, context, { ...planOptions, inspectNativeSources: !nativeLaunch && action !== 'run' });
   plan.view.issues.push(...entryIssues, ...mcpIssues, ...[target.issue].filter(Boolean));
   const managed = prepareManagedHooks(hookSelection.ids, {
