@@ -279,7 +279,8 @@ export function previewContext(estimate, { nativeInspection, columns, safe }) {
   ], columns, safe, 16)];
   const scope = estimate.mcpSchemaBytes === undefined
     ? 'Excludes uncounted native sources and MCP schemas.' : 'Excludes uncounted native sources.';
-  lines.push(...wrapText(scope, columns - 2).map(line => `  ${line}`));
+  const notes = ['Skill index counts name, newline and description. First model requests may differ.', scope];
+  lines.push(...notes.flatMap(note => wrapText(note, columns - 2).map(line => `  ${line}`)));
   return lines;
 }
 

@@ -21,6 +21,7 @@ test('context preview partitions the existing estimate without changing its JSON
   assert.equal(JSON.parse(JSON.stringify(estimate)).contextBytes, 5_608);
   assert.deepEqual(Object.keys(estimate), ['skills', 'contextBytes', 'skillIndexBytes', 'instructionBytes']);
   assert.match(show(estimate, true), /ACM Managed +2,375 B\nNative Skills +1,011 B\nPlugin Skills +2,222 B\nTotal +5,608 B/);
+  assert.match(show(estimate, true, 100), /Skill index counts name, newline and description\. First model requests may differ\./);
   const empty = assemblySize([], [], [{ bytes: 1_000 }], { inventoriesNativeSkills: true });
   assert.match(show(empty, true), /Native Skills +0 B counted\nPlugin Skills +0 B counted/);
   assert.match(show(assemblySize([], [], [{ bytes: 1_000 }]), true), /Native Skills +Not counted\nPlugin Skills +Not counted/);
