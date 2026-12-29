@@ -61,6 +61,10 @@ Linux 上可在 Orca Settings → Agents 的 **Command** 栏使用 `acm -- codex
 
 Linux Codex 可将可信库中尚未原生注册的选中 Skill 投递到本次 app-server 的技能目录。ACM 在协议初始化后调用原生 `skills/extraRoots/set`，保留宿主另行提交的额外目录。普通本机 TUI 和 `codex exec` 通过私有 Unix WebSocket 使用本次 app-server，仍由原生 Codex 客户端启动。仅显式调用的会话副本带有原生调用策略，原件不受写入。在 TUI 中可键入 `$技能名` 后按 Tab 接受原生候选。独立引擎管理、显式原生 profile、远端及云入口保持原生启动行为。
 
+ACM 为本机 `codex exec` 打开私有桥前，按 Codex 的原生规则检查有效工作目录的 Git 祖先标记，并保留显式 `--skip-git-repo-check` 的语义。`--ephemeral` 和 `--web-search disabled` 要求原生本地执行，与通过该桥投递会话 Skill 冲突。ACM 提示原因并保留失败状态。客户端主动使用 stdio app-server 时，可在其原生线程请求中设置临时会话、搜索模式并使用选中的会话 Skill。
+
+Git 检查以 `-C` 或 `--cd` 指定的有效路径为准。Codex 0.180 的远端 exec 仍会拒绝这两个工作目录参数，即使目标满足 Git 检查。
+
 Codex 的 Manual 在 `agents/openai.yaml` 将 `policy.allow_implicit_invocation` 设为 `false`。缺省允许隐式调用。`SKILL.md` 提供名称、说明和正文。Codex 0.176 起默认只在模型初始清单中列出 Auto 技能的名称与位置，仍可由设备通过原生 `omit_skill_descriptions` 偏好选择展示说明。Manual 可从原生技能目录显式选入并传送正文，默认清单不出现该名称。ACM 的上下文估算按计入的名称及说明计算，实际模型输入受原生版本与偏好影响。 [Codex Skill 文档](https://learn.chatgpt.com/docs/build-skills)
 
 `acm doctor --all-engines --env NAME` 使用已注册的适配器对同一份声明核对投递计划。它列出各引擎缺失或需要独立发现证据的条目。插件、项目和登录入口的原生发现仍由引擎处理。新进程的模型可选清单、手动触发、实际工具、Hook 与变量由各自验证入口确认。
