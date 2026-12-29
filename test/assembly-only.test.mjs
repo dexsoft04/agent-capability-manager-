@@ -879,13 +879,40 @@ test('project-native roles stay native and cannot be overwritten by ACM', { skip
   assert.match(JSON.parse(conflict.stdout).issues.join(' '), /Codex 项目原生角色同名/);
 
   fs.writeFileSync(local, fs.readFileSync(native));
-  f.put('library/agents/fixture.toml', fs.readFileSync(native));
+  const source = f.put('library/agents/fixture.toml', fs.readFileSync(native));
   f.device.roots.subagents = f.abs('library/agents');
   f.saveDevice();
   fs.unlinkSync(native);
-  const projection = f.invoke(...args);
-  assert.equal(projection.status, 0);
-  assert.match(JSON.parse(projection.stdout).issues.join(' '), /Codex 项目原生角色同名/);
+  assert.equal(ok(f.invoke(...args)).native.selection.subagents[0].status, 'native-project-role-preserved');
+  fs.writeFileSync(local, fs.readFileSync(source, 'utf8').replace('Fixture.', 'Other instructions.'));
+  assert.match(ok(f.invoke(...args)).issues.join(' '), /Codex 项目原生角色同名/);
+});
+
+test('selected Linux roles reference the full reviewed file only for that session', { skip: process.platform !== 'linux' }, t => {
+  const f = fixture(t);
+  const role = f.abs('native/agents/fixture.toml');
+  const original = fs.readFileSync(role, 'utf8');
+  fs.unlinkSync(role);
+  const source = f.put('library/agents/fixture.toml', original + 'sandbox_mode = "read-only"\n');
+  f.device.roots.subagents = path.dirname(source);
+  f.saveDevice();
+  const inspect = (...selection) => ok(f.invoke('preview', '--json', '--engine', 'codex', ...selection));
+  const start = (...selection) => ok(f.invoke(...selection, '--', 'codex', 'Probe'));
+  const ref = 'agents.fixture_agent.config_file=' + JSON.stringify(source);
+  for (const mode of ['read-only', 'workspace-write']) {
+    const reviewed = original + 'sandbox_mode = ' + JSON.stringify(mode) + '\n';
+    fs.writeFileSync(source, reviewed);
+    assert.equal(inspect('--env', 'sample').native.selection.subagents[0].status, 'session-agent-configured');
+    assert.ok(start('--env', 'sample').argv.includes(ref));
+    assert.ok(!start().argv.includes(ref));
+    assert.equal(fs.readFileSync(source, 'utf8'), reviewed);
+    assert.equal(fs.existsSync(role), false);
+  }
+  fs.writeFileSync(source, original + 'sandbox_mode = "danger-full-access"\n');
+  const unverified = inspect('--env', 'sample');
+  assert.equal(unverified.native.selection.subagents[0].status, 'skipped');
+  assert.match(unverified.issues.join(' '), /未验证的运行或权限覆盖/);
+  assert.ok(!start('--env', 'sample').argv.includes(ref));
 });
 
 test('role discovery stops at the project boundary for both Codex account homes', { skip: process.platform !== 'linux' }, t => {

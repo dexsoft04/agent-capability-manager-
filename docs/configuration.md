@@ -113,7 +113,7 @@ Codex 资产分发中的 Hook 模板可用 `command = 'python3 "__NATIVE_HOOK_SC
 | `instructions.file` | 独立 Markdown 以 `[roots].instructions` 为基准。原生 `developer_instructions` 和文件完全一致时复用；无冲突时，逐内容批准后用原生开发者指令通道传递原始文本。本地进程参数中可见该文本，应只引用指令。遇到已有指令冲突、缺文件或与 AGENTS 重复时，跳过该指令并报告。知识库提供三份独立原件，设备内容审批另行核对。|
 | `skills.visible/explicit/disabled` | 核对唯一、可信、原生已发现的个人入口与原生路径禁用、显式 sidecar 规则。禁用支持安全的会话级路径增量。原生禁用、明确启用冲突、官方或插件同名、来源歧义及调用模式不匹配均列入诊断，跳过对应 ACM 装配。|
 | `mcp.enabled/disabled` | 可复用有效原生定义，也可从设备 `[roots].mcp` 下既有原生 `config.toml` 的 `mcp_servers` 按 ID 装配会话级 stdio 服务。所选启用服务由 Codex 按 `required=true` 做会话启动核对。首次装配支持绝对命令、环境变量名称和工具限制，不接受内联凭据或未验证的传输/策略字段。未原生加载的可选服务可在命名层省略；已有原生启用服务不会被 ACM 压制。|
-| `subagents.enabled/disabled` | 可复用原生 `agents/*.toml` 或 `agents.<id>.config_file` 定义，也可从设备 `[roots].subagents` 的既有原生角色 TOML 按 `name` 投影单次会话引用。外置角色限于模型、描述和指令字段。未原生加载的外置角色可省略；已有原生角色不强制禁用。|
+| `subagents.enabled/disabled` | 可复用原生 `agents/*.toml` 或 `agents.<id>.config_file` 定义，也可从设备 `[roots].subagents` 按 `name` 为单次会话引用原件。Linux 允许已审核原件保留 `read-only` 或 `workspace-write` 的 `sandbox_mode` 字段，由 Codex 继承父会话的权限并解释角色文件。相同的原生项目定义优先，不重复投递。内容不同则报告冲突。只有移除旧的原生用户登记后，未选择项才会从该发现入口消失。 |
 | `workflows.explicit/disabled` | 当前只支持已有同 ID、由原生显式 Skill 提供入口的工作流。单独的 Markdown 工作流没有等价的 Codex CLI 按名加载入口，预览和 doctor 会标注该装配缺口。|
 | `hooks.require_native` | 核对本机原生用户层 hooks.json 和当前默认/命名 TOML 的现有命令 Hook 注册，以及按定义、事件、匹配器和位置验证的原生信任。无法核对的定义、变更、禁用或重复注册列入诊断。ACM 保留原生注册、审批和加载顺序。|
 | `hooks.enabled/disabled` | ID 对应既有原生命令中唯一绝对脚本路径的 basename 去扩展名。设备 `[roots].hooks` 指向既有原生 `config.toml` 或 `hooks.json` 的父目录。只有确认原生命令脚本身份、事件、分组及现有会话信任的可选项才投影，命名 `disabled` 省略尚未原生注册的可选项。原生已注册保护始终保留。|

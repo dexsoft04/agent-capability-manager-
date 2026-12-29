@@ -20,8 +20,12 @@ export const canProjectStdio = server => table(server) && Boolean(text(server.co
     (Array.isArray(server[key]) && server[key].every(value => typeof value === 'string' && !value.includes('\0')))) &&
   ['enabled', 'required'].every(key => !own(server, key) || typeof server[key] === 'boolean') &&
   ['startup_timeout_sec', 'tool_timeout_sec'].every(key => !own(server, key) || (Number.isFinite(server[key]) && server[key] > 0));
+// Codex reads the original role file in both discovery modes. A role sandbox setting
+// stays in that file and is never converted into a parent session override.
 export const canProjectAgent = role => table(role) && ['name', 'description', 'developer_instructions'].every(key => text(role[key])) &&
-  Object.keys(role).every(key => ['name', 'description', 'developer_instructions', 'model', 'model_reasoning_effort'].includes(key) && text(role[key]));
+  Object.keys(role).every(key => key === 'sandbox_mode'
+    ? process.platform === 'linux' && ['read-only', 'workspace-write'].includes(role[key])
+    : ['name', 'description', 'developer_instructions', 'model', 'model_reasoning_effort'].includes(key) && text(role[key]));
 const merge = (a, b) => {
   if (!table(a) || !table(b)) return b;
   return Object.fromEntries([...new Set([...Object.keys(a), ...Object.keys(b)])].map(key =>
@@ -325,8 +329,7 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
         const role = rows[0];
         const projectDefinitions = projectNames.get(id.toLowerCase());
         if (projectDefinitions) {
-          check(mode !== 'disabled' && !role.external &&
-            projectDefinitions.every(definition => isDeepStrictEqual(definition, role.definition)),
+          check(mode !== 'disabled' && projectDefinitions.every(definition => isDeepStrictEqual(definition, role.definition)),
           '与 Codex 项目原生角色同名，ACM 不覆盖项目定义');
         }
         if (mode === 'disabled') {
@@ -335,7 +338,9 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
         }
         check(effective.features?.multi_agent !== false && effective.agents?.enabled !== false &&
           effective.agents?.max_depth !== 0, '原生子代理功能被关闭');
-        if (!role.external) return { status: projectDefinitions ? 'native-project-role-preserved' : 'native-definition-matched' };
+        if (projectDefinitions || !role.external) {
+          return { status: projectDefinitions ? 'native-project-role-preserved' : 'native-definition-matched' };
+        }
         check(canProjectAgent(role.definition), '首次装配的角色含未验证的运行或权限覆盖');
         args.push('-c', `agents.${id}.config_file=${tomlLiteral(role.file)}`,
           '-c', `agents.${id}.description=${tomlLiteral(role.definition.description)}`);
