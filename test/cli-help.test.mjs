@@ -5,11 +5,28 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { previewTable } from '../core/cli-preview.mjs';
+import { previewContext, previewTable } from '../core/cli-preview.mjs';
+import { assemblySize } from '../core/assembly-size.mjs';
 import { readSkillAuthor } from '../core/skill-summary.mjs';
 import { textWidth } from '../core/terminal-text.mjs';
 
 const cli = process.env.ACM_HELP_TEST_ENTRY ?? fileURLToPath(new URL('../bin/acm.mjs', import.meta.url));
+
+test('context preview partitions the existing estimate without changing its JSON fields', () => {
+  const active = (origin, indexBytes) => ({ status: 'native-skill-matched', mode: 'visible', origin, indexBytes });
+  const estimate = assemblySize([active('self', 42), active('official', 1_011), active('plugin', 2_222)],
+    [], [{ bytes: 2_333 }], { inventoriesNativeSkills: true });
+  const show = (size, nativeInspection, columns = 80) => previewContext(size, { nativeInspection, columns,
+    safe: value => value }).join('\n');
+  assert.equal(JSON.parse(JSON.stringify(estimate)).contextBytes, 5_608);
+  assert.deepEqual(Object.keys(estimate), ['skills', 'contextBytes', 'skillIndexBytes', 'instructionBytes']);
+  assert.match(show(estimate, true), /ACM Managed +2,375 B\nNative Skills +1,011 B\nPlugin Skills +2,222 B\nTotal +5,608 B/);
+  const empty = assemblySize([], [], [{ bytes: 1_000 }], { inventoriesNativeSkills: true });
+  assert.match(show(empty, true), /Native Skills +0 B counted\nPlugin Skills +0 B counted/);
+  assert.match(show(assemblySize([], [], [{ bytes: 1_000 }]), true), /Native Skills +Not counted\nPlugin Skills +Not counted/);
+  assert.match(show({ contextBytes: 1_000 }, false), /ACM Managed +1,000 B\nNative Skills +Not probed/);
+  assert.ok(show(estimate, true, 24).split('\n').every(line => textWidth(line) <= 24));
+});
 
 test('preview columns wrap wide text and long IDs without dropping content', () => {
   const id = 'very-long-skill-id-for-an-installation-with-many-subsystem-workflows';
@@ -289,7 +306,7 @@ test('init templates, the current selection, and the default Skill list work tog
   assert.match(summary, /Skills +Auto 1 +Manual 1 +Disabled 1\nOwners +Self 0 +Other 0 +Plugin 0 +Official 0 +Unknown 3/);
   assert.match(summary, /MCP +Selected 2/);
   assert.match(summary, /Hooks +Selected 2 +Managed 0\nNative Hooks +Required\nRegistrations +Not probed/);
-  assert.match(summary, /Context +unavailable\nSkill index +unavailable\nGuidance +unavailable\nMCP schema +unavailable/);
+  assert.match(summary, /Context \(estimate\)\nACM Managed +Not estimated\nNative Skills +Not probed\nPlugin Skills +Not probed\nTotal +Not estimated/);
   assert.match(summary, /Issues +3\n  (?:无法读取 device TOML 文件|agent-key references require the Linux agent-key integration)/);
   assert.match(summary, /Rules \(ACM demo\) +No device source +AGENTS.demo.md/);
   assert.match(summary, /Instructions \(ACM demo\) +No device source +review-guidance.md/);

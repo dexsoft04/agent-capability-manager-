@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { libraryOrigin, skillIndexBytes, skillOrigins } from './assembly-size.mjs';
+import { contextSources, libraryOrigin, skillIndexBytes, skillOrigins } from './assembly-size.mjs';
 import { capabilityDescriptions, skillModes } from './assembly.mjs';
+import { engines } from './config.mjs';
 import { assemblyAssets } from './plan.mjs';
 import { readSkillAuthor, readSkillSummary } from './skill-summary.mjs';
 import { graphemes, padText, segmentWidth, textWidth, wrapText } from './terminal-text.mjs';
@@ -11,6 +12,8 @@ const origins = [...skillOrigins, 'unknown'];
 const unavailable = 'unavailable';
 const noDescription = 'No description available';
 const byteLabel = value => Number.isFinite(value) ? `${value} B` : unavailable;
+const groupedBytes = new Intl.NumberFormat('en-US');
+const estimateBytes = value => `${groupedBytes.format(value)} B`;
 const label = value => value.replace(/[\p{Cc}\u2028\u2029]+/gu, ' ').trim();
 const ownerLabels = { self: 'Self', 'third-party': 'Other', plugin: 'Plugin', official: 'Official', unknown: 'Unknown' };
 const triggers = { visible: 'Auto', explicit: 'Manual', disabled: '-' };
@@ -262,6 +265,24 @@ function previewFields(fields, columns, safe, minimumWidth = 0) {
     .map((part, index) => `${index ? indent : name.padEnd(width)}${part}`));
 }
 
+export function previewContext(estimate, { nativeInspection, columns, safe }) {
+  const parts = estimate[contextSources] ?? {};
+  const total = estimate.contextBytes;
+  const undiscovered = nativeInspection ? 'Not counted' : 'Not probed';
+  const source = value => value === undefined ? undiscovered : value === 0 ? '0 B counted' : estimateBytes(value);
+  const managed = parts.managed ?? (nativeInspection ? undefined : total);
+  const lines = ['Context (estimate)', ...previewFields([
+    ['ACM Managed', managed === undefined ? 'Not estimated' : estimateBytes(managed)],
+    ['Native Skills', source(parts.official)],
+    ['Plugin Skills', source(parts.plugin)],
+    ['Total', total === undefined ? 'Not estimated' : estimateBytes(total)],
+  ], columns, safe, 16)];
+  const scope = estimate.mcpSchemaBytes === undefined
+    ? 'Excludes uncounted native sources and MCP schemas.' : 'Excludes uncounted native sources.';
+  lines.push(...wrapText(scope, columns - 2).map(line => `  ${line}`));
+  return lines;
+}
+
 export function printPreview(report, { flags, layers, assembly, device, description, action = 'preview', skillFiles, nativeGuidance = [], redact }) {
   const native = report.native?.selection;
   const assets = device && assemblyAssets(device);
@@ -301,7 +322,7 @@ export function printPreview(report, { flags, layers, assembly, device, descript
     const columns = Math.max(20, process.stdout.columns || 120);
     const safe = value => label(redact(value));
     const engine = report.context?.engine ?? (typeof report.engine === 'string' ? report.engine : undefined);
-    const nativeInspection = ['codex', 'pi', 'claude'].includes(engine) && !report.simulation && report.mode !== 'native-launch';
+    const nativeInspection = engines.includes(engine) && !report.simulation && report.mode !== 'native-launch';
     const engineLabel = engine ? nativeInspection ? engine : `${engine} (not probed)` : 'Unspecified';
     const modes = { Auto: 'visible', Manual: 'explicit', Disabled: 'disabled' };
     const skillCount = mode => skills.filter(row => row.mode === mode).length;
@@ -330,7 +351,6 @@ export function printPreview(report, { flags, layers, assembly, device, descript
     }
     if (!flags.verbose && paths.length) lines.push('', ...guidanceTable(paths, columns, safe, displayPath));
     const previewIssues = [...issues.map(safe), ...guidanceIssues];
-    const total = `${Number.isFinite(estimate.contextBytes) ? '~' : ''}${byteLabel(estimate.contextBytes)}`;
     lines.push('', ...previewFields([
       ['Skills', Object.entries(modes).map(([name, mode]) => `${name} ${skillCount(mode)}`).join('  ')],
       ['Owners', origins.map(origin => `${ownerLabels[origin]} ${skills.filter(row => libraryOrigin(row.origin) === origin).length}`).join('  ')],
@@ -339,12 +359,14 @@ export function printPreview(report, { flags, layers, assembly, device, descript
       ['Native Hooks', required ? 'Required' : 'Optional'],
       ['Registrations', Array.isArray(native?.hooks?.bindings) ? `Verified ${registrations.length}` : 'Not probed'],
       ...[['Codex account', report.codexHookAccount], ['Claude account', report.claudeHookAccount]].filter(([, account]) => account),
-      ['Context', total],
+    ], columns, safe, 16));
+    lines.push('', ...previewContext(estimate, { nativeInspection, columns, safe }));
+    if (flags.verbose) lines.push(...previewFields([
       ['Skill index', byteLabel(estimate.skillIndexBytes)],
       ['Guidance', byteLabel(estimate.instructionBytes)],
       ['MCP schema', byteLabel(estimate.mcpSchemaBytes)],
-      ['Issues', previewIssues.length ? String(previewIssues.length) : 'None'],
     ], columns, safe, 16));
+    lines.push('', ...previewFields([['Issues', previewIssues.length ? String(previewIssues.length) : 'None']], columns, safe, 16));
     for (const issue of previewIssues) lines.push(...wrapText(issue, columns - 2).map(part => `  ${part}`));
     const addTable = (name, rows) => {
       if (rows.length) lines.push('', ...previewTable(name, rows.map(row => row.map(safe)), columns));

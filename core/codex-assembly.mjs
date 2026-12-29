@@ -418,7 +418,7 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
   const selectedSkills = results.skills ?? [];
   const nativeRows = nativeSkills(effective.plugins ?? {});
   const skillRows = [...selectedSkills, ...nativeRows.filter(row => !selectedSkills.some(selected => selected.id === row.id))];
-  const size = assemblySize(skillRows, results.mcp, [results.rules, results.instructions]);
+  const size = assemblySize(skillRows, results.mcp, [results.rules, results.instructions], { inventoriesNativeSkills: true });
   if (skillRows.length) results.skills = skillRows.map(({ indexBytes, ...row }) => row);
   if (size) results.assemblySize = size;
   return { results, args, issues, fingerprints };
