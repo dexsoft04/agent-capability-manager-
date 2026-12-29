@@ -83,13 +83,13 @@ docs_search = "搜索项目文档与操作手册。"
 | 意图 | 操作 |
 | --- | --- |
 | 查询或比较声明 | `acm preview`、`acm preview --env foo`。静态预览标记 `simulation: true`、`executionAllowed: false`。|
-| 核对来源及适配结果 | `acm preview --env foo --engine codex --json -- -p dev`。检查 `assembly`、`native.selection`、`issues` 和 `digest`。无问题的 `native.status: candidate` 表示静态装配候选。 `doctor` 额外调用隔离的 `--version`。|
+| 核对来源及适配结果 | `acm preview --env foo codex --json -- -p dev`。检查 `assembly`、`native.selection`、`issues` 和 `digest`。无问题的 `native.status: candidate` 表示静态装配候选。 `doctor` 额外调用隔离的 `--version`。|
 | 使用当前 env 开启会话 | `acm --env foo -- codex -p dev`。ACM 使用已核对的装配项，原生引擎处理 profile 与工作区。要用摘要保护显式会话写入，可运行 `acm apply --engine codex --env foo --expect DIGEST`。|
 | 采用、覆盖或禁用能力 | 编辑公共文件或选定命名文件的对应状态列表。更换规则或显式指令时分别编辑 `rules.file` 或 `instructions.file`。|
 | 更新同一资产 | 维护其既有原件。ID 和引用路径稳定时无需改 Profile。独立指令新增投影或内容变更需要按原始字节更新设备批准。原生 Hook 定义变化由原生信任机制处理。|
 | 查询技能安装目标 | `acm asset-path --kind third-party --id example-skill` 或 `--kind personal`。响应含 `kind`、`id`、`root`、`destination`、`exists`，查询自身不写文件。|
 
-首个 `--` 后的程序接收原样的原生参数，包含 `-p dev`、配置覆盖、工作区、审批和恢复选项。ACM 名称由 `--env` 选择。用 `acm preview --engine codex -- -p dev` 查看原生 profile 的来源标注。引擎和用户决定原生配置、信任、Hooks、沙箱和权限。
+首个 `--` 后的程序接收原样的原生参数，包含 `-p dev`、配置覆盖、工作区、审批和恢复选项。ACM 名称由 `--env` 选择。用 `acm preview codex -- -p dev` 查看原生 profile 的来源标注。引擎和用户决定原生配置、信任、Hooks、沙箱和权限。
 
 ### Codex 账号、原生配置与 ACM 能力
 
@@ -157,7 +157,7 @@ Windows x64 使用登录账户的用户级技能目录与 Codex 状态根下的�
 
 1. **确认原生发现。** Codex 可通过 `~/.agents/skills/<id>/SKILL.md` 发现技能，包括指向可信原件的固定目录软链。安装时核对来源和重名，切换 Profile 时保持链接不变。直接运行 `codex` 也可能发现这些技能，其行为由 Codex 管理。
 2. **重新启动会话。** 新增 Skill 或修改装配选择后，退出需要更新的会话，用 `acm -- codex` 加载公共配置，或用 `acm --env foo -- codex` 叠加 `profiles/foo.toml`。ACM 每次启动重新计算选择，无需向运行中的会话热加载。原生目录刷新不会重新计算 ACM 的启动参数。
-3. **核对结果。** 配置可信设备文件后，用 `acm preview --engine codex --env foo` 核查来源和冲突，再在新会话核对技能是否按预期可见或可显式调用。公共层预览省略 `--env foo`。两层均未声明的技能可能沿用原生状态，需要禁用时明确列入 `skills.disabled`。
+3. **核对结果。** 配置可信设备文件后，用 `acm preview --env foo codex` 核查来源和冲突，再在新会话核对技能是否按预期可见或可显式调用。公共层预览省略 `--env foo`。两层均未声明的技能可能沿用原生状态，需要禁用时明确列入 `skills.disabled`。
 
 **当前版本限制。** ACM 只为已发现的 Codex Skill 设定会话选择。遇到 `nativeDiscovery: "missing"` 时，先检查原生入口及其指向的原件。仅重启或指定 `enabled=true` 无法让 Codex 扫描任意库目录。`asset-path` 只查询目标。扫描目录只接受指向可信库同名技能的已核实固定链接，整库链接、越界和指向库的异名链接仍会被拒绝。
 

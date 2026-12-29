@@ -250,7 +250,8 @@ export function printPreview(report, { flags, layers, assembly, device, descript
     const columns = Math.max(20, process.stdout.columns || 120);
     const safe = value => label(redact(value));
     const engine = report.context?.engine ?? (typeof report.engine === 'string' ? report.engine : undefined);
-    const guidanceChecked = ['codex', 'pi', 'claude'].includes(engine) && !report.simulation;
+    const nativeInspection = ['codex', 'pi', 'claude'].includes(engine) && !report.simulation && report.mode !== 'native-launch';
+    const engineLabel = engine ? nativeInspection ? engine : `${engine} (not probed)` : 'Unspecified';
     const modes = { Auto: 'visible', Manual: 'explicit', Disabled: 'disabled' };
     const skillCount = mode => skills.filter(row => row.mode === mode).length;
     const selectionSource = { cli: 'CLI', dotenv: 'Project .env', process: 'Process ACM_ENVS' };
@@ -260,13 +261,13 @@ export function printPreview(report, { flags, layers, assembly, device, descript
       ...(description ? [['Description', description]] : []),
       ...(source ? [['Selection', source]] : []),
       ...(layers.length > 1 ? [['Layers', layers.map(([name]) => name ?? 'common').join(' → ')]] : []),
-      ['Engine', engine ?? 'Not probed'],
+      ['Engine', engineLabel],
     ];
     const lines = previewFields(fields, columns, safe, 16);
     for (const [kind, name] of [['rules', 'Rules'], ['instructions', 'Instructions']]) {
       const layer = layers.findLast(([, item]) => item[kind]?.file);
       lines.push('', ...guidanceLines(name, guidance[kind], native?.[kind] ?? report[kind],
-        nativeGuidance.filter(row => row.kind === kind), layer?.[0] ?? 'common', guidanceChecked, columns, safe));
+        nativeGuidance.filter(row => row.kind === kind), layer?.[0] ?? 'common', nativeInspection, columns, safe));
     }
     const total = `${Number.isFinite(estimate.contextBytes) ? '~' : ''}${byteLabel(estimate.contextBytes)}`;
     lines.push('', ...previewFields([

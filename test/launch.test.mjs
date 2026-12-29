@@ -145,8 +145,10 @@ test('native options are opaque and ACM selection still validates its own inputs
     ['-p', '../missing', '--profile', 'other'], ['-p'], ['--future-option', 'a\nb', '']]) {
     assert.deepEqual(ok(f.invoke('--env', 'foo', '--', 'codex', ...args)).argv.slice(-args.length), args);
   }
-  const preview = ok(f.invoke('preview', '--json', '--env', 'foo', '--engine', 'codex', '--', '-p', '../missing',
-    '--add-dir=' + f.other, '-C', f.work, '-c', 'secret_value="sample"', '--', '--profile', 'opaque'));
+  const native = ['-p', '../missing', '--add-dir=' + f.other, '-C', f.work,
+    '-c', 'secret_value="sample"', '--', '--profile', 'opaque'];
+  const preview = ok(f.invoke('preview', '--json', '--env', 'foo', 'codex', '--', ...native));
+  assert.deepEqual(preview, ok(f.invoke('preview', '--json', '--env', 'foo', '--engine', 'codex', '--', ...native)));
   assert.deepEqual(preview.nativeArguments, { sources: [
     { option: '-p', kind: 'profile', value: '../missing' },
     { option: '--add-dir', kind: 'additional-directory', value: f.other },

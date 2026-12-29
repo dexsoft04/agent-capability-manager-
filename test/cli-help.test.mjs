@@ -130,6 +130,9 @@ test('public help and read-only JSON modes work through the CLI with a zero-conf
   assert.deepEqual(root.planned, []);
   assert.deepEqual(previewHelp.planned, root.planned);
   assert.deepEqual(previewHelp.features, root.features);
+  assert.match(previewHelp.usage[0], /\[ENGINE \| --engine ENGINE \| --entry PROGRAM\]/);
+  assert.ok(previewHelp.examples.includes('acm preview --env demo codex'));
+  assert.match(invoke('preview', '--help').stdout, /ENGINE +Select codex, pi, claude, or dsh/);
   const [dotenv] = root.features;
   assert.equal(dotenv.status, 'supported');
   assert.equal(dotenv.task, '251');
@@ -145,9 +148,35 @@ test('public help and read-only JSON modes work through the CLI with a zero-conf
   assert.deepEqual(root.exitCodes.map(({ code }) => code), [0, 2, 2, 2, 126, 127, null]);
   assert.deepEqual(readJson(['list', '--json']), { profiles: [], envs: [] });
   assert.equal(readJson(['preview', '--json']).executionAllowed, false);
-  for (const engine of ['codex', 'pi', 'claude']) {
-    assert.deepEqual(readJson(['preview', '--engine', engine, '--json']), readJson(['preview', '--engine', engine, '--porcelain=v1']));
+  assert.match(invoke('preview').stdout, /^Engine +Unspecified$/m);
+  for (const engine of ['codex', 'pi', 'claude', 'dsh']) {
+    const legacy = readJson(['preview', '--engine', engine, '--json']);
+    assert.deepEqual(readJson(['preview', engine, '--porcelain=v1']), legacy);
+    assert.deepEqual(readJson(['preview', '--json', engine]), legacy);
     assert.match(invoke('preview', '--engine', engine).stdout, /^Env +common/m);
+    assert.equal(invoke('preview', engine).stdout, invoke('preview', '--engine', engine).stdout);
+    assert.match(invoke('preview', engine).stdout, new RegExp(`^Engine +${engine} \\(not probed\\)$`, 'm'));
+  }
+  const previewErrors = [
+    [['codex', 'pi'], /one engine/],
+    [['codex', '--engine', 'codex'], /one engine/],
+    [['--engine', 'codex', 'codex'], /one engine/],
+    [['--engine', 'codex', '--engine', 'pi'], /one engine/],
+    [['codex', '--entry', 'codex-notebook'], /mutually exclusive/],
+    [['--entry', 'codex-notebook', 'codex'], /mutually exclusive/],
+    [['--engine', 'codex', '--entry', 'codex-notebook'], /mutually exclusive/],
+    [['--entry', 'codex-notebook', '--entry', 'codex-dev'], /only one --entry/],
+    [['unsupported'], /Unknown preview engine "unsupported"/],
+    [['--engine', 'unsupported'], /Unknown preview engine "unsupported"/],
+    [['--', 'codex'], /require ENGINE or --entry PROGRAM/],
+  ];
+  for (const [args, pattern] of previewErrors) {
+    const result = invoke('preview', '--json', ...args);
+    assert.equal(result.status, 2, result.stderr);
+    assert.equal(result.stdout, '');
+    const diagnostic = JSON.parse(result.stderr).error;
+    assert.equal(diagnostic.code, 'USAGE');
+    assert.match(diagnostic.message, pattern);
   }
   assert.equal(readJson(['resolve', '--simulate', '--json']).simulation, true);
   assert.deepEqual(readJson(['registry', '--json']).envs, []);

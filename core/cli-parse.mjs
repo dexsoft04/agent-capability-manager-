@@ -12,20 +12,37 @@ const optionFor = (options, token) => options.get(token) ??
 function parse(command, args, launch = false) {
   const { name: action, parameters, syntax } = command;
   const options = optionsOf([...parameters, ...(syntax?.hidden ?? [])]);
+  const preview = action === 'preview';
   const opts = {};
   let prompt, previewArgv;
   while (args.length) {
     const token = args.shift();
     if (token === '--') {
-      if (action === 'preview' && (opts.engine || opts.entry)) previewArgv = args;
-      else {
+      if (preview) {
+        requireThat(opts.engine || opts.entry, 'Preview native arguments after -- require ENGINE or --entry PROGRAM.', 'USAGE');
+        previewArgv = args;
+      } else {
         requireThat(action === 'run' && args.length === 1, '-- 后只接受一个 prompt，或用 preview --engine 标注原生参数', 'USAGE');
         [prompt] = args;
       }
       break;
     }
     const option = optionFor(options, token);
-    const key = option?.name.slice(2);
+    const positionalEngine = preview && !token.startsWith('-');
+    const key = positionalEngine ? 'engine' : option?.name.slice(2);
+    if (preview && key === 'engine') {
+      requireThat(!Object.hasOwn(opts, 'engine'),
+        'Preview accepts one engine. Use ENGINE or --engine ENGINE once, and put native arguments after --.', 'USAGE');
+      requireThat(!opts.entry, 'Preview ENGINE and --entry PROGRAM are mutually exclusive.', 'USAGE');
+      if (positionalEngine) {
+        opts.engine = token;
+        continue;
+      }
+    }
+    if (preview && key === 'entry') {
+      requireThat(!opts.engine, 'Preview ENGINE and --entry PROGRAM are mutually exclusive.', 'USAGE');
+      requireThat(!opts.entry, 'Preview accepts only one --entry PROGRAM.', 'USAGE');
+    }
     const multiple = key === 'env' && (launch || option.repeatable);
     requireThat(token.startsWith('--') && option && (multiple || !Object.hasOwn(opts, key)), '不支持或重复的命令参数', 'USAGE');
     if (option.type === 'boolean') opts[key] = true;
@@ -35,6 +52,8 @@ function parse(command, args, launch = false) {
       else opts[key] = args.shift();
     }
   }
+  if (preview && opts.engine !== undefined) requireThat(engines.includes(opts.engine),
+    `Unknown preview engine ${JSON.stringify(opts.engine)}. Choose ${engines.join(', ')}.`, 'USAGE');
   const required = [...options.values()].filter(item => item.required).map(item => item.name.slice(2));
   for (const key of [...required, ...(syntax?.required ?? [])]) requireThat(opts[key], `${action} requires --${key}`, 'USAGE');
   return { run: command.run, opts, prompt, previewArgv };
