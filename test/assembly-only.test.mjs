@@ -168,10 +168,14 @@ test('preview lists inherited Skill purposes without changing plans or native la
     assert.equal(result.status, 0, result.stderr || result.stdout);
     return result.stdout;
   };
-  assert.match(human('preview', ...native), /alpha \(visible\) · Fixture skill\./);
+  assert.match(human('preview', ...native), /alpha +visible +Fixture skill\./);
+  assert.match(human('preview', ...native), /Hooks +0 selected, native required, 1 native registration verified/);
+  assert.match(human('preview', ...native), /^native +SessionStart 1\.1 +registered +No description available$/m);
 
   f.policy.skills.descriptions = { alpha: '公共用途。', beta: '另一个用途。', 'doc-only': 'Unselected.' };
+  f.policy.mcp.descriptions = { 'fixture-server': 'Search fixture records.' };
   f.profile.skills.descriptions = { alpha: '继承层用途。', beta: ' ' };
+  f.profile.mcp = { descriptions: { 'Fixture-server': '查询 fixture records 与事件。' } };
   project.skills.descriptions = { beta: '项目用途。' };
   f.put(root + 'config.toml', encodeToml(f.policy));
   f.put(root + 'profiles/sample.toml', encodeToml(f.profile));
@@ -179,23 +183,28 @@ test('preview lists inherited Skill purposes without changing plans or native la
   assert.deepEqual(ok(f.invoke('preview', ...native, '--skills', '--json')), before);
   assert.deepEqual(ok(f.invoke(...launch)).argv, argv);
   const nativePreview = human('preview', ...native);
-  assert.match(nativePreview, /alpha \(visible\) · 继承层用途。/);
-  assert.match(nativePreview, /beta \(disabled\) · 另一个用途。/);
-  assert.match(nativePreview, /sample-official \(visible\) · Built-in summary\./);
-  assert.match(nativePreview, /sample:format \(visible\) · Format text\./);
-  assert.doesNotMatch(nativePreview, /Hidden body|doc-only/);
-  assert.match(human('preview'), /alpha \(visible\) · 公共用途。/);
+  assert.match(nativePreview, /alpha +visible +继承层用途。/);
+  assert.match(nativePreview, /beta +disabled +另一个用途。/);
+  assert.match(nativePreview, /sample-official +visible +Built-in summary\./);
+  assert.match(nativePreview, /sample:format +visible +Format text\./);
+  assert.match(nativePreview, /^Rules +dev\/AGENTS\.md, source sample, native-file-matched$/m);
+  assert.match(nativePreview, /^Instructions +sample\.md, source sample, session-instructions$/m);
+  assert.match(nativePreview, /^native +fixture-server +enabled +查询 fixture records 与事件。$/m);
+  assert.doesNotMatch(nativePreview, /Hidden body|doc-only|\/usr\/bin\/true|Fixture independent developer text/);
+  const common = human('preview');
+  assert.match(common, /alpha +visible +公共用途。/);
+  assert.match(common, /^common +fixture-server +enabled +Search fixture records\.$/m);
   const named = human('preview', '--env', 'project');
-  assert.match(named, /alpha \(disabled\) · 继承层用途。/);
-  assert.match(named, /beta \(disabled\) · 项目用途。/);
+  assert.match(named, /alpha +disabled +继承层用途。/);
+  assert.match(named, /beta +disabled +项目用途。/);
   assert.match(human('desc', 'project', '--skills'), /项目用途。/);
 
   const ids = Array.from({ length: 40 }, (_, index) => `notebook-${String(index).padStart(2, '0')}`);
   f.put(root + 'profiles/notebook.toml', encodeToml({ skills: { explicit: ids } }));
   f.put('work/.env', 'ACM_ENVS=notebook\n');
   const notebook = human('preview');
-  assert.match(notebook, /^Env notebook\b/);
-  assert.equal(notebook.match(/notebook-\d+ \(explicit\) · 暂无用途说明/g)?.length, ids.length);
+  assert.match(notebook, /^Env +notebook\b/);
+  assert.equal(notebook.match(/notebook-\d+ +explicit +No description available/g)?.length, ids.length);
   assert.equal(human('preview', '--skills'), notebook);
 });
 

@@ -83,7 +83,7 @@ test('one local directory installs on two devices without transferring authority
     assert.equal(d.run('preview', '--json', '--env', 'demo').assembly.instructions.file, 'sample.md');
     const preview = d.invoke('preview', '--env', 'demo');
     assert.equal(preview.status, 0, preview.stderr);
-    assert.match(preview.stdout, /sample \(visible\) · 核对示例材料。/);
+    assert.match(preview.stdout, /sample +visible +核对示例材料。/);
     assert.equal(d.run('update', '--expect', sha256).status, 'unchanged');
     assert.doesNotMatch(fs.readFileSync(result.deviceFile, 'utf8'), /instructionApprovals|allowedWorkspaces|acmProfiles/);
   }

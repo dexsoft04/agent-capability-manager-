@@ -68,7 +68,17 @@ explicit = ["release-notes"]
 release-notes = "从已核对的改动整理面向用户的发布说明。"
 ```
 
-`acm preview` 默认列出所解析的全部 Skill、调用方式与用途，`acm desc NAME --skills` 采用相同的说明优先级。缺少配置用途时读取可核对的 `SKILL.md` 头部简介，仍无法取得则显示 `暂无用途说明`。用途仅进入人读列表，机器输出、会话装配与上下文体积仍沿用原有数据。
+MCP 服务可以在同一文件的 `[mcp.descriptions]` 表中维护用途，键为服务 ID，值与技能用途采用相同的长度和继承规则。
+
+```toml
+[mcp]
+enabled = ["docs_search"]
+
+[mcp.descriptions]
+docs_search = "搜索项目文档与操作手册。"
+```
+
+`acm preview` 默认显示规则、独立指令及完整的 Skill、MCP 和 Hook 列表。`acm desc NAME --skills --mcp` 采用相同的用途优先级。未配置技能用途时可读取可核对的 `SKILL.md` 头部简介。预览使用已有说明，缺少说明时显示 `No description available`。用途仅进入人读列表，机器输出、会话装配与上下文体积仍沿用原有数据。
 
 | 意图 | 操作 |
 | --- | --- |

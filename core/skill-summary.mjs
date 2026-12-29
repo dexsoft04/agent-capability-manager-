@@ -45,9 +45,3 @@ export function readSkillSummary(file, id) {
     } finally { fs.closeSync(fd); }
   } catch { /* An unreadable header provides no display metadata. */ }
 }
-
-export function skillPurpose(description) {
-  if (!description) return '暂无用途说明';
-  const characters = [...description];
-  return characters.length <= 160 ? description : characters.slice(0, 159).join('') + '…';
-}

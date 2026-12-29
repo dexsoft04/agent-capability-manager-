@@ -5,8 +5,32 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { previewTable } from '../core/cli-preview.mjs';
+import { textWidth } from '../core/terminal-text.mjs';
 
 const cli = process.env.ACM_HELP_TEST_ENTRY ?? fileURLToPath(new URL('../bin/acm.mjs', import.meta.url));
+
+test('preview columns wrap wide text and long IDs without dropping content', () => {
+  const id = 'very-long-skill-id-for-an-installation-with-many-subsystem-workflows';
+  const mixed = '用工具检查多语言项目的配置和上下文是否一致，并保留字段值。 Review findings and verify configuration.';
+  const rows = [['third-party', id, 'explicit', mixed], ['self', 'plain', 'visible', 'English description.']];
+  for (const width of [80, 120]) {
+    const [header, ...lines] = previewTable('Skill', rows, width);
+    assert.match(header, /^Source +Skill +Mode +Description$/);
+    assert.ok(lines.every(line => textWidth(line) <= width));
+    const skillStart = header.indexOf('Skill');
+    const modeStart = header.indexOf('Mode');
+    const start = header.indexOf('Description');
+    const first = lines.slice(0, -1);
+    assert.equal(first.map(line => line.slice(skillStart, modeStart).trim()).join(''), id);
+    assert.equal(first.map(line => line.slice(start).replaceAll(' ', '')).join(''), mixed.replaceAll(' ', ''));
+    assert.equal(lines.at(-1).slice(start), 'English description.');
+    assert.doesNotMatch(lines.join('\n'), /\n[-─]+\n|\|/);
+  }
+  const narrow = previewTable('Skill', rows, 32);
+  assert.ok(narrow.every(line => textWidth(line) <= 32));
+  assert.match(narrow.join('\n'), /English description\./);
+});
 
 test('public help and read-only JSON modes work through the CLI with a zero-config home', t => {
   const home = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'acm-help-'));
@@ -88,7 +112,7 @@ test('public help and read-only JSON modes work through the CLI with a zero-conf
   assert.equal(readJson(['preview', '--json']).executionAllowed, false);
   for (const engine of ['codex', 'pi', 'claude']) {
     assert.deepEqual(readJson(['preview', '--engine', engine, '--json']), readJson(['preview', '--engine', engine, '--porcelain=v1']));
-    assert.match(invoke('preview', '--engine', engine).stdout, /^Env common/m);
+    assert.match(invoke('preview', '--engine', engine).stdout, /^Env +common/m);
   }
   assert.equal(readJson(['resolve', '--simulate', '--json']).simulation, true);
   assert.deepEqual(readJson(['registry', '--json']).envs, []);
@@ -166,7 +190,7 @@ test('init templates, the current selection, and the default Skill list work tog
   assert.equal(named.path, path.join(named.profiles, 'demo.toml'));
   for (const file of [create.path, named.path]) {
     const original = fs.readFileSync(file, 'utf8');
-    for (const line of ['description', '[rules]', '[instructions]', '[skills]', '[skills.descriptions]', '[hooks]', '[mcp]', '[subagents]', '[workflows]', '[launch.env]']) {
+    for (const line of ['description', '[rules]', '[instructions]', '[skills]', '[skills.descriptions]', '[hooks]', '[mcp]', '[mcp.descriptions]', '[subagents]', '[workflows]', '[launch.env]']) {
       assert.ok(original.includes('# ' + line));
     }
     const args = file === named.path ? ['--env', 'demo'] : [];
@@ -192,22 +216,24 @@ test('init templates, the current selection, and the default Skill list work tog
   assert.match(current, next);
   assert.equal(fs.readFileSync(dotenv, 'utf8'), projectSelection);
   const summary = ok('preview');
-  assert.match(summary, /^Env demo · Tools for a focused work session/);
-  assert.match(summary, /Rules AGENTS.demo.md\nInstructions review-guidance.md/);
-  assert.match(summary, /Skills visible 1 · explicit 1 · disabled 1 \(self 0 · third-party 0 · plugin 0 · official 0 · unknown 3\)/);
-  assert.match(summary, /MCP 2 · docs_search, issue_tracker/);
-  assert.match(summary, /Context 不可得/);
-  assert.match(summary, /Issues\n  (?:无法读取 device TOML 文件|agent-key references require the Linux agent-key integration)/);
-  assert.doesNotMatch(summary, /launch_review|ACM_DEMO_TOKEN/);
-  assert.match(summary, /repo-review \(visible\) · Review repository changes for correctness and missing checks\./);
-  assert.match(summary, /release-check \(explicit\) · 暂无用途说明/);
+  assert.match(summary, /^Env +demo, Tools for a focused work session/);
+  assert.match(summary, /Rules +AGENTS.demo.md, source demo, configured, native not checked\nInstructions +review-guidance.md/);
+  assert.match(summary, /Skills +visible 1, explicit 1, disabled 1 \(self 0, third-party 0, plugin 0, official 0, unknown 3\)/);
+  assert.match(summary, /MCP +2/);
+  assert.match(summary, /Hooks +2 selected, native required, native registrations not checked/);
+  assert.match(summary, /Context +unavailable/);
+  assert.match(summary, /Issues +1\n  (?:无法读取 device TOML 文件|agent-key references require the Linux agent-key integration)/);
+  assert.doesNotMatch(summary, /ACM_DEMO_TOKEN/);
+  assert.match(summary, /unknown +repo-review +visible +Review repository changes for correctness and missing checks\./);
+  assert.match(summary, /unknown +release-check +explicit +No description available/);
   assert.equal(ok('preview', '--skills'), summary);
-  assert.ok(summary.trimEnd().split('\n').length <= 25);
   const expanded = ok('preview', '--skills', '--mcp', '--hooks');
-  assert.match(expanded, /Skill list\n  unknown\n/);
-  assert.match(expanded, /repo-review \(visible\)/);
-  assert.match(expanded, /MCP list\n  demo\n/);
-  assert.match(expanded, /launch_review \(enabled\)/);
+  assert.equal(expanded, summary);
+  assert.match(expanded, /^Source +Skill +Mode +Description$/m);
+  assert.match(expanded, /^Source +MCP +Mode +Description$/m);
+  assert.match(expanded, /^demo +docs_search +enabled +Search the project documentation\.$/m);
+  assert.match(expanded, /^Source +Hook +Mode +Description$/m);
+  assert.match(expanded, /^demo +launch_review +enabled +No description available$/m);
   assert.deepEqual(JSON.parse(ok('preview', '--json')),
     JSON.parse(ok('preview', '--skills', '--mcp', '--hooks', '--porcelain=v1')));
 });
