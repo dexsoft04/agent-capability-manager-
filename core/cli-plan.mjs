@@ -142,7 +142,16 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
   const planOptions = { ambient: nativeAmbient, skillFiles, nativeGuidance, nativeSources, ...(inspecting && { checkNativeMcp: (id, command) => {
     if (!hasExecutable(command, ambient, context.workspace)) mcpIssues.push(`MCP ${id}: command is unavailable.`);
   } }) };
-  const plan = nativeAdapter ? prepareNativeSession(policy, device, context, target.installRoot ? callerEnv : nativeAmbient, nativeGuidance)
+  let probedSession;
+  const probeSession = () => probedSession ??= probeNativeSession(target, context.engine, ambient);
+  const claudeVersion = opts.engine === 'claude' && (nativeLaunch || action === 'doctor') ? () => {
+    // A wrapper can change the native runtime after the version probe.
+    if (entry || variables.some(([name, value]) => typeof value !== 'string' &&
+      ['HOME', 'PATH', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS'].includes(name))) return null;
+    try { return probeSession().version; } catch { return null; }
+  } : undefined;
+  const plan = nativeAdapter ? prepareNativeSession(policy, device, context, target.installRoot ? callerEnv : nativeAmbient,
+    nativeGuidance, { argv: agentArgv ?? previewArgv, claudeVersion })
     : prepare(policy, device, context, { ...planOptions, inspectNativeSources: !nativeLaunch && action !== 'run' });
   plan.view.issues.push(...entryIssues, ...mcpIssues, ...[target.issue].filter(Boolean));
   const managed = prepareManagedHooks(hookSelection.ids, {
@@ -177,7 +186,7 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
     const { view } = plan;
     if (action === 'doctor') {
       try {
-        const { version, compatible } = probeNativeSession(target, context.engine, ambient);
+        const { version, compatible } = probeSession();
         view.installed = { version, compatible };
         if (!compatible) view.issues.push(`Installed ${context.engine} ${version} is outside the verified range.`);
       } catch (error) {

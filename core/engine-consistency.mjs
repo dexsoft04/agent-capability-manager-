@@ -1,10 +1,11 @@
 const kinds = ['rules', 'instructions', 'skills', 'mcp', 'subagents', 'workflows', 'hooks'];
 const omitted = new Set(['native-disabled', 'session-disabled', 'session-omitted', 'excluded', 'prompt-filtered']);
-const deferred = new Set(['native-candidate', 'native-project-role-preserved', 'native-conflict-kept']);
+const deferred = new Set(['native-candidate', 'native-project-role-preserved', 'native-role-preserved',
+  'native-conflict-kept', 'native-option-preserved']);
 const planned = new Set([...omitted, 'native-file-matched', 'native-instructions-matched', 'native-skill-matched',
   'native-configured', 'native-definition-matched', 'native-hook-matched', 'native-trust-matched',
   'session-instructions', 'session-append', 'session-addition', 'session-mcp-configured',
-  'session-agent-configured', 'session-hook-selected']);
+  'session-agent-configured', 'session-role-read-only', 'session-hook-selected']);
 
 function rows(section) {
   return Array.isArray(section) ? section : section?.selection ?? (section ? [section] : []);
