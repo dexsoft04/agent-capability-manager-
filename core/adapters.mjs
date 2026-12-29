@@ -17,6 +17,13 @@ export const adapters = Object.freeze({
   claude: { version: '2.1.351', skills: 'runtime/claude/skills', explicit: 'SKILL.md', auth: ['ANTHROPIC_API_KEY'], limitations: ['Claude --bare 仍允许企业策略/内置能力；未验证本版实际技能调用目录'] },
 });
 
+const piMinimum = { major: 1, minor: 11 };
+export const piNativeVersionRange = `>=${piMinimum.major}.${piMinimum.minor}.0 <${piMinimum.major + 1}.0.0`;
+export function isCompatiblePiVersion(version) {
+  const parts = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:\+[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*)?$/.exec(version);
+  return Boolean(parts && Number(parts[1]) === piMinimum.major && Number(parts[2]) >= piMinimum.minor);
+}
+
 export const instructionTargets = Object.freeze({ codex: 'runtime/codex/AGENTS.md', pi: 'runtime/pi/AGENTS.md',
   claude: 'bundle/instructions.preview.md' });
 export const instructionPreview = 'bundle/instructions.preview.md';

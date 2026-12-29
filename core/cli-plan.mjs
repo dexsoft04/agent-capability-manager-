@@ -188,7 +188,9 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
       try {
         const { version, compatible } = probeSession();
         view.installed = { version, compatible };
-        if (!compatible) view.issues.push(`Installed ${context.engine} ${version} is outside the verified range.`);
+        if (!compatible) view.issues.push(view.compatibleVersionRange
+          ? `Installed ${context.engine} ${version} is outside the stable compatible range (${view.compatibleVersionRange}).`
+          : `Installed ${context.engine} ${version} is outside the verified range.`);
       } catch (error) {
         view.issues.push(error.message);
       }

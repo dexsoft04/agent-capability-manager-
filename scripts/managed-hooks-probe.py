@@ -51,6 +51,7 @@ class Fixture:
         self.policy, self.device = self.config / 'config.toml', self.config / 'device.toml'
         self.policy.write_text('version=2\n[hooks.managed]\ncodex=["session-policy"]\nclaude=["session-policy"]\npi=["session-policy"]\n')
         (self.config / 'profiles/without.toml').write_text('[hooks.managed]\ncodex=[]\nclaude=[]\npi=[]\n')
+        (self.config / 'profiles/notebook.toml').write_text('# A named environment, independent of the account.\n')
         self.device_source = (f'version=1\nplatform="linux"\n[roots]\nmanaged-hooks={json.dumps(str(self.library))}\n'
                               f'[engines.codex]\nexecutable={json.dumps(self.node)}\nnodeEntry={json.dumps(self.codex)}\n'
                               f'[engines.claude]\nexecutable={json.dumps(self.claude)}\n'
@@ -167,7 +168,6 @@ def test_codex(f):
     print('Parallel Notebook App-servers retained their independent Hook selections through A → B → A.')
 
     f.policy.write_text('version=2\n[hooks.codex_accounts]\ndefault=[]\nnotebook=["session-policy"]\n')
-    (f.config / 'profiles/notebook.toml').write_text('# A named environment, independent of the account.\n')
     f.device.write_text(f.device_source + '[hookCodexHomes]\n'
                         f'default={json.dumps(str(f.codex_home))}\nnotebook={json.dumps(str(f.notebook))}\n')
     default = f.preview('codex', '--env', 'notebook')

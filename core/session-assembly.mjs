@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { executable, probeVersion } from './adapters.mjs';
+import { executable, isCompatiblePiVersion, piNativeVersionRange, probeVersion } from './adapters.mjs';
 import { AcmError, own, parseConfigJson, parseUserToml, requireThat, resolveSelection } from './config.mjs';
 import { checkPiSkillAddition } from './native-verify.mjs';
 import { assemblyAssets, hash, normalizedInstruction } from './plan.mjs';
@@ -231,6 +231,7 @@ export function prepareNativeSession(policy, device, context, ambient = process.
   const size = assemblySize(skills, bindings.mcp, Object.values(guidance));
   const view = {
     engine, ...(context.acmProfile && { env: context.acmProfile }), workspace, verifiedVersions,
+    ...(engine === 'pi' && { compatibleVersionRange: piNativeVersionRange }),
     ...guidance, skills: skills.map(({ source, manualBody, filter, claudeOverride, indexBytes, ...row }) => row),
     ...(size && { assemblySize: size }),
     ...(claudeAgents && { subagents: claudeAgents.rows }),
@@ -416,7 +417,8 @@ function assembleClaude(stage, plan, ambient, servers, argv) {
 
 export function probeNativeSession(target, engine, ambient) {
   const { version, file, prefix } = probeVersion(target.device, engine, { ambient });
-  return { version, file, prefix, compatible: nativeEngines[engine].versions.includes(version), installRoot: target.installRoot };
+  const compatible = engine === 'pi' ? isCompatiblePiVersion(version) : nativeEngines[engine].versions.includes(version);
+  return { version, file, prefix, compatible, installRoot: target.installRoot };
 }
 
 export async function launchNativeSession(plan, engine, argv, ambient, launch) {

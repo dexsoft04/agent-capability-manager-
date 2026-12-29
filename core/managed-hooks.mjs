@@ -4,9 +4,10 @@ import { createHash } from 'node:crypto';
 import { AcmError, isId, isRelative, own, parseConfigJson, parseUserToml, requireThat, tomlLiteral } from './config.mjs';
 import { codexHookEvents, codexHookMatcherEvents, verifyNativeHooks } from './codex-hooks.mjs';
 import { parentDirs } from './native-discovery.mjs';
+import { isCompatiblePiVersion, piNativeVersionRange } from './adapters.mjs';
 
 // Native Hook delivery is verified separately from ordinary engine sessions.
-const hookVersions = { codex: ['0.180.0'], claude: ['2.1.358'], pi: ['1.11.0', '1.12.0'] };
+const hookVersions = { codex: '0.180.0', claude: '2.1.358' };
 const sessionFlags = '/<session-flags>/config.toml';
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const table = value => value && typeof value === 'object' && !Array.isArray(value);
@@ -418,9 +419,12 @@ export function prepareManagedHooks(ids, { context, device, ambient, argv = [], 
   try {
     check(process.platform === 'linux' && device.platform === 'linux', 'Managed Hook projection is verified only on Linux.');
     view.engineVersion = version();
-    const supported = hookVersions[engine];
-    check(supported.includes(view.engineVersion),
-      `Managed ${engine} Hooks require verified native version ${supported.join(' or ')}.`);
+    if (engine === 'pi') {
+      view.compatibleVersionRange = piNativeVersionRange;
+      check(isCompatiblePiVersion(view.engineVersion), `Managed pi Hooks require stable native Pi ${piNativeVersionRange}.`);
+    } else {
+      check(view.engineVersion === hookVersions[engine], `Managed ${engine} Hooks require verified native version ${hookVersions[engine]}.`);
+    }
     const base = assets.sourceRoot('managed-hooks') ?? assets.sourceRoot('hooks');
     check(base, 'Managed Hooks require a device hooks asset root.');
     const name = `managed/${engine}.json`;

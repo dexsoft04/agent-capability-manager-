@@ -1,6 +1,6 @@
 # 受管会话 Hooks
 
-`acm -- ENGINE` 可显式要求本次会话由 ACM 投递 Hooks，由原生引擎加载和执行。该入口在选中 Hook 的来源、审批或已知加载条件缺失时停止。普通原生启动和原有 `hooks.enabled`、`hooks.required`、`hooks.require_native` 照常运行。Linux 已验证 Codex 0.180.0、Claude Code 2.1.358，以及 Pi 1.11.0 和 1.12.0。受管 Hook 按引擎的已验证完整版本接受；未选中受管 Hook 时跳过该检查。
+`acm -- ENGINE` 可显式要求本次会话由 ACM 投递 Hooks，由原生引擎加载和执行。该入口在选中 Hook 的来源、审批或已知加载条件缺失时停止。普通原生启动和原有 `hooks.enabled`、`hooks.required`、`hooks.require_native` 照常运行。Linux 已验证 Codex 0.180.0、Claude Code 2.1.358，以及 Pi 1.11.0 和 1.12.0。Pi 按同主版本的稳定 API 接受 `>=1.11.0 <2.0.0` 的正式发行版，审批和来源校验仍逐次执行。Codex 和 Claude 的受管 Hook 使用既有版本条件。未选中受管 Hook 时跳过该能力的版本检查。
 
 ```toml
 version = 2

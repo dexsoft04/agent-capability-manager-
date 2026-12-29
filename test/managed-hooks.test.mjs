@@ -22,20 +22,22 @@ test('managed Hook selection is scoped by engine and replaced by an explicit env
   assert.throws(() => validateAssemblyLayer({ hooks: { managed: { pi: ['guard', 'guard'] } } }, 'duplicate'), /distinct Hook IDs/);
 });
 
-test('selected Pi Hooks accept only natively verified release versions', { skip: process.platform !== 'linux' }, () => {
+test('selected Pi Hooks accept stable releases in the compatible major series', { skip: process.platform !== 'linux' }, () => {
   const prepare = (ids, version) => prepareManagedHooks(ids, {
     context: { engine: 'pi' }, device: { platform: 'linux' }, ambient: {}, version,
     assets: { sourceRoot: () => undefined },
   });
   assert.equal(prepare([], () => assert.fail('Unselected Hooks must not check the Hook version.')), undefined);
-  for (const version of ['1.11.0', '1.12.0']) {
-    assert.equal(prepare(['guard'], () => version).error, 'Managed Hooks require a device hooks asset root.');
+  for (const version of ['1.11.0', '1.12.0', '1.12.1', '1.13.0', '1.100.0+linux']) {
+    const admitted = prepare(['guard'], () => version);
+    assert.equal(admitted.view.compatibleVersionRange, '>=1.11.0 <2.0.0');
+    assert.equal(admitted.error, 'Managed Hooks require a device hooks asset root.');
   }
-  for (const version of ['1.12.0-beta.1', '1.12.1', '1.13.0']) {
+  for (const version of ['1.10.99', '1.11.0-rc.1', '1.12.0-beta.1', '2.0.0', '2.1.0', '1.011.0']) {
     const rejected = prepare(['guard'], () => version);
     assert.equal(rejected.view.status, 'blocked');
     assert.equal(rejected.view.engineVersion, version);
-    assert.equal(rejected.error, 'Managed pi Hooks require verified native version 1.11.0 or 1.12.0.');
+    assert.equal(rejected.error, 'Managed pi Hooks require stable native Pi >=1.11.0 <2.0.0.');
   }
 });
 

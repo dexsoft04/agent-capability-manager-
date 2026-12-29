@@ -39,6 +39,22 @@ function fixture(t) {
   return { root, cwd, env, put, profile, device, invoke };
 }
 
+test('Pi doctor distinguishes the compatible series from versions actually tested', { skip: !supported }, t => {
+  const { put, device, invoke } = fixture(t);
+  const stub = put('version-probe.mjs', 'console.log("1.13.0");');
+  device({}, `executable=${quote(process.execPath)}\nnodeEntry=${quote(stub)}`);
+  const doctor = invoke('doctor', '--engine', 'pi', '--json');
+  assert.equal(doctor.status, 0, doctor.stdout + doctor.stderr);
+  const view = JSON.parse(doctor.stdout);
+  assert.deepEqual(view.installed, { version: '1.13.0', compatible: true });
+  assert.equal(view.compatibleVersionRange, '>=1.11.0 <2.0.0');
+  assert.deepEqual(view.verifiedVersions, ['1.11.0', '1.12.0']);
+  fs.writeFileSync(stub, 'console.log("2.0.0");');
+  const unsupported = invoke('doctor', '--engine', 'pi', '--json');
+  assert.equal(unsupported.status, 2);
+  assert.match(unsupported.stdout, /outside the stable compatible range/);
+});
+
 test('Pi stages read-only roles and reports the unsupported writer contract', { skip: !supported }, t => {
   const { cwd, put, profile, device, invoke } = fixture(t);
   const stub = put('fixture-pi.mjs', 'console.log(JSON.stringify(process.argv.slice(2)));');
