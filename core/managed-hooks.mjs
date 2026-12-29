@@ -35,6 +35,22 @@ export function selectManagedHooks(hooks, engine, device, ambient) {
   check(!match || root === canonical, 'Managed Hooks need the canonical account home.');
   return { ids: match?.ids ?? [], account: match?.name ?? (sharedScopes ? 'unbound' : undefined) };
 }
+
+export function omitIdenticalCodexHookArgs(nativeArgs, managedArgs) {
+  const managedOverrides = new Set(managedArgs.filter((_, index) => index % 2 === 1));
+  const remaining = [];
+  for (let index = 0; index < nativeArgs.length; index++) {
+    const arg = nativeArgs[index];
+    const next = nativeArgs[index + 1];
+    if (arg === '-c' && next?.startsWith('hooks.')) {
+      if (!managedOverrides.has(next)) return;
+      index++;
+    } else {
+      remaining.push(arg);
+    }
+  }
+  return remaining;
+}
 const localFile = (file, absent = false) => {
   const stat = fs.lstatSync(file, { throwIfNoEntry: false });
   if (!stat && absent) return false;

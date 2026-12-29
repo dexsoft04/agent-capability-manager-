@@ -118,8 +118,11 @@ def test_codex(f):
     def turn(argv, prompt):
         f.clear_trace()
         with rpc([*argv, 'app-server'], f.work, f.env) as client:
-            thread = client.call('thread/start', {'cwd': str(f.work), 'sandbox': 'read-only', 'approvalPolicy': 'never'})['thread']['id']
-            _, runs = original['hook_evidence'](client, thread, original['send_turn'](client, thread, prompt))
+            return client_turn(client, prompt)
+
+    def client_turn(client, prompt):
+        thread = client.call('thread/start', {'cwd': str(f.work), 'sandbox': 'read-only', 'approvalPolicy': 'never'})['thread']['id']
+        _, runs = original['hook_evidence'](client, thread, original['send_turn'](client, thread, prompt))
         return [entry['text'] for run in runs for entry in run['entries'] if entry['kind'] == 'feedback']
 
     for root, name in ((f.codex_home, 'codex'), (f.notebook, 'codex-notebook')):
@@ -148,6 +151,18 @@ def test_codex(f):
         assert 'native registration' in ' '.join(f.preview(name, expected=2)['issues'])
         registration.write_text(json.dumps(baseline))
     print('Codex default and Notebook: independent approval, matchers, positive/negative events, one execution, and rollback')
+
+    with rpc([*f.managed('codex-notebook'), 'app-server'], f.work, f.env) as selected:
+        with rpc([*f.managed('codex-notebook', '--env', 'without'), 'app-server'], f.work, f.env) as empty:
+            for client, feedback, trace in ((selected, {'barrier', 'policy'}, ['startup', 'policy', 'barrier']),
+                                            (empty, {'barrier'}, ['barrier']),
+                                            (selected, {'barrier', 'policy'}, ['startup', 'policy', 'barrier'])):
+                f.clear_trace()
+                assert set(client_turn(client, 'DENY')) == feedback
+                assert Counter(f.read_trace()) == Counter(trace)
+    assert set(turn(f.managed('codex-notebook'), 'DENY')) == {'barrier', 'policy'}
+    assert Counter(f.read_trace()) == Counter(['startup', 'policy', 'barrier'])
+    print('Parallel Notebook App-servers retained their independent Hook selections through A → B → A.')
 
     f.policy.write_text('version=2\n[hooks.codex_accounts]\ndefault=[]\nnotebook=["session-policy"]\n')
     (f.config / 'profiles/notebook.toml').write_text('# A named environment, independent of the account.\n')
@@ -301,11 +316,14 @@ def test_pi(f):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--pi', required=True, help='Path to the real Pi 1.11.0 release executable, without a repair wrapper.')
+    parser.add_argument('--acm-program', type=Path, help='Path to an installed release directory to test instead of the checkout.')
     args = parser.parse_args()
     os.umask(0o077)
     original['checklist']()
     with tempfile.TemporaryDirectory(prefix='acm-managed-hook-probe-') as root:
         fixture = Fixture(Path(root), args.pi)
+        if args.acm_program:
+            fixture.acm = [*fence, fixture.node, str(args.acm_program.resolve(strict=True) / 'bin/acm.mjs')]
         test_codex(fixture)
         test_claude(fixture)
         test_pi(fixture)

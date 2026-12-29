@@ -17,7 +17,7 @@ import { programEntry } from './native-discovery.mjs';
 import { applyLaunchKeys } from './native-launch.mjs';
 import { engineEntry } from './engine-entry.mjs';
 import { hasExecutable } from './portable-assets.mjs';
-import { prepareManagedHooks, selectManagedHooks } from './managed-hooks.mjs';
+import { omitIdenticalCodexHookArgs, prepareManagedHooks, selectManagedHooks } from './managed-hooks.mjs';
 
 function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt, previewArgv, agentArgv,
   program, entry: parsedEntry }, io) {
@@ -155,9 +155,14 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
   });
   if (hookSelection.account) plan.view[`${opts.engine}HookAccount`] = hookSelection.account;
   if (managed) {
-    if (!managed.error && plan.native?.args.some(token => token.startsWith('hooks.'))) {
-      managed.error = 'Legacy and managed Codex Hook projection both claim native session arguments.';
-      managed.view.status = 'blocked';
+    if (managed.args && plan.native) {
+      const args = omitIdenticalCodexHookArgs(plan.native.args, managed.args);
+      if (args) {
+        plan.native = { ...plan.native, args };
+      } else {
+        managed.error = 'Legacy and managed Codex Hook projection both claim native session arguments.';
+        managed.view.status = 'blocked';
+      }
     }
     plan.managedHooks = managed;
     plan.view.managedHooks = managed.view;

@@ -199,7 +199,7 @@ async function registerSocket(socketPath, root) {
   }
 }
 
-export async function launchCodexSessionSkills(spec, native, args, command, options, processExit, banner) {
+export async function launchCodexSessionSkills(spec, native, args, command, options, processExit, banner, verifyHooks) {
   const recognized = ['exec', 'e', 'review', 'app-server', 'login', 'logout', 'mcp', 'plugin', 'doctor',
     'sandbox', 'debug', 'completion', 'features', 'update', 'agents', 'remote-control'];
   const words = command.slice(0, command.includes('--') ? command.indexOf('--') : command.length);
@@ -213,7 +213,10 @@ export async function launchCodexSessionSkills(spec, native, args, command, opti
   const localClient = (!subcommand || exec) && !externalSession && !profile;
   if (subcommand !== 'app-server' && !localClient || appUtility || words.includes('--help') ||
       words.includes('--version') || words.includes('-h') || words.includes('-V')) {
-    return processExit(spec, args, options, banner);
+    return processExit(spec, args, options, () => {
+      verifyHooks?.();
+      banner();
+    });
   }
   const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'acm-cdx-'));
   let server;
@@ -227,9 +230,11 @@ export async function launchCodexSessionSkills(spec, native, args, command, opti
       requireThat(listen < 0 || words[listen] === '--listen=stdio://' ||
         words[listen + 1] === 'stdio://' && words[listen] === '--listen',
       'ACM Skill delivery requires a stdio Codex app-server.', 'CODEX_SKILL_ROOT');
+      verifyHooks?.();
       return await proxyStdio(spec, args, options, root);
     }
     const socket = path.join(stage, 'control.sock');
+    verifyHooks?.();
     server = nativeChild(spec, [...native.args, 'app-server', '--listen', 'unix://' + socket],
       options, ['ignore', 'ignore', 'inherit']);
     serverDone = completed(server);

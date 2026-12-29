@@ -45,18 +45,21 @@ export async function run(policy, device, context, { expect, auth = false, promp
     const env = launchEnvironment({ ...ambient, ...plan.native?.envOverrides });
     let native = plan.native;
     if (plan.managedHooks) {
-      plan.managedHooks.verify();
       const args = native.args[0] === '--no-daemon' ? native.args.slice(1) : native.args;
       native = { ...native, args: ['--no-daemon', ...plan.managedHooks.args, ...args] };
     }
     const args = native ? nativeLaunchArgs({ native }, prompt, agentArgv) : agentArgv;
     const options = { cwd, env };
     const banner = () => beforeLaunch?.(plan.view.native?.selection?.assemblySize);
+    const verifyHooks = plan.managedHooks?.verify;
     if (native?.skillAdditions?.length) {
       const command = agentArgv ?? (prompt === undefined ? [] : ['--', prompt]);
-      return launchCodexSessionSkills(spec, native, args, command, options, processExit, banner);
+      return launchCodexSessionSkills(spec, native, args, command, options, processExit, banner, verifyHooks);
     }
-    return processExit(spec, args, options, banner);
+    return processExit(spec, args, options, () => {
+      verifyHooks?.();
+      banner();
+    });
   }
   store ??= new SessionStore();
   const session = store.apply(plan, { expect });

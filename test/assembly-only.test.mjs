@@ -756,6 +756,42 @@ test('session sources preserve native approval, required tools and registered Ho
   assert.match(ok(f.invoke('preview', '--json', '--env', 'sample', '--engine', 'codex')).issues.join(), /已注册.*不禁用/);
 });
 
+test('identical legacy and managed Codex slots are delivered once across environment switches', { skip: process.platform !== 'linux' }, t => {
+  const f = fixture(t);
+  f.put('stub.mjs', `if (process.argv[2] === '--version') console.log('codex-cli 0.180.0');
+    else console.log(JSON.stringify(process.argv.slice(2)));`);
+  const file = f.put('library/hooks/session_gate.py', '# Fixture.\n');
+  const other = f.put('library/hooks/other_gate.py', '# Fixture.\n');
+  const handler = script => ({ type: 'command', command: `/usr/bin/python3 -I ${script}` });
+  const state = f.native.hooks.state;
+  const identity = { event_name: 'user_prompt_submit', hooks: [{ async: false, command: handler(file).command, timeout: 600, type: 'command' }] };
+  state['/<session-flags>/config.toml:user_prompt_submit:0:0'] = { trusted_hash: 'sha256:' + hash(JSON.stringify(identity)) };
+  f.saveNative();
+  f.device.roots.hooks = f.abs('library/hooks');
+  f.saveDevice();
+  f.put('library/hooks/hooks.json', JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [handler(file)] }] } }));
+  f.put('library/hooks/managed/codex.json', JSON.stringify({ version: 1, files: { 'session_gate.py': hash('# Fixture.\n') },
+    groups: { UserPromptSubmit: [{ id: 'session-policy', hooks: [handler(file)] }] } }));
+  f.put('home/.agents/acm/config.toml', 'version=2\n[hooks]\nrequired=["session_gate"]\n[hooks.managed]\ncodex=["session-policy"]\n');
+  f.put('home/.agents/acm/profiles/off.toml', '[hooks]\ndisabled=["session_gate"]\n[hooks.managed]\ncodex=[]\n');
+  const launch = (...flags) => f.invoke(...flags, '--', 'codex');
+  const hookArgs = argv => argv.filter(arg => arg.startsWith('hooks.UserPromptSubmit='));
+  const first = ok(launch());
+  assert.equal(hookArgs(first).length, 1);
+  assert.ok(hookArgs(first)[0].includes(file));
+  assert.deepEqual(hookArgs(ok(launch('--env', 'off'))), []);
+  assert.deepEqual(ok(launch()), first);
+
+  // Keep the other legacy claim independently trusted in a different event slot.
+  const otherCommand = handler(other);
+  const otherIdentity = { event_name: 'session_start', hooks: [{ async: false, command: otherCommand.command, timeout: 600, type: 'command' }] };
+  state['/<session-flags>/config.toml:session_start:0:0'] = { trusted_hash: 'sha256:' + hash(JSON.stringify(otherIdentity)) };
+  f.saveNative();
+  f.put('library/hooks/hooks.json', JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [handler(file)] }], SessionStart: [{ hooks: [otherCommand] }] } }));
+  f.put('home/.agents/acm/config.toml', 'version=2\n[hooks]\nrequired=["session_gate","other_gate"]\n[hooks.managed]\ncodex=["session-policy"]\n');
+  denied(launch(), /Legacy and managed Codex Hook projection/);
+});
+
 test('explicit skill installation links one trusted package and survives later profile changes', unix, t => {
   const f = fixture(t);
   const id = 'new-skill';

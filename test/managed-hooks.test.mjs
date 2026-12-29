@@ -8,6 +8,7 @@ import { launchNativeSession } from '../core/session-assembly.mjs';
 import { createHash } from 'node:crypto';
 import { prepareManagedHooks, selectManagedHooks } from '../core/managed-hooks.mjs';
 import { assemblyAssets } from '../core/plan.mjs';
+import { launchCodexSessionSkills } from '../core/codex-session-skills.mjs';
 
 test('managed Hook selection is scoped by engine and replaced by an explicit environment', () => {
   const common = { version: 2, hooks: { managed: { codex: ['audit', 'guard'] } } };
@@ -99,4 +100,79 @@ test('native temporary settings failure blocks the managed launch and preserves 
   const managed = { ...plan, managedHooks: { settings: { SessionStart: [] } } };
   await assert.rejects(launchNativeSession(managed, 'claude', argv, ambient, launch), { code: 'MANAGED_HOOKS' });
   assert.equal(launch.mock.callCount(), 1);
+});
+
+test('parallel native sessions keep only their own generated resources through a failed switch', async () => {
+  const original = ['--print', 'fixture'];
+  const ambient = { HOME: '/fixture', CLAUDE_CODE_PLUGIN_DIRS: '/fixture/native-plugin' };
+  const makePlan = name => ({ additions: [], filters: [], claudeOverrides: {},
+    bindings: { servers: [{ id: name, command: '/usr/bin/true' }], manualSkills: [] },
+    documents: { instructions: { body: name } },
+    managedHooks: { settings: { SessionStart: [{ hooks: [{ type: 'command', command: name }] }] } } });
+  const empty = { additions: [], filters: [], bindings: { servers: [], manualSkills: [] }, documents: {} };
+  const read = argv => {
+    const file = flag => argv[argv.indexOf(flag) + 1];
+    const settings = file('--settings'), guidance = file('--append-system-prompt-file'), mcp = file('--mcp-config');
+    return { dir: path.dirname(settings), hook: JSON.parse(fs.readFileSync(settings)).hooks.SessionStart[0].hooks[0].command,
+      guide: fs.readFileSync(guidance, 'utf8'), servers: Object.keys(JSON.parse(fs.readFileSync(mcp)).mcpServers) };
+  };
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const first = launchNativeSession(makePlan('first'), 'claude', original, ambient, async (argv, env) => {
+    started.resolve(read(argv));
+    await release.promise;
+    assert.equal(read(argv).hook, 'first');
+    assert.deepEqual(env, ambient);
+  });
+  const live = await started.promise;
+  let failedDir;
+  try {
+    assert.equal(live.hook, 'first');
+    assert.deepEqual(live.servers, ['first']);
+    await assert.rejects(launchNativeSession(makePlan('second'), 'claude', original, ambient, argv => {
+      const candidate = read(argv);
+      failedDir = candidate.dir;
+      assert.notEqual(candidate.dir, live.dir);
+      assert.equal(candidate.hook, 'second');
+      assert.match(candidate.guide, /second/);
+      assert.deepEqual(candidate.servers, ['second']);
+      throw new Error('Synthetic process startup failure');
+    }), /Synthetic process startup failure/);
+    assert.ok(!fs.existsSync(failedDir));
+    assert.ok(fs.existsSync(live.dir));
+    await launchNativeSession(empty, 'claude', original, ambient, (argv, env) => {
+      assert.deepEqual(argv, original);
+      assert.equal(env, ambient);
+    });
+    await launchNativeSession(makePlan('first'), 'claude', original, ambient, argv => {
+      const rebuilt = read(argv);
+      assert.notEqual(rebuilt.dir, live.dir);
+      assert.deepEqual({ ...rebuilt, dir: live.dir }, live);
+    });
+    assert.ok(fs.existsSync(live.dir));
+  } finally {
+    release.resolve();
+    await first;
+  }
+  assert.ok(!fs.existsSync(live.dir));
+});
+
+test('Codex rechecks selected Hooks after skill staging and before opening App-server', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'acm-prelaunch-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  t.mock.method(os, 'tmpdir', () => root);
+  const source = path.join(root, 'SKILL.md');
+  fs.writeFileSync(source, 'Synthetic Skill.\n');
+  const native = { args: [], skillAdditions: [{ id: 'fixture', file: source, mode: 'visible' }] };
+  const launch = t.mock.fn();
+  const verify = t.mock.fn(() => {
+    const [stage] = fs.readdirSync(root).filter(name => name.startsWith('acm-cdx-'));
+    assert.equal(fs.readFileSync(path.join(root, stage, 'skills/fixture/SKILL.md'), 'utf8'), 'Synthetic Skill.\n');
+    throw new Error('Synthetic managed Hook drift');
+  });
+  await assert.rejects(launchCodexSessionSkills({ file: process.execPath, prefix: [] }, native,
+    ['app-server'], ['app-server'], { cwd: root }, launch, () => {}, verify), /Synthetic managed Hook drift/);
+  assert.equal(verify.mock.callCount(), 1);
+  assert.equal(launch.mock.callCount(), 0);
+  assert.deepEqual(fs.readdirSync(root), ['SKILL.md']);
 });
