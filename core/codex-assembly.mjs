@@ -307,7 +307,7 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
           if (text(definition.name) && text(definition.description) && text(definition.developer_instructions) &&
             selected.has(definition.name.toLowerCase())) {
             const key = definition.name.toLowerCase();
-            projectNames.set(key, [...(projectNames.get(key) ?? []), definition]);
+            projectNames.set(key, [...(projectNames.get(key) ?? []), { definition, project }]);
             recordRole(definition.name, file, 'project');
             addStamp(file);
           }
@@ -356,7 +356,7 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
         const role = rows[0];
         const projectDefinitions = projectNames.get(id.toLowerCase());
         if (projectDefinitions) {
-          check(mode !== 'disabled' && projectDefinitions.every(definition => isDeepStrictEqual(definition, role.definition)),
+          check(mode !== 'disabled' && projectDefinitions.every(({ definition }) => isDeepStrictEqual(definition, role.definition)),
           '与 Codex 项目原生角色同名，ACM 不覆盖项目定义');
         }
         if (mode === 'disabled') {
@@ -365,9 +365,15 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
         }
         check(effective.features?.multi_agent !== false && effective.agents?.enabled !== false &&
           effective.agents?.max_depth !== 0, '原生子代理功能被关闭');
-        if (projectDefinitions || !role.external) {
-          return { status: projectDefinitions ? 'native-project-role-preserved' : 'native-definition-matched' };
+        if (projectDefinitions) {
+          // A discovered file may still be ignored by Codex's effective trust stack.
+          const projectRoot = roleDirs.at(-1);
+          const localUntrusted = projectDefinitions.some(({ project }) =>
+            (effective.projects?.[project]?.trust_level ?? effective.projects?.[projectRoot]?.trust_level) === 'untrusted');
+          if (localUntrusted) issues.push(`子代理 ${id}：同名项目入口在本机配置中明示不信任，ACM 不覆盖项目角色。`);
+          return { status: 'native-project-role-preserved', nativeTrust: localUntrusted ? 'locally-untrusted' : 'not-probed' };
         }
+        if (!role.external) return { status: 'native-definition-matched' };
         check(canProjectAgent(role.definition), '首次装配的角色含未验证的运行或权限覆盖');
         args.push('-c', `agents.${id}.config_file=${tomlLiteral(role.file)}`,
           '-c', `agents.${id}.description=${tomlLiteral(role.definition.description)}`);

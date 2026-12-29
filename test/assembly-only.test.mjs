@@ -8,6 +8,9 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { encodeToml, loadPolicy, resolveSelection } from '../core/config.mjs';
 import { prepareCodexNative } from '../core/native-verify.mjs';
+import { engines } from '../core/config.mjs';
+import { adapters } from '../core/adapters.mjs';
+import { compareEnginePlans } from '../core/engine-consistency.mjs';
 
 const cli = fileURLToPath(new URL('../bin/acm.mjs', import.meta.url));
 const installer = fileURLToPath(new URL('../scripts/install-acm.mjs', import.meta.url));
@@ -147,6 +150,28 @@ test('local readiness checks native MCP executables and doctor summarizes native
   assert.equal(missing.status, 2);
   assert.match(JSON.parse(missing.stdout).issues.join(), /MCP fixture-server.*unavailable/);
   assert.ok(!ok(f.invoke('--env', 'sample', '--', 'codex')).argv.includes('mcp_servers.fixture-server.required=true'));
+});
+
+test('doctor compares each registered adapter and distinguishes a planned native source from a gap', unix, t => {
+  const f = fixture(t);
+  assert.deepEqual([...engines].sort(), Object.keys(adapters).sort());
+  const result = f.invoke('doctor', '--all-engines', '--env', 'sample', '--json');
+  assert.equal(result.status, 2, result.stderr);
+  const report = JSON.parse(result.stdout);
+  assert.deepEqual(report.engines, engines);
+  assert.equal(report.evidence, 'planned-only');
+  const role = report.capabilities.find(row => row.id === 'fixture_agent');
+  assert.equal(role.engines.codex.status, 'native-definition-matched');
+  for (const engine of engines.filter(name => name !== 'codex')) {
+    assert.deepEqual(role.engines[engine], { status: 'unsupported', result: 'gap' });
+  }
+  const extra = compareEnginePlans({ subagents: [{ id: 'role', mode: 'enabled' }] }, {
+    source: { subagents: [{ id: 'role', status: 'native-project-role-preserved' }] },
+    added: { subagents: [{ id: 'role', status: 'native-project-role-preserved', nativeTrust: 'locally-untrusted' }] },
+  });
+  assert.equal(extra.capabilities[0].engines.source.result, 'native-evidence-needed');
+  assert.equal(extra.gaps[0].engine, 'added');
+  assert.equal(extra.gaps[0].result, 'gap');
 });
 
 test('preview lists inherited Skill purposes without changing plans or native launch', unix, t => {

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { defaultDevicePath, defaultPolicyPath, requireThat, resolveSelection, validateDevice } from './config.mjs';
+import { AcmError, defaultDevicePath, defaultPolicyPath, engines, requireThat, resolveSelection, validateDevice } from './config.mjs';
 import { contamination, executable, probeVersion } from './adapters.mjs';
 import { assemblyAssets, compare, doctor, prepare } from './plan.mjs';
 import { run } from './run.mjs';
@@ -18,9 +18,10 @@ import { applyLaunchKeys } from './native-launch.mjs';
 import { engineEntry } from './engine-entry.mjs';
 import { hasExecutable } from './portable-assets.mjs';
 import { omitIdenticalCodexHookArgs, prepareManagedHooks, selectManagedHooks } from './managed-hooks.mjs';
+import { compareEnginePlans } from './engine-consistency.mjs';
 
 function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt, previewArgv, agentArgv,
-  program, entry: parsedEntry }, io) {
+  program, entry: parsedEntry }, io, capture) {
   const inspecting = ['preview', 'doctor'].includes(action);
   const reviewArgs = opts['hook-review-args'];
   if (reviewArgs) requireThat(opts.json && (opts.engine === 'codex' || opts.entry),
@@ -45,7 +46,7 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
   const assembly = mergeAssemblyLayers(layers, conflicts);
   const skillFiles = action === 'preview' && !opts.json ? new Map() : undefined;
   const nativeGuidance = skillFiles && [];
-  const output = opts.json ? data => outputJson(data, io.redact) : (report, device) => {
+  const output = capture ? report => capture(report, assembly) : opts.json ? data => outputJson(data, io.redact) : (report, device) => {
     if (action === 'registry') return printRegistry(report, launchVariables, io.redact);
     if (!['preview', 'doctor', 'resolve'].includes(action)) return printOperation(action, report, io.redact);
     const description = names.length ? names.map(name => profileDescriptions?.[name]).filter(Boolean).join(' · ') : commonDescription;
@@ -211,3 +212,35 @@ export const runPlan = action => (invocation, io) => {
   const result = prepareCommand(action, invocation, io);
   return Array.isArray(result) ? run(...result) : result;
 };
+
+export function runEngineDoctor(invocation, io) {
+  const all = invocation.opts['all-engines'];
+  requireThat(Boolean(all) !== Boolean(invocation.opts.engine), 'doctor requires --engine ENGINE or --all-engines.', 'USAGE');
+  if (!all) return prepareCommand('doctor', invocation, io);
+  let declaration = {};
+  let redact = io.redact;
+  const reports = Object.fromEntries(engines.map(engine => {
+    let output = {};
+    const engineIo = { ...io };
+    try {
+      prepareCommand('doctor', { ...invocation, opts: { ...invocation.opts, engine } }, engineIo, (report, assembly) => {
+        declaration = assembly ?? declaration;
+        redact = engineIo.redact;
+        output = report;
+      });
+    } catch (error) {
+      if (!(error instanceof AcmError)) throw error;
+      output = { issues: [engineIo.redact(error.message)] };
+    }
+    return [engine, output];
+  }));
+  const comparison = compareEnginePlans(declaration, reports);
+  const failed = comparison.gaps.length || Object.values(comparison.issues).some(issues => issues.length);
+  if (invocation.opts.json) outputJson(comparison, redact);
+  else {
+    console.log(`Adapters: ${comparison.engines.join(', ')}. This check reports plans; verify runtime effects in fresh processes.`);
+    for (const { engine, kind, id, status } of comparison.gaps) console.log(`${engine}: ${kind} ${id} (${status})`);
+    for (const [engine, issues] of Object.entries(comparison.issues)) for (const issue of issues) console.log(`${engine}: ${redact(issue)}`);
+  }
+  return failed ? 2 : undefined;
+}

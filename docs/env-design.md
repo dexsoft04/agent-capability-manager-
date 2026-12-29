@@ -61,6 +61,10 @@ Linux 上可在 Orca Settings → Agents 的 **Command** 栏使用 `acm -- codex
 
 Linux Codex 可将可信库中尚未原生注册的选中 Skill 投递到本次 app-server 的技能目录。ACM 在协议初始化后调用原生 `skills/extraRoots/set`，保留宿主另行提交的额外目录。普通本机 TUI 和 `codex exec` 通过私有 Unix WebSocket 使用本次 app-server，仍由原生 Codex 客户端启动。仅显式调用的会话副本带有原生调用策略，原件不受写入。在 TUI 中可键入 `$技能名` 后按 Tab 接受原生候选。独立引擎管理、显式原生 profile、远端及云入口保持原生启动行为。
 
+Codex 的 Manual 在 `agents/openai.yaml` 将 `policy.allow_implicit_invocation` 设为 `false`。缺省允许隐式调用。`SKILL.md` 提供名称、说明和正文。Codex 0.176 起默认只在模型初始清单中列出 Auto 技能的名称与位置，仍可由设备通过原生 `omit_skill_descriptions` 偏好选择展示说明。Manual 可从原生技能目录显式选入并传送正文，默认清单不出现该名称。ACM 的上下文估算按计入的名称及说明计算，实际模型输入受原生版本与偏好影响。 [Codex Skill 文档](https://learn.chatgpt.com/docs/build-skills)
+
+`acm doctor --all-engines --env NAME` 使用已注册的适配器对同一份声明核对投递计划。它列出各引擎缺失或需要独立发现证据的条目。插件、项目和登录入口的原生发现仍由引擎处理。新进程的模型可选清单、手动触发、实际工具、Hook 与变量由各自验证入口确认。
+
 交互式 TTY 启动在原生程序输出前向 stderr 打印选择和来源。提示以 `▶ ` 开头。已安装程序从同一发行目录的 `release.json` 读取版本和 UTC 构建日期，版本部分与 `acm --version` 一致，例如 `acm(0.1.0 2026-12-25)`。源码直接运行时只显示 `package.json` 中的版本。安装收据中的 `version` 仍为原始版本号。多个 env 用逗号连接。
 
 | 情形 | 启动提示 |

@@ -2,7 +2,7 @@ import { alias, helpOption, jsonOption, parameter, printHelp } from './cli-help.
 import { printCurrentSelection } from './cli-start.mjs';
 import { acmVersionLabel, readAcmVersion } from './launch-output.mjs';
 import { assetPath, init, linkAsset, rollback, runDistribution, runPortable } from './cli-operations.mjs';
-import { runPlan } from './cli-plan.mjs';
+import { runEngineDoctor, runPlan } from './cli-plan.mjs';
 
 const option = (name, description, settings) => parameter('--' + name, 'string', description, settings);
 const toggle = (name, description, aliases = []) =>
@@ -115,9 +115,11 @@ export const commands = Object.freeze({
     [...context, toggle('simulate', 'Resolve statically without checking local execution authorization.'),
       option('alias', 'Use this legacy workspace alias for a static simulation.')],
     ['acm resolve --simulate --json'], { requiresConfig: 'conditional', requiresKeyAuthorization: 'conditional', outputFields: envField, run: runPlan('resolve') }),
-  doctor: command('doctor', 'Diagnose an engine against the effective configuration and local runtime.', ['--engine ENGINE [--env NAME] [--json]'],
-    withEngine, ['acm doctor --engine codex --json'],
-    { requiresConfig: 'conditional', requiresKeyAuthorization: 'conditional', outputFields: envField, run: runPlan('doctor') }),
+  doctor: command('doctor', 'Diagnose native sources and compare the plan across registered adapters.',
+    ['(--engine ENGINE | --all-engines) [--env NAME] [--json]'],
+    [...context, toggle('all-engines', 'Compare the same env declaration against every registered adapter.')],
+    ['acm doctor --engine codex --json', 'acm doctor --all-engines --env demo --json'],
+    { requiresConfig: 'conditional', requiresKeyAuthorization: 'conditional', outputFields: envField, run: runEngineDoctor }),
   diff: command('diff', 'Compare a candidate plan with an existing session or an empty plan.',
     ['--engine ENGINE [--against SESSION_ID] [--json]'],
     [...withEngine, option('against', 'Compare with this session ID.', { defaultValue: 'empty plan' })],
