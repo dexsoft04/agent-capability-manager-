@@ -47,6 +47,23 @@ function document(file, limit = 1024 * 1024) {
   } finally { fs.closeSync(fd); }
 }
 
+function projectRoleDirs(dirs, markers, addStamp) {
+  check(Array.isArray(markers) && markers.every(marker => text(marker) && path.basename(marker) === marker &&
+    !['.', '..'].includes(marker)), '原生项目根标记不可核对');
+  // Codex loads project role directories from cwd through the nearest project root.
+  // Without a root marker, cwd is itself the boundary.
+  const rootIndex = dirs.findIndex(dir => markers.some(marker => {
+    const file = path.join(dir, marker);
+    addStamp(file);
+    const metadata = fs.statSync(file, { throwIfNoEntry: false });
+    if (marker !== '.git' || !metadata?.isDirectory()) return Boolean(metadata);
+    const head = path.join(file, 'HEAD');
+    addStamp(head);
+    return Boolean(fs.statSync(head, { throwIfNoEntry: false }));
+  }));
+  return dirs.slice(0, rootIndex + 1 || 1);
+}
+
 export function inspectCodexSelection(assembly, { root, dirs, config, named, addStamp, trust, readReference, skills, locateSkill, nativeSkills, sourceRoot, trustDirectory, trustExecutable, bestEffort, checkNativeMcp, nativeGuidance }) {
   const results = {}, args = [], issues = [], fingerprints = [];
   function inspect(group, fn) {
@@ -211,8 +228,19 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
       candidates.set(key, rows);
     };
     const userRoles = path.join(root, 'agents');
-    const projectRoles = new Map(dirs.map(dir => [path.join(dir, '.codex/agents'), dir]));
+    const linux = process.platform === 'linux';
+    const roleDirs = linux ? projectRoleDirs(dirs, effective.project_root_markers ?? ['.git'], addStamp) : dirs;
+    const projectRoles = new Map(roleDirs.map(dir => [path.join(dir, '.codex/agents'), dir]));
     projectRoles.delete(userRoles);
+    if (linux) {
+      const nativeRoot = fs.realpathSync(root);
+      for (const folder of projectRoles.keys()) {
+        const configFolder = path.dirname(folder);
+        if (fs.statSync(configFolder, { throwIfNoEntry: false }) && fs.realpathSync(configFolder) === nativeRoot) {
+          projectRoles.delete(folder);
+        }
+      }
+    }
     const projectNames = new Map();
     const library = sourceRoot('subagents');
     // Codex discovers roles recursively. Two native entries are duplicates
@@ -224,7 +252,7 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
       addStamp(folder);
       if (!present(folder)) continue;
       check(fs.lstatSync(folder).isDirectory(), '原生 agents 入口不是实体目录');
-      const project = process.platform === 'linux' ? projectRoles.get(folder) : undefined;
+      const project = linux ? projectRoles.get(folder) : undefined;
       const external = folder === library && folder !== userRoles && !projectRoles.has(folder);
       for (const name of fs.readdirSync(folder).sort()) {
         check(--budget >= 0, '原生角色目录超出核对预算');

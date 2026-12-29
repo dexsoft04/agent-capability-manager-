@@ -888,6 +888,63 @@ test('project-native roles stay native and cannot be overwritten by ACM', { skip
   assert.match(JSON.parse(projection.stdout).issues.join(' '), /Codex 项目原生角色同名/);
 });
 
+test('role discovery stops at the project boundary for both Codex account homes', { skip: process.platform !== 'linux' }, t => {
+  const f = fixture(t);
+  const name = 'fixture.toml';
+  const project = f.abs('home/workspace');
+  const nested = f.abs('home/workspace/nested');
+  const notebook = f.abs('home/.codex-profiles/notebook');
+  const primary = f.abs('home/.codex');
+  const definition = { name: 'fixture_agent', description: 'Fixture role.', developer_instructions: 'Fixture.',
+    sandbox_mode: 'read-only' };
+  const shared = f.put('library/agents/' + name, encodeToml(definition));
+  f.device.roots.subagents = path.dirname(shared);
+  f.saveDevice();
+
+  for (const root of [primary, notebook]) {
+    fs.mkdirSync(path.join(root, 'agents'), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(root, 'config.toml'), '', { mode: 0o600 });
+    fs.symlinkSync(shared, path.join(root, 'agents', name));
+  }
+  f.put('home/workspace/.git/HEAD', 'ref: refs/heads/main\n');
+  fs.mkdirSync(nested);
+
+  function preview(root, cwd) {
+    const result = ok(spawnSync(process.execPath, [cli, 'preview', '--json', '--engine', 'codex', '--env', 'sample'],
+      { env: { ...f.env, CODEX_HOME: root }, cwd, encoding: 'utf8', timeout: 8000 }));
+    assert.equal(result.native.root, root);
+    return result;
+  }
+  const roleStatus = view => view.native.selection.subagents[0].status;
+  const projectRole = f.put('home/workspace/.codex/agents/project-file.toml', encodeToml(definition));
+  for (const root of [primary, notebook]) {
+    assert.equal(roleStatus(preview(root, f.work)), 'native-definition-matched');
+    assert.equal(roleStatus(preview(root, nested)), 'native-project-role-preserved');
+    for (const changed of [{ developer_instructions: 'Other project role.' }, { sandbox_mode: 'workspace-write' }]) {
+      fs.writeFileSync(projectRole, encodeToml({ ...definition, ...changed }));
+      const conflict = preview(root, nested);
+      assert.equal(roleStatus(conflict), 'skipped');
+      assert.match(conflict.issues.join(' '), /Codex 项目原生角色同名/);
+    }
+    fs.writeFileSync(projectRole, encodeToml(definition));
+  }
+
+  fs.unlinkSync(projectRole);
+  for (const root of [primary, notebook]) {
+    assert.equal(roleStatus(preview(root, nested)), 'native-definition-matched');
+  }
+  // A non-project cwd ignores parent sources. A user marker explicitly selects that parent.
+  const fragment = f.abs('home/fragment/nested');
+  fs.mkdirSync(fragment, { recursive: true });
+  f.put('home/fragment/.codex/agents/custom.toml', encodeToml(definition));
+  f.put('home/fragment/.custom-root', '');
+  for (const root of [primary, notebook]) {
+    assert.equal(roleStatus(preview(root, fragment)), 'native-definition-matched');
+    fs.writeFileSync(path.join(root, 'config.toml'), 'project_root_markers = [".custom-root"]\n');
+    assert.equal(roleStatus(preview(root, fragment)), 'native-project-role-preserved');
+  }
+});
+
 test('native nested roles conflict even when two entries point to the same installed file', unix, t => {
   const f = fixture(t);
   const { workflows, ...profile } = f.profile;
