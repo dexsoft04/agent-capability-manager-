@@ -103,6 +103,8 @@ docs_search = "搜索项目文档与操作手册。"
 
 Codex 资产分发中的 Hook 模板可用 `command = 'python3 "__NATIVE_HOOK_SCRIPT__(guards/check.py)"'` 指定脚本。路径相对于同一资产包内的 `hooks/personal/`，只接受包里的实体 Python 文件。旧单脚本占位符仍可用于现有资产和备份。生成设备绑定后，Hook 仍需经过原生信任核对。
 
+在 Linux 上，可以用 [`hooks.managed`](managed-hooks.md) 让 ACM 按引擎、事件和匹配组投递必需 Hook。适配范围为 Codex 0.180.0、Claude Code 2.1.358 和 Pi 1.11.0。
+
 ## Codex 0.178.0 的适配范围
 
 | 请求 | 当前适配 |

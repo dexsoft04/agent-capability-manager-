@@ -1,0 +1,277 @@
+#!/usr/bin/env python3
+"""Run real Linux Codex, Claude and Pi Hooks from an isolated ACM configuration."""
+
+import argparse
+from collections import Counter
+import hashlib
+import json
+import os
+from pathlib import Path
+import runpy
+import select
+import shutil
+import subprocess
+import tempfile
+import time
+
+
+HERE = Path(__file__).resolve().parent
+codex_fixture = runpy.run_path(str(HERE / 'codex-hook-migration-probe.py'))
+fence, rpc = codex_fixture['FENCE'], codex_fixture['Rpc']
+original = codex_fixture['probe']
+
+
+def digest(file):
+    return hashlib.sha256(file.read_bytes()).hexdigest()
+
+
+class Fixture:
+    def __init__(self, root, pi):
+        self.root = root
+        self.home, self.work, self.library, self.config = (root / name for name in ('home', 'work', 'library', 'config'))
+        self.codex_home, self.notebook, self.claude_home, self.pi_home = (
+            self.home / name for name in ('.codex', '.codex-profiles/notebook', '.claude', '.pi/agent'))
+        self.trace = self.work / 'trace'
+        for dir in (self.codex_home, self.notebook, self.claude_home, self.pi_home, self.work,
+                    self.library / 'managed', self.config / 'profiles', self.home / 'bin'):
+            dir.mkdir(parents=True)
+        self.codex, self.claude, self.node = (str(Path(shutil.which(name)).resolve(strict=True)) for name in ('codex', 'claude', 'node'))
+        self.pi = str(Path(pi).resolve(strict=True))
+        wrapper = self.home / 'bin/codex-notebook'
+        wrapper.write_text('#!/bin/sh\nexport CODEX_HOME="$HOME/.codex-profiles/notebook"\nexec codex "$@"\n')
+        wrapper.chmod(0o700)
+        for name, command in (('codex', self.codex), ('pi', self.pi), ('claude', self.claude)):
+            (self.home / 'bin' / name).symlink_to(command)
+        self.env = {'HOME': str(self.home), 'PATH': f'{self.home}/bin:{Path(self.node).parent}:/usr/bin:/bin',
+                    'TERM': 'xterm-256color', 'TMPDIR': str(root), 'DISABLE_TELEMETRY': '1',
+                    'DISABLE_AUTOUPDATER': '1', 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC': '1',
+                    'GIT_CONFIG_GLOBAL': '/dev/null', 'GIT_CONFIG_NOSYSTEM': '1'}
+        self.policy, self.device = self.config / 'config.toml', self.config / 'device.toml'
+        self.policy.write_text('version=2\n[hooks.managed]\ncodex=["session-policy"]\nclaude=["session-policy"]\npi=["session-policy"]\n')
+        (self.config / 'profiles/without.toml').write_text('[hooks.managed]\ncodex=[]\nclaude=[]\npi=[]\n')
+        self.device_source = (f'version=1\nplatform="linux"\n[roots]\nmanaged-hooks={json.dumps(str(self.library))}\n'
+                              f'[engines.codex]\nexecutable={json.dumps(self.node)}\nnodeEntry={json.dumps(self.codex)}\n'
+                              f'[engines.claude]\nexecutable={json.dumps(self.claude)}\n'
+                              f'[engines.pi]\nexecutable={json.dumps(self.pi)}\n')
+        self.device.write_text(self.device_source)
+        self.acm = [*fence, self.node, str(HERE.parent / 'bin/acm.mjs')]
+        self.flags = ['--policy', str(self.policy), '--device', str(self.device)]
+
+    def run(self, args, *, env=None, expected=0, stdin=None):
+        result = subprocess.run(list(map(str, args)), cwd=self.work, env=env or self.env, encoding='utf8',
+                                input=stdin, capture_output=True, timeout=35)
+        if expected is not None:
+            assert result.returncode == expected, (result.returncode, result.stdout, result.stderr)
+        return result
+
+    def manifest(self, engine, payload):
+        file = self.library / f'managed/{engine}.json'
+        file.write_text(json.dumps({'version': 1, **payload}) + '\n')
+        return file
+
+    def approve(self, engine, manifest):
+        approvals = self.config / 'approvals.toml'
+        with approvals.open('a') as file:
+            file.write(f'{engine} = "{digest(manifest)}"\n')
+        self.device.write_text(self.device_source + '[hookApprovals]\n' + approvals.read_text())
+
+    def preview(self, entry, *flags, expected=0):
+        option = '--entry' if entry == 'codex-notebook' else '--engine'
+        result = self.run([*self.acm, 'preview', '--json', *self.flags, option, entry, *flags], expected=expected)
+        return json.loads(result.stdout)
+
+    def managed(self, entry, *env):
+        return [*self.acm, *self.flags, *env, '--', entry]
+
+    def read_trace(self):
+        return self.trace.read_text().splitlines() if self.trace.exists() else []
+
+    def clear_trace(self):
+        self.trace.write_text('')
+
+
+def group(label, handler, matcher=None):
+    return {'id': label, 'hooks': [handler], **({'matcher': matcher} if matcher is not None else {})}
+
+
+def command(shell, **settings):
+    return {'type': 'command', 'command': shell, **settings}
+
+
+def test_codex(f):
+    script = f.library / 'audit.py'
+    script.write_text('from pathlib import Path\nimport json,sys\n'
+                      'event=json.load(sys.stdin)\nassert Path.cwd() == Path(event["cwd"])\n'
+                      'with Path("trace").open("a") as out: out.write(sys.argv[1]+"\\n")\n'
+                      'if sys.argv[1]=="barrier" or sys.argv[1]=="policy" and event["prompt"]=="DENY":\n'
+                      '    print(json.dumps({"decision":"block","reason":sys.argv[1]}))\n')
+    config = ('model_provider="fixture"\n[model_providers.fixture]\nname="Offline fixture"\n'
+              'wire_api="responses"\nenv_key="ACM_FIXTURE_KEY_NOT_SET"\n')
+    command_prefix = '/usr/bin/python3 -I "${CODEX_HOME:-$HOME/.codex}/hooks/audit.py" '
+    baseline = {'hooks': {'UserPromptSubmit': [{'hooks': [command(command_prefix + 'barrier')]}]}}
+    manage = {'SessionStart': [group('not-selected', command(command_prefix + 'ignored'), 'startup'),
+                               group('session-policy', command(command_prefix + 'startup'), 'startup'),
+                               group('session-policy', command(command_prefix + 'resume'), 'resume')],
+              'UserPromptSubmit': [group('session-policy', command(command_prefix + 'policy'))]}
+    f.manifest('codex', {'files': {'audit.py': digest(script)}, 'nativeFiles': {'hooks/audit.py': 'audit.py'}, 'groups': manage})
+
+    def turn(argv, prompt):
+        f.clear_trace()
+        with rpc([*argv, 'app-server'], f.work, f.env) as client:
+            thread = client.call('thread/start', {'cwd': str(f.work), 'sandbox': 'read-only', 'approvalPolicy': 'never'})['thread']['id']
+            _, runs = original['hook_evidence'](client, thread, original['send_turn'](client, thread, prompt))
+        return [entry['text'] for run in runs for entry in run['entries'] if entry['kind'] == 'feedback']
+
+    for root, name in ((f.codex_home, 'codex'), (f.notebook, 'codex-notebook')):
+        (root / 'hooks').mkdir()
+        (root / 'hooks/audit.py').symlink_to(script)
+        (root / 'config.toml').write_text(config)
+        registration = root / 'hooks.json'
+        registration.write_text(json.dumps(baseline))
+        native = [*fence, str(f.home / 'bin' / name)]
+        codex_fixture['approve_fixture'](native, f.work, f.env)
+        pending = f.preview(name, expected=2)['managedHooks']
+        assert pending['status'] == 'native-review-required' and len(pending['nativeReview']) == 3, pending
+        failed = f.run([*f.managed(name), 'app-server'], expected=2)
+        assert 'MANAGED_HOOKS' in failed.stderr
+        review = f.preview(name, '--hook-review-args')['nativeReviewArgv']
+        codex_fixture['approve_fixture'](native, f.work, f.env, review)
+        ready = f.preview(name)['managedHooks']
+        assert ready['status'] == 'ready' and len(ready['rows'][0]['slots']) == 3
+        assert turn(f.managed(name), 'ALLOW') == ['barrier']
+        assert Counter(f.read_trace()) == Counter(['startup', 'policy', 'barrier'])
+        assert set(turn(f.managed(name), 'DENY')) == {'barrier', 'policy'}
+        assert Counter(f.read_trace()) == Counter(['startup', 'policy', 'barrier'])
+        assert turn(native, 'DENY') == ['barrier'] and f.read_trace() == ['barrier']
+        assert turn(f.managed(name, '--env', 'without'), 'DENY') == ['barrier'] and f.read_trace() == ['barrier']
+        registration.write_text(json.dumps({'hooks': {'UserPromptSubmit': [{'hooks': [command(command_prefix + 'policy')]}]}}))
+        assert 'native registration' in ' '.join(f.preview(name, expected=2)['issues'])
+        registration.write_text(json.dumps(baseline))
+    print('Codex default and Notebook: independent approval, matchers, positive/negative events, one execution, and rollback')
+
+
+def test_claude(f):
+    script = f.library / 'claude.py'
+    script.write_text('from pathlib import Path\nimport json,sys\n'
+                      'event=json.load(sys.stdin)\nassert Path.cwd() == Path(event["cwd"])\n'
+                      'with Path("trace").open("a") as out: out.write(sys.argv[1]+"\\n")\n'
+                      'if sys.argv[1]=="policy" and event["prompt"]=="FAIL":\n    sys.exit(7)\n'
+                      'if sys.argv[1]==("policy" if event["prompt"]=="DENY" else "barrier") and event["prompt"]!="FAIL":\n'
+                      '    print(json.dumps({"decision":"block","reason":sys.argv[1]}))\n')
+    (f.claude_home / 'claude.py').symlink_to(script)
+    baseline = f.claude_home / 'settings.json'
+    prefix = '/usr/bin/python3 -I "$HOME/.claude/claude.py" '
+    original_settings = json.dumps({'hooks': {'UserPromptSubmit': [{'hooks': [command(prefix + 'barrier')]}]}})
+    baseline.write_text(original_settings)
+    manifest = f.manifest('claude', {'files': {'claude.py': digest(script)}, 'nativeFiles': {'claude.py': 'claude.py'},
+                                     'groups': {'SessionStart': [group('session-policy', command('/usr/bin/python3',
+                                                                                               args=['-I', str(f.claude_home / 'claude.py'), 'startup']), 'startup'),
+                                                                 group('session-policy', command(prefix + 'resume'), 'resume')],
+                                                'UserPromptSubmit': [group('session-policy', command(prefix + 'policy', onFailure='block'))]}})
+    assert f.preview('claude', expected=2)['managedHooks']['status'] == 'device-review-required'
+    f.approve('claude', manifest)
+    assert f.preview('claude')['managedHooks']['status'] == 'ready'
+    f.env['ANTHROPIC_API_KEY'] = 'fixture-no-network'
+    cli = ['--print', '--no-session-persistence', '--tools', '']
+    for prompt in ('ALLOW', 'DENY'):
+        f.clear_trace()
+        result = f.run([*f.managed('claude'), *cli, '--', prompt], expected=None)
+        assert Counter(f.read_trace()) == Counter(['startup', 'barrier', 'policy']), (result.stderr, f.read_trace())
+        assert ('policy' if prompt == 'DENY' else 'barrier') in result.stdout, result.stdout
+    f.clear_trace()
+    f.run([*fence, f.claude, *cli, '--', 'BARE'], expected=None)
+    assert f.read_trace() == ['barrier'] and baseline.read_text() == original_settings
+    f.clear_trace()
+    result = f.run([*f.managed('claude'), *cli, '--', 'FAIL'], expected=None)
+    assert 'blocked by hook' in (result.stdout + result.stderr).lower() and Counter(f.read_trace()) == Counter(['startup', 'barrier', 'policy']), (
+        result.returncode, result.stdout, result.stderr, f.read_trace())
+    conflict = f.preview('claude', '--', '--settings', '{}', expected=2)
+    assert conflict['managedHooks']['status'] == 'blocked'
+    print('Claude: device approval, additive native settings, positive/negative events, one execution, and baseline preservation')
+
+
+def test_pi(f):
+    (f.library / 'pi').mkdir()
+    helper, extension = f.library / 'pi/helper.ts', f.library / 'pi/index.ts'
+    helper.write_text('import {appendFileSync} from "node:fs";\nexport const trace = (s) => appendFileSync("trace", s+"\\n");\n')
+    extension.write_text('import {trace} from "./helper.ts";\nexport default function(pi) {\n'
+                         'pi.on("session_start", () => trace("startup"));\n'
+                         'pi.on("user_bash", event => { trace(event.command); if(event.command.endsWith("DENY"))\n'
+                         'return {result:{output:"ACM_PI_DENIED",exitCode:2,cancelled:false,truncated:false}}; });\n}\n')
+    manifest = f.manifest('pi', {'files': {str(file.relative_to(f.library)): digest(file) for file in (extension, helper)},
+                                 'extensions': {'session-policy': {'entry': 'pi/index.ts', 'events': ['session_start', 'user_bash']}}})
+    assert f.preview('pi', expected=2)['managedHooks']['status'] == 'device-review-required'
+    f.approve('pi', manifest)
+    assert f.preview('pi')['managedHooks']['status'] == 'ready'
+    discovered = f.pi_home / 'extensions/existing'
+    discovered.mkdir(parents=True)
+    shutil.copyfile(extension, discovered / 'index.ts')
+    conflict = f.preview('pi', expected=2)
+    assert 'already reachable' in ' '.join(conflict['issues'])
+    (discovered / 'index.ts').unlink()
+    cli = ['--offline', '--no-session', '--mode', 'rpc']
+    def request(launch, body):
+        with subprocess.Popen(list(map(str, launch)), cwd=f.work, env=f.env, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+            try:
+                process.stdin.write((json.dumps(body) + '\n').encode())
+                process.stdin.flush()
+                captured = b''
+                deadline = time.monotonic() + 15
+                while time.monotonic() < deadline:
+                    readable, _, _ = select.select([process.stdout], [], [], max(0, deadline-time.monotonic()))
+                    if not readable:
+                        break
+                    chunk = os.read(process.stdout.fileno(), 8192)
+                    if not chunk:
+                        break
+                    captured += chunk
+                    while b'\n' in captured:
+                        line, captured = captured.split(b'\n', 1)
+                        row = json.loads(line)
+                        if row.get('id') == body['id'] and row.get('type') == 'response':
+                            return row
+                raise AssertionError(('No Pi RPC response', captured.decode(), f.read_trace()))
+            finally:
+                process.stdin.close()
+                try:
+                    process.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=3)
+
+    for text, expected in [('ALLOW', 'ALLOW'), ('DENY', 'ACM_PI_DENIED')]:
+        f.clear_trace()
+        command_text = f'printf {text}'
+        opts = {'id': 'fixture', 'type': 'bash', 'command': command_text}
+        result = request([*f.managed('pi'), *cli], opts)
+        assert expected in json.dumps(result) and f.read_trace() == ['startup', command_text], (result, f.read_trace())
+    f.clear_trace()
+    f.run([*fence, f.pi, *cli], stdin='{"type":"get_state"}\n')
+    assert f.read_trace() == []
+    with helper.open('a') as file:
+        file.write('// Local change\n')
+    assert 'asset changed' in ' '.join(f.preview('pi', expected=2)['issues'])
+    broken = f.library / 'pi/broken.ts'
+    broken.write_text('export default function () { throw new Error("Synthetic registration failure"); }\n')
+    old_approval = f.config / 'approvals.toml'
+    old_approval.write_text('\n'.join(line for line in old_approval.read_text().splitlines() if not line.startswith('pi')) + '\n')
+    manifest = f.manifest('pi', {'files': {'pi/broken.ts': digest(broken)},
+                                 'extensions': {'session-policy': {'entry': 'pi/broken.ts', 'events': ['session_start']}}})
+    f.approve('pi', manifest)
+    result = f.run([*f.managed('pi'), *cli], expected=2, stdin='{"type":"get_state"}\n')
+    assert 'Required Pi Hook extension failed to load' in result.stderr and not result.stdout
+    print('Pi: pinned multi-file extension, native positive/negative RPC events, one execution, bare-path separation, and registration failure')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--pi', required=True, help='Path to the real Pi 1.11.0 release executable, without a repair wrapper.')
+    args = parser.parse_args()
+    os.umask(0o077)
+    original['checklist']()
+    with tempfile.TemporaryDirectory(prefix='acm-managed-hook-probe-') as root:
+        fixture = Fixture(Path(root), args.pi)
+        test_codex(fixture)
+        test_claude(fixture)
+        test_pi(fixture)

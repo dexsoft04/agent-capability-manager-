@@ -29,21 +29,32 @@ export async function run(policy, device, context, { expect, auth = false, promp
   launchEnvironment = env => env, beforeLaunch, direct, sessionTarget, callerEnv } = {}) {
   const { engine, workspace: cwd } = context;
   if (direct) return runProgram(direct.program, agentArgv, direct.spec, { ...direct, beforeLaunch });
+  if (plan?.managedHooks?.error) throw new AcmError('MANAGED_HOOKS', plan.managedHooks.error);
+  if (plan?.managedHooks && agentArgv === undefined) throw new AcmError('MANAGED_HOOKS', 'Use acm -- ENGINE for managed Hook launches.');
   const spec = entry ?? executable(sessionTarget?.device ?? device, engine, ambient,
     { nativeCodex: process.platform === 'win32' && engine === 'codex', probe: false });
   if (sessionTarget) {
     return launchNativeSession(plan, engine, agentArgv, callerEnv, (args, env) =>
-      processExit(spec, args, { cwd, env: launchEnvironment(env) }, () => beforeLaunch?.(plan.view.assemblySize)));
+      processExit(spec, args, { cwd, env: launchEnvironment(env) }, () => {
+        plan.managedHooks?.verify();
+        beforeLaunch?.(plan.view.assemblySize);
+      }));
   }
   plan ??= prepare(policy, device, context, { ambient: nativeAmbient, inspectNativeSources: false });
   if (plan.native || agentArgv !== undefined) {
     const env = launchEnvironment({ ...ambient, ...plan.native?.envOverrides });
-    const args = plan.native ? nativeLaunchArgs(plan, prompt, agentArgv) : agentArgv;
+    let native = plan.native;
+    if (plan.managedHooks) {
+      plan.managedHooks.verify();
+      const args = native.args[0] === '--no-daemon' ? native.args.slice(1) : native.args;
+      native = { ...native, args: ['--no-daemon', ...plan.managedHooks.args, ...args] };
+    }
+    const args = native ? nativeLaunchArgs({ native }, prompt, agentArgv) : agentArgv;
     const options = { cwd, env };
     const banner = () => beforeLaunch?.(plan.view.native?.selection?.assemblySize);
-    if (plan.native?.skillAdditions?.length) {
+    if (native?.skillAdditions?.length) {
       const command = agentArgv ?? (prompt === undefined ? [] : ['--', prompt]);
-      return launchCodexSessionSkills(spec, plan.native, args, command, options, processExit, banner);
+      return launchCodexSessionSkills(spec, native, args, command, options, processExit, banner);
     }
     return processExit(spec, args, options, banner);
   }

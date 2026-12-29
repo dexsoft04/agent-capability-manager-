@@ -49,6 +49,8 @@ python3 scripts/codex-native-parameter-probe.py
 
 `preview` 的 `native.selection.hooks.nativeReview` 报告待审的事件和分组/处理器位置。当前启动入口把这类装配问题作为诊断。运行 `acm -- codex` 时，即使该 ID 通过 `hooks.required` 选择，ACM 也会在投影失败后继续打开引擎，缺少该会话 Hook。仍依赖这项保护的入口须保留原生登记。
 
+新迁移可使用 [`hooks.managed.codex`](managed-hooks.md)。该显式入口要求投递及审批条件满足后才启动 Codex。
+
 在隔离演练中，先用与最终投影完全一致的 `-c hooks.<Event>=…` 打开原生交互式 Codex，核对事件和位置，完成引擎原生审阅后退出。再次预览同一 env，确认匹配，再执行测试请求。通用配置同时选中多组时，省略未选组的处理器仍需留空分组，以保留原生审批的位置。审批材料和命令保留在操作者本机。
 
 Codex 原生审阅界面允许跳过进入会话。[原生 Hook 信任](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks)

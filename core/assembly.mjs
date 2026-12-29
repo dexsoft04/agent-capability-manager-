@@ -2,6 +2,7 @@ import path from 'node:path';
 import { isId, isRelative, own, requireThat } from './config.mjs';
 
 export const skillModes = ['visible', 'explicit', 'disabled'];
+export const managedHookEngines = ['codex', 'claude', 'pi'];
 const states = {
   skills: skillModes,
   mcp: ['enabled', 'required', 'disabled'],
@@ -107,15 +108,22 @@ export function validateAssemblyLayer(data, label, shared = false) {
     requireThat(documentPath(data[kind].file, kind), `${label}.${kind}.file 需要有效的相对 Markdown 路径`, 'ASSEMBLY_CONFIG');
   }
   if (own(data, 'hooks')) {
-    keys(data.hooks, [...states.hooks, 'require_native'], `${label}.hooks`);
+    keys(data.hooks, [...states.hooks, 'require_native', 'managed'], `${label}.hooks`);
     requireThat(!own(data.hooks, 'require_native') || typeof data.hooks.require_native === 'boolean',
       `${label}.hooks.require_native 需要布尔值`, 'ASSEMBLY_CONFIG');
+    if (own(data.hooks, 'managed')) {
+      keys(data.hooks.managed, managedHookEngines, `${label}.hooks.managed`);
+      for (const [engine, ids] of Object.entries(data.hooks.managed)) {
+        requireThat(Array.isArray(ids) && ids.length <= 64 && ids.every(isId) && new Set(ids).size === ids.length,
+          `${label}.hooks.managed.${engine} requires distinct Hook IDs.`, 'ASSEMBLY_CONFIG');
+      }
+    }
   }
   for (const [kind, modes] of Object.entries(states)) {
     if (!own(data, kind)) continue;
     if (kind !== 'hooks') keys(data[kind], hasDescriptions(kind) ? [...modes, 'descriptions'] : modes, `${label}.${kind}`);
     for (const [mode, ids] of Object.entries(data[kind])) {
-      if (mode === 'require_native' || hasDescriptions(kind) && mode === 'descriptions') continue;
+      if (mode === 'require_native' || mode === 'managed' || hasDescriptions(kind) && mode === 'descriptions') continue;
       requireThat(Array.isArray(ids) && ids.every(kind === 'skills' || kind === 'workflows' ? isId : nativeId),
         `${label}.${kind}.${mode} 需要有效的 ID 列表`, 'ASSEMBLY_CONFIG');
 
@@ -159,7 +167,7 @@ export function mergeAssemblyLayers(layers, conflicts) {
     const selected = new Map();
     for (const [source, layer] of layers) {
       for (const [mode, ids] of Object.entries(layer[kind] ?? {})) {
-        if (mode === 'require_native' || hasDescriptions(kind) && mode === 'descriptions') continue;
+        if (mode === 'require_native' || mode === 'managed' || hasDescriptions(kind) && mode === 'descriptions') continue;
         for (const id of ids) {
           const previous = selected.get(id.toLowerCase());
           if (conflicts && previous && previous.mode !== mode) conflicts.push({ kind, name: id, from: previous.source, to: source });
@@ -172,11 +180,14 @@ export function mergeAssemblyLayers(layers, conflicts) {
     result[kind] = kind === 'hooks' ? { require_native: layers.some(([, layer]) => layer.hooks?.require_native === true),
       ...(rows.length && { selection: rows }) } : rows;
   }
+  const managed = Object.assign({}, ...layers.map(([, layer]) => layer.hooks?.managed));
+  if (Object.keys(managed).length) result.hooks.managed = managed;
   return result;
 }
 
-export function hasAssemblyRequests(assembly) {
+export function hasAssemblyRequests(assembly, engine) {
   return assembly && (assembly.rules || assembly.instructions || assembly.hooks.require_native || assembly.hooks.selection?.length ||
+    (engine ? assembly.hooks.managed?.[engine]?.length : Object.values(assembly.hooks.managed ?? {}).some(ids => ids.length)) ||
     Object.keys(states).some(kind => kind !== 'hooks' && assembly[kind].length));
 }
 
@@ -199,5 +210,11 @@ export function compareAssembly(current, desired) {
   const from = current?.hooks?.require_native === true;
   const to = desired?.hooks?.require_native === true;
   if (from !== to) differences.requireNativeHooks = { from, to };
+  const managed = managedHookEngines.flatMap(engine => {
+    const from = current?.hooks?.managed?.[engine] ?? [];
+    const to = desired?.hooks?.managed?.[engine] ?? [];
+    return JSON.stringify(from) === JSON.stringify(to) ? [] : [{ engine, from, to }];
+  });
+  if (managed.length) differences.managedHooks = managed;
   return differences;
 }

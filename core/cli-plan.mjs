@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { defaultDevicePath, defaultPolicyPath, requireThat, resolveSelection, validateDevice } from './config.mjs';
-import { contamination, executable } from './adapters.mjs';
-import { compare, doctor, prepare } from './plan.mjs';
+import { contamination, executable, probeVersion } from './adapters.mjs';
+import { assemblyAssets, compare, doctor, prepare } from './plan.mjs';
 import { run } from './run.mjs';
 import { managedPiDevice, prepareNativeSession, probeNativeSession } from './session-assembly.mjs';
 import { SessionStore } from './store.mjs';
@@ -17,10 +17,14 @@ import { programEntry } from './native-discovery.mjs';
 import { applyLaunchKeys } from './native-launch.mjs';
 import { engineEntry } from './engine-entry.mjs';
 import { hasExecutable } from './portable-assets.mjs';
+import { prepareManagedHooks } from './managed-hooks.mjs';
 
 function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt, previewArgv, agentArgv,
   program, entry: parsedEntry }, io) {
   const inspecting = ['preview', 'doctor'].includes(action);
+  const reviewArgs = opts['hook-review-args'];
+  if (reviewArgs) requireThat(opts.json && (opts.engine === 'codex' || opts.entry),
+    'Hook review arguments require --json and a Codex engine or entry.');
   const nativeLaunch = agentArgv !== undefined;
   const useProjectEnv = nativeLaunch || inspecting;
   const requestedEnvs = typeof opts.env === 'string' ? [opts.env] : opts.env;
@@ -75,7 +79,7 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
     (inspecting || nativeLaunch);
   const explicitPlan = opts.policy || opts.device || opts.workspace;
   const directEngine = opts.engine && opts.engine !== 'dsh' &&
-    !hasAssemblyRequests(assembly) && !explicitPlan && (nativeLaunch || action === 'preview');
+    !hasAssemblyRequests(assembly, opts.engine) && !explicitPlan && (nativeLaunch || action === 'preview');
   const readDevice = () => hasDevice ? readLaunchDevice(devicePath) : undefined;
   const declaredDevice = directEngine && (commonPresent || profile !== undefined) ? readDevice() : undefined;
   const configured = declaredDevice?.engines?.[opts.engine]?.executable;
@@ -134,6 +138,28 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
   const plan = nativeAdapter ? prepareNativeSession(policy, device, context, target.installRoot ? callerEnv : nativeAmbient)
     : prepare(policy, device, context, { ...planOptions, inspectNativeSources: !nativeLaunch && action !== 'run' });
   plan.view.issues.push(...entryIssues, ...mcpIssues, ...[target.issue].filter(Boolean));
+  const managed = prepareManagedHooks(assembly.hooks.managed?.[opts.engine], {
+    context, device, ambient: nativeAmbient, assets: assemblyAssets(device), argv: agentArgv ?? previewArgv,
+    version: () => {
+      requireThat(!target.issue && !(entryName && !entry) && !entryIssues.length && !variables.some(([name, value]) => typeof value !== 'string' &&
+        ['HOME', 'PATH', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_PLUGIN_DIRS', 'PI_CODING_AGENT_DIR'].includes(name)),
+      'Managed Hooks require a verifiable native entry and discovery environment.');
+      return probeVersion(entry ? {} : target.device, opts.engine, { ambient: nativeAmbient }).version;
+    },
+  });
+  if (managed) {
+    if (!managed.error && plan.native?.args.some(token => token.startsWith('hooks.'))) {
+      managed.error = 'Legacy and managed Codex Hook projection both claim native session arguments.';
+      managed.view.status = 'blocked';
+    }
+    plan.managedHooks = managed;
+    plan.view.managedHooks = managed.view;
+    if (managed.error) plan.view.issues.push(managed.error);
+  }
+  if (reviewArgs) {
+    requireThat(managed?.reviewArgs && opts.engine === 'codex', 'No managed Codex Hook slots are waiting for native review.');
+    return outputJson({ managedHooks: managed.view, nativeReviewArgv: managed.reviewArgs });
+  }
   if (nativeAdapter && inspecting) {
     const { view } = plan;
     if (action === 'doctor') {
@@ -146,7 +172,7 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
       }
     }
     output({ ...view, pollution: contamination(opts.engine, context.workspace, nativeAmbient), ...variableView }, device);
-    return action === 'doctor' && view.issues.length ? 2 : undefined;
+    return (managed?.error || action === 'doctor' && view.issues.length) ? 2 : undefined;
   }
   if (action === 'run') {
     return [policy, device, context, { auth: opts.auth, expect: opts.expect,
@@ -164,7 +190,7 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
   else {
     const info = engineView(plan.view, opts.engine, variableView);
     output(info, device);
-    return action !== 'preview' && info.issues.length ? 2 : undefined;
+    return (managed?.error || action !== 'preview' && info.issues.length) ? 2 : undefined;
   }
 }
 

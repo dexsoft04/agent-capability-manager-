@@ -49,7 +49,7 @@ function codex(root, home, dirs, addStamp, profile, assemblyOptions, entrySetsPr
   const overlay = namedStat ? codexConfig(named) : emptyToml;
   if (namedStat) addStamp(named);
   const assembly = assemblyOptions?.assembly;
-  if (hasAssemblyRequests(assembly)) {
+  if (hasAssemblyRequests(assembly, 'codex')) {
     const { trust } = assemblyOptions;
     const { list, scan, nameOf } = findSkills();
     const delta = [];

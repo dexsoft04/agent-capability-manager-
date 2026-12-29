@@ -274,6 +274,22 @@ function stageSkill(directory, { id, source, manualBody }) {
 
 function assemblePi(stage, plan, servers, argv) {
   const args = [], skillPaths = [];
+  for (const [index, entry] of (plan.managedHooks?.extensions ?? []).entries()) {
+    const loader = path.join(stage, `hook-${index}.mjs`);
+    const id = plan.managedHooks.view.rows[index].id;
+    fs.writeFileSync(loader, `import { writeSync } from 'node:fs';
+export default async function (pi) {
+  try {
+    const { default: register } = await import(${JSON.stringify(entry)});
+    await register(pi);
+  } catch {
+    writeSync(2, ${JSON.stringify(`Required Pi Hook extension failed to load: ${id}\n`)});
+    process.exit(2);
+  }
+}
+`, { mode: 0o600 });
+    args.push('--extension', loader);
+  }
   for (const row of plan.additions) {
     if (argv.includes('--no-skills') || argv.includes('-ns')) continue;
     const file = row.manualBody === undefined ? row.source : stageSkill(stage, row);
@@ -344,9 +360,10 @@ function assembleClaude(stage, plan, ambient, servers, argv) {
   }
   const guidance = Object.entries(plan.documents).map(([kind, ref]) => `<acm_${kind}>\n${ref.body}\n</acm_${kind}>`);
   const args = [];
-  if (Object.keys(plan.claudeOverrides).length && !argv.some(arg => arg === '--settings' || arg.startsWith('--settings='))) {
+  if (plan.managedHooks?.settings || Object.keys(plan.claudeOverrides).length && !argv.some(arg => arg === '--settings' || arg.startsWith('--settings='))) {
     const settings = path.join(stage, 'skill-settings.json');
-    fs.writeFileSync(settings, JSON.stringify({ skillOverrides: plan.claudeOverrides }), { mode: 0o600 });
+    fs.writeFileSync(settings, JSON.stringify({ ...(Object.keys(plan.claudeOverrides).length && { skillOverrides: plan.claudeOverrides }),
+      ...(plan.managedHooks?.settings && { hooks: plan.managedHooks.settings }) }), { mode: 0o600 });
     args.push('--settings', settings);
   }
   if (guidance.length) {
@@ -374,7 +391,7 @@ export function probeNativeSession(target, engine, ambient) {
 export async function launchNativeSession(plan, engine, argv, ambient, launch) {
   const { servers } = plan.bindings;
   const staged = plan.additions.length || plan.filters.length || plan.bindings.manualSkills.length || Object.keys(plan.documents).length ||
-    Object.keys(plan.claudeOverrides ?? {}).length || servers.length;
+    Object.keys(plan.claudeOverrides ?? {}).length || servers.length || plan.managedHooks;
   if (!staged) return launch(argv, ambient);
   let stage, invocation;
   const cleanup = () => {
@@ -387,8 +404,9 @@ export async function launchNativeSession(plan, engine, argv, ambient, launch) {
     stage = fs.mkdtempSync(path.join(os.tmpdir(), 'acm-native-'));
     invocation = engine === 'pi' ? { args: [...assemblePi(stage, plan, servers, argv), ...argv], env: ambient }
       : assembleClaude(stage, plan, ambient, servers, argv);
-  } catch {
+  } catch (error) {
     cleanup();
+    if (plan.managedHooks) throw new AcmError('MANAGED_HOOKS', 'Unable to stage the required native Hook arguments.');
     return launch(argv, ambient);
   }
   try {

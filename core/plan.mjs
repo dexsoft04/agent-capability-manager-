@@ -246,7 +246,7 @@ export function assemblyAssets(device) {
     requireTrustedPath(true, [dir]);
     return dir;
   };
-  return { trust, readReference, locateSkill, sourceRoot };
+  return { trust, readReference, locateSkill, sourceRoot, readAsset };
 }
 
 export function prepare(policy, device, context, { ambient, home, inspectNativeSources = true, checkNativeMcp, skillFiles } = {}) {
@@ -272,7 +272,7 @@ export function prepare(policy, device, context, { ambient, home, inspectNativeS
   const { version, explicit, limitations } = adapterInfo(context.engine);
   const files = [...contents].map(([name, bytes]) => ({ name, sha256: hash(bytes), bytes: bytes.length })).sort((a, b) => a.name.localeCompare(b.name, 'en'));
   const blocks = [...selection.issues, ...(native?.issues ?? [])];
-  if (!isCodex && hasAssemblyRequests(selection.assembly)) {
+  if (!isCodex && hasAssemblyRequests(selection.assembly, context.engine)) {
     for (const [kind, rows] of [['MCP', selection.assembly.mcp], ['Hook', selection.assembly.hooks.selection ?? []]]) {
       for (const row of rows.filter(item => item.required)) blocks.push(`${process.platform}/${context.engine} 缺少必需 ${kind} ${row.id} 的原生会话适配`);
     }

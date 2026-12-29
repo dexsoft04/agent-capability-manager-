@@ -124,8 +124,15 @@ export function printPreview(report, { flags, layers, assembly, device, descript
   const registrations = (native?.hooks?.bindings ?? []).filter(row => !row.source.includes('<session-flags>'))
     .map(row => ({ id: `${row.event} ${row.group + 1}.${row.index + 1}`, status: 'native-trust-matched' }));
   const hooks = native?.hooks?.selection ?? (report.engine ? report.hooks : assembly?.hooks?.selection) ?? report.hooks ?? [];
+  const managed = report.managedHooks ? report.managedHooks.rows.map(row => [
+    `ACM ${report.managedHooks.engine}`, row.id, report.managedHooks.status,
+    row.slots?.map(slot => `${slot.event} ${slot.group}${slot.matcher === undefined ? '' : ` / ${slot.matcher}`} (${slot.handlers})`).join(', ') ||
+      row.events?.join(', ') || noDescription,
+  ]) : Object.entries(assembly?.hooks?.managed ?? {}).filter(([engine]) =>
+    !report.context?.engine && typeof report.engine !== 'string' || report.context?.engine === engine || report.engine === engine)
+    .flatMap(([engine, entries]) => entries.map(id => [`ACM ${engine}`, id, 'unchecked', noDescription]));
   const mcpNames = mcp.filter(row => row.mode !== 'disabled').map(row => row.id);
-  const hookCount = hooks.filter(row => row.mode !== 'disabled').length;
+  const hookCount = hooks.filter(row => row.mode !== 'disabled').length + managed.length;
   const required = report.nativeHooksRequired ?? assembly?.hooks?.require_native;
   const estimate = report.assemblySize ?? metadata?.estimate ?? {};
   const names = report.selection?.envs.map(({ name }) => name) ?? [report.env ?? report.context?.acmProfile].filter(Boolean);
@@ -165,7 +172,7 @@ export function printPreview(report, { flags, layers, assembly, device, descript
     addTable('MCP', groupedRows(mcp, row => bindingSource('mcp', layers, row), row =>
       mcpDescriptions.get(row.id.toLowerCase()) ?? row.description));
     addTable('Hook', groupedRows(hooks, row => bindingSource('hooks', layers, row), row => row.description).concat(
-      registrations.map(row => ['native', row.id, 'registered', noDescription])));
+      managed, registrations.map(row => ['native', row.id, 'registered', noDescription])));
     console.log(lines.join('\n'));
     return;
   }
@@ -196,5 +203,6 @@ export function printPreview(report, { flags, layers, assembly, device, descript
   if (flags.skills && skills.length) lines.push('', ...previewTable('Skill', skillRows(skills, layers, device, native?.skills ?? [], skillFiles), 120));
   if (flags.mcp) lines.push('MCP list', ...expand(mcp, row => bindingSource('mcp', layers, row)));
   if (flags.hooks) lines.push('Hook list', ...expand([...hooks, ...registrations], row => bindingSource('hooks', layers, row)));
+  if (managed.length) lines.push('', ...previewTable('Hook', managed, 120));
   console.log(lines.map(line => redact(line)).join('\n'));
 }

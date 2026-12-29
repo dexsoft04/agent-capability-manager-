@@ -99,6 +99,7 @@ export const commands = Object.freeze({
       toggle('skills', 'Compatibility option. Text preview already lists all selected Skills.'),
       toggle('mcp', 'Compatibility option. Text preview already lists selected MCP services.'),
       toggle('hooks', 'Compatibility option. Text preview already lists selected Hooks and verified native registrations.'),
+      toggle('hook-review-args', 'With --json, print the exact pending native Codex Hook arguments for local review.'),
       parameter('NATIVE_ARGS', 'variadic', 'Annotate native modes and loading sources from arguments passed directly to the selected engine.')],
     ['acm preview --env demo', 'acm preview --json',
       'acm preview --engine pi --env example-dev,example-game --json', 'acm preview --engine claude --json', 'acm preview --engine codex -- -p dev --add-dir /path/to/workspace'],
