@@ -219,8 +219,11 @@ test('preview lists inherited Skill purposes without changing plans or native la
 
 test('text preview resolves only effective guidance and distinguishes missing or rejected paths', unix, t => {
   const f = fixture(t);
-  const inherited = 'long directory with spaces/配置与工程约束/AGENTS.md';
-  const original = f.put(`library/rules/${inherited}`, 'Inherited project rules.\n');
+  const rulesRoot = 'library/long directory with spaces/配置与工程约束';
+  const inherited = 'inherited/AGENTS.md';
+  const original = f.put(`${rulesRoot}/${inherited}`, 'Inherited project rules.\n');
+  f.device.roots.rules = f.abs(rulesRoot);
+  f.saveDevice();
   const root = 'home/.agents/acm/';
   f.put(root + 'config.toml', encodeToml({ ...f.policy, rules: { file: 'dev/AGENTS.md' } }));
   f.put(root + 'profiles/base-guide.toml', encodeToml({ rules: { file: inherited } }));

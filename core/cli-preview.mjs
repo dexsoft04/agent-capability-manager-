@@ -86,14 +86,30 @@ export function previewTable(name, rows, columns, skills = name === 'Skill') {
   const source = Math.min(naturalWidths[0], Math.max(11, Math.floor(columns / (skills ? 5 : 6))));
   const mode = Math.min(naturalWidths[2], Math.max(8, Math.floor(columns / 7)));
   const remaining = columns - source - mode - 6;
-  const title = Math.min(naturalWidths[1], Math.ceil(remaining / 2));
+  const title = Math.min(naturalWidths[1], skills ? Math.max(Math.ceil(remaining / 2), remaining - 21) : Math.ceil(remaining / 2));
   const widths = [source, title, mode, remaining - title];
   return [headings, ...rows].flatMap(row => {
-    const cells = row.map((text, index) => wrapText(text, widths[index]));
+    const cells = row.map((text, index) => skills && index === 1
+      ? wrapSkillId(text, widths[index]) : wrapText(text, widths[index]));
     const height = Math.max(...cells.map(lines => lines.length));
     return Array.from({ length: height }, (_, line) => cells.map((parts, index) => index === 3
       ? parts[line] ?? '' : padText(parts[line] ?? '', widths[index])).join('  ').trimEnd());
   });
+}
+
+function wrapSkillId(id, width) {
+  const lines = [];
+  let current = '';
+  for (const part of id.match(/[^-:]+[-:]?|[-:]/gu) ?? []) {
+    if (current && textWidth(current + part) > width) {
+      lines.push(current);
+      current = '';
+    }
+    const pieces = wrapText(current + part, width);
+    current = pieces.pop();
+    lines.push(...pieces);
+  }
+  return [...lines, current];
 }
 
 function bindingSource(kind, layers, row) {
