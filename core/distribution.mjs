@@ -20,12 +20,13 @@ const sizeLimit = 64 * 1024 * 1024;
 const write = (file, data) => fs.writeFileSync(file, data, { flag: 'wx', mode: 0o600 });
 
 const windows = process.platform === 'win32';
+const posixProgramLauncherDigest = '7250e3d134c2a39b3e9168f049c1a9275a16bc60db700ce74f8e5254fb324d2f';
 const rootsToCopy = ['acm', 'rules', 'instructions', 'skills/personal', 'skills/third-party',
   'skills/references', 'agents', 'hooks', 'workflows', 'mcp'];
 const excluded = /^(?:auth\.json|credentials\.json|device\.toml|id_rsa|id_ed25519|cookies|memory\.md|memories)$|\.(?:pem|key|p12|db|sqlite)$/i;
 
 // Only visit explicitly managed roots. Never follow a source directory link.
-function snapshot(source, target, references = {}, expanded = {}) {
+function snapshot(source, target, references = {}, expanded = {}, { existingTarget = false } = {}) {
   const files = new Map(), names = new Set();
   let total = 0, entries = 0;
   function collect(relative) {
@@ -68,7 +69,8 @@ function snapshot(source, target, references = {}, expanded = {}) {
   collect(skillSourcesFile);
   check(files.has('acm/config.toml'), 'Missing acm/config.toml');
   const hash = createHash('sha256');
-  fs.mkdirSync(target, { mode: 0o700 });
+  if (existingTarget) check(stat(target)?.isDirectory() && !fs.readdirSync(target).length, 'Unexpected files in staging directory');
+  else fs.mkdirSync(target, { mode: 0o700 });
   for (const [name, entry] of files) {
     const out = path.join(target, name);
     fs.mkdirSync(path.dirname(out), { recursive: true, mode: 0o700 });
@@ -119,11 +121,63 @@ function commandText() {
   return '@echo off\r\n"' + process.execPath + '" "' + cli + '" %*\r\n';
 }
 
-function checkCommand(file, required) {
-  if (!windows) return assertLink(file, cli, required);
+function programFile(file, limit, executable = false) {
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+  try {
+    const info = fs.fstatSync(fd);
+    check(info.isFile() && info.nlink === 1 && info.uid === process.getuid() &&
+      !(info.mode & 0o022) && (!executable || info.mode & 0o100) && info.size <= limit, 'Untrusted ACM program file');
+    const data = fs.readFileSync(fd);
+    check(data.length === info.size, 'ACM program file changed during review');
+    return data;
+  } finally { fs.closeSync(fd); }
+}
+
+function officialCommand(home) {
+  const root = mac ? path.join(home, 'Library', 'Application Support', 'acm-program') :
+    path.join(home, '.local', 'share', 'acm-program');
+  const prefix = path.join(root, 'releases') + path.sep;
+  if (!cli.startsWith(prefix)) return;
+  const relative = path.relative(prefix, cli).split(path.sep);
+  const [revision] = relative;
+  check(relative.length === 3 && relative[1] === 'bin' && relative[2] === 'acm.mjs' &&
+    /^[a-f0-9]{40}$/.test(revision), 'Unrecognized ACM program layout');
+  const release = path.join(root, 'releases', revision);
+  const launcher = path.join(root, 'bin', 'acm');
+  const implementation = fileURLToPath(import.meta.url);
+  for (const dir of [path.dirname(cli), path.dirname(launcher), path.dirname(implementation)]) secureDir(dir, false);
+  check(programFile(path.join(root, 'format'), 64).toString() === 'acm-program-v1\n' &&
+    programFile(path.join(root, 'current'), 64).toString() === revision + '\n',
+  'The active ACM program changed or has an unrecognized format');
+  check(digest(programFile(launcher, 4096, true)) === posixProgramLauncherDigest, 'Unknown ACM program launcher');
+  const manifest = JSON.parse(programFile(path.join(release, 'release.json'), 128 * 1024).toString());
+  check(manifest.revision === revision && manifest.platform === process.platform && manifest.arches?.includes(process.arch) &&
+    manifest.files?.['bin/acm.mjs'] === digest(programFile(cli, 128 * 1024)) &&
+    manifest.files?.['core/distribution.mjs'] === digest(programFile(implementation, 128 * 1024)),
+  'ACM program does not match its installed release manifest');
+  return launcher;
+}
+
+function checkCommand(file, required, home) {
   const info = stat(file);
+  if (!windows) {
+    if (info?.isSymbolicLink() && fs.readlinkSync(file) === cli) return false;
+    const launcher = officialCommand(home);
+    if (!launcher) {
+      assertLink(file, cli, required);
+      return false;
+    }
+    if (!info || (info.isSymbolicLink() && fs.readlinkSync(file) === launcher)) return true;
+    const command = info.isFile() && programFile(file, 4096, true).toString();
+    const quoted = "'" + launcher.replaceAll("'", "'\\''") + "'";
+    const wrapper = target => '#!/bin/sh\nexec ' + target + ' "$@"\n';
+    check(command === wrapper(quoted) || (/^[/\w.-]+$/.test(launcher) && command === wrapper(launcher)),
+      'Conflicting installed ACM launcher');
+    return true;
+  }
   check((!info && !required) || (info?.isFile() && info.nlink === 1 &&
     fs.readFileSync(file, 'utf8') === commandText()), 'Conflicting ACM command');
+  return false;
 }
 
 function secureDir(dir, create) {
@@ -135,14 +189,17 @@ function secureDir(dir, create) {
     (!(s.mode & 0o022) || (s.uid === 0 && (s.mode & 0o1000))))), 'Untrusted installation directory');
 }
 
-function treeHash(dir) {
+function treeHash(dir, { receiptInRoot = false } = {}) {
   const hash = createHash('sha256');
   function walk(relative) {
     const entry = path.join(dir, relative), s = stat(entry);
     check(s && (s.isDirectory() || s.isSymbolicLink() || (s.isFile() && s.nlink === 1)), 'Invalid installed file');
     hash.update(JSON.stringify([relative, s.mode, s.isDirectory() ? null :
       s.isSymbolicLink() ? fs.readlinkSync(entry) : digest(fs.readFileSync(entry))]));
-    if (s.isDirectory()) for (const name of fs.readdirSync(entry).sort()) walk(path.join(relative, name));
+    if (s.isDirectory()) for (const name of fs.readdirSync(entry).sort()) {
+      if (!relative && receiptInRoot && name === 'receipt.json') continue;
+      walk(path.join(relative, name));
+    }
   }
   walk('');
   return hash.digest('hex');
@@ -219,8 +276,13 @@ export function distribute(action, opts) {
   const home = windows ? process.env.USERPROFILE : process.env.HOME;
   check((windows || posixHost) && isLocalPath(home, process.platform) && fs.realpathSync(home) === home, 'Expected Linux, macOS or Windows with a physical home directory');
   const store = path.join(home, '.local/share/acm');
-  const current = path.join(store, 'vault');
-  const installed = path.join(current, '07_AI-Assets');
+  const legacyRoot = path.join(store, 'vault');
+  const flatRoot = path.join(store, 'assets');
+  const legacy = Boolean(stat(legacyRoot));
+  check(!legacy || !stat(flatRoot), 'Conflicting ACM asset installation roots');
+  const current = legacy ? legacyRoot : flatRoot;
+  const installed = legacy ? path.join(current, '07_AI-Assets') : current;
+  const installedTreeHash = () => treeHash(installed, { receiptInRoot: !legacy });
   const installedReceipt = stat(path.join(current, 'receipt.json'));
   if (opts['third-party-only'] || action === 'install' && installedReceipt?.isFile()) {
     if (!opts['third-party-only']) {
@@ -228,7 +290,7 @@ export function distribute(action, opts) {
       check(stat(current)?.isDirectory() && stat(installed)?.isDirectory(), 'Installed asset tree is missing.');
     }
     check(!opts.npx, 'Third-party Skill installation does not use npx.');
-    const source = localDirectory(opts.source ?? path.join(home, '.local/share/acm/vault/07_AI-Assets'));
+    const source = localDirectory(opts.source ?? installed);
     const manifest = path.join(source, skillSourcesFile);
     const info = stat(manifest);
     check(info?.isFile() && info.size <= 256 * 1024, 'Missing or oversized third-party Skill source manifest.');
@@ -254,11 +316,11 @@ export function distribute(action, opts) {
     check(!process.env.ACM_CONFIG_DIR && !process.env.ACM_DEVICE_FILE, 'Use default installation paths without overrides');
     for (const dir of [store, path.dirname(deviceFile), path.dirname(link), path.dirname(bin)]) secureDir(dir, false);
     assertLink(link, policyRoot, update);
-    checkCommand(bin, update);
+    const programOwnsCommand = checkCommand(bin, update, home);
     if (update) {
       check(stat(current)?.isDirectory() && stat(path.join(current, 'receipt.json'))?.isFile(), 'Missing installed release');
       before = JSON.parse(fs.readFileSync(path.join(current, 'receipt.json'), 'utf8'));
-      check(treeHash(installed) === before.tree, 'Local assets changed. Preserve and reconcile them before updating.');
+      check(installedTreeHash() === before.tree, 'Local assets changed. Preserve and reconcile them before updating.');
     } else check(!stat(current), 'Already installed. Use update.');
     const source = localDirectory(opts.source ?? before?.source);
     const candidate = path.join(scratch, '07_AI-Assets');
@@ -266,12 +328,12 @@ export function distribute(action, opts) {
     let references = {};
     const expanded = {};
     const parent = path.dirname(source);
-    if (windows && path.dirname(parent) === store && /^release-[\w-]+-previous$/.test(path.basename(parent)) &&
-        path.basename(source) === '07_AI-Assets') {
-      const receipt = path.join(parent, 'receipt.json');
+    const rollbackRoot = path.basename(source) === '07_AI-Assets' ? parent : source;
+    if (windows && path.dirname(rollbackRoot) === store && /^release-[\w-]+-previous$/.test(path.basename(rollbackRoot))) {
+      const receipt = path.join(rollbackRoot, 'receipt.json');
       check(stat(receipt)?.isFile(), 'Missing backup receipt');
       const saved = JSON.parse(fs.readFileSync(receipt, 'utf8'));
-      check(treeHash(source) === saved.tree, 'Modified backup');
+      check(treeHash(source, { receiptInRoot: rollbackRoot === source }) === saved.tree, 'Modified backup');
       references = saved.expanded ?? {};
     }
     const sha256 = snapshot(source, candidate, references, expanded);
@@ -306,9 +368,9 @@ export function distribute(action, opts) {
     const guard = path.join(store, 'install.lock');
     write(guard, String(process.pid));
     lock = guard;
-    check(update ? stat(current)?.isDirectory() && treeHash(installed) === before.tree : !stat(current), 'Installation changed during review');
+    check(update ? stat(current)?.isDirectory() && installedTreeHash() === before.tree : !stat(current), 'Installation changed during review');
     assertLink(link, policyRoot, update);
-    checkCommand(bin, update);
+    check(checkCommand(bin, update, home) === programOwnsCommand, 'ACM launcher layout changed during review');
     if (update) {
       const receipt = JSON.parse(fs.readFileSync(path.join(current, 'receipt.json'), 'utf8'));
       check(JSON.stringify(before) === JSON.stringify(receipt), 'Release changed during review');
@@ -317,15 +379,15 @@ export function distribute(action, opts) {
     result.thirdPartySkills = installThirdPartySources(home, thirdPartySources, false, verifySource);
     if (before?.sha256 === sha256 && before.tree === tree && source === before.source) return { ...result, status: 'unchanged' };
     stage = fs.mkdtempSync(path.join(store, 'release-'));
-    const stagedAssets = path.join(stage, '07_AI-Assets');
-    check(snapshot(source, stagedAssets, references) === sha256, 'Source changed during installation');
+    const stagedAssets = legacy ? path.join(stage, '07_AI-Assets') : stage;
+    check(snapshot(source, stagedAssets, references, {}, { existingTarget: !legacy }) === sha256, 'Source changed during installation');
     prepareBindings(stagedAssets, installed, npx);
     check(treeHash(stagedAssets) === tree, 'Staging verification failed');
     write(path.join(stage, 'receipt.json'), JSON.stringify({ source, sha256, tree, npx, ...(windows && { expanded }) }));
     const created = [];
     try {
       if (!existing) { write(deviceFile, encodeToml(device)); created.push(deviceFile); }
-      if (!stat(bin)) {
+      if (!programOwnsCommand && !stat(bin)) {
         if (windows) write(bin, commandText());
         else fs.symlinkSync(cli, bin);
         created.push(bin);
@@ -362,7 +424,8 @@ export function distribute(action, opts) {
     }
     const backup = update ? stage : undefined;
     stage = undefined;
-    return { ...result, backup, status: update ? 'updated' : 'installed' };
+    return { ...result, backup, ...(backup && { backupAssetRoot: legacy ? path.join(backup, '07_AI-Assets') : backup }),
+      status: update ? 'updated' : 'installed' };
   } finally {
     if (stage) fs.rmSync(stage, { recursive: true, force: true });
     if (lock) fs.unlinkSync(lock);

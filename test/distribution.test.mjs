@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -67,6 +68,8 @@ test('one local directory installs on two devices without transferring authority
     assert.deepEqual(result.externalSkills, ['project-only']);
     assert.equal(result.status, 'installed');
     const installed = path.dirname(result.policyRoot);
+    assert.equal(installed, path.join(d.home, '.local/share/acm/assets'));
+    assert.equal(fs.existsSync(path.join(installed, '07_AI-Assets')), false);
     assert.equal(fs.realpathSync(path.join(d.home, '.agents/acm')), result.policyRoot);
     if (windows) {
       assert.ok(fs.readFileSync(path.join(d.home, '.local/bin/acm.cmd'), 'utf8').includes(cli));
@@ -130,13 +133,71 @@ test('update validates first, retains the old release, preserves approvals and r
   const second = d.run('update');
   assert.equal(second.previous, first.sha256);
   assert.equal(fs.readFileSync(doc, 'utf8'), 'Second edition.\n');
-  const restored = d.run('update', '--source', path.join(second.backup, '07_AI-Assets'), '--expect', first.sha256);
+  const restored = d.run('update', '--source', second.backupAssetRoot, '--expect', first.sha256);
   assert.equal(restored.sha256, first.sha256);
   assert.equal(fs.readFileSync(doc, 'utf8'), 'First edition.\n');
   assert.deepEqual(fs.readFileSync(first.deviceFile), pinned);
   fs.appendFileSync(doc, 'local');
   d.refuse('update', '--source', source);
   assert.ok(fs.readFileSync(doc, 'utf8').endsWith('local'));
+});
+
+test('asset updates preserve a verified prebuilt launcher and reject unknown replacements', { skip: windows || supported.skip }, t => {
+  const { tmp, source, put, device } = fixture(t);
+  const d = device('prebuilt');
+  d.run('install', '--source', source);
+  const parent = process.platform === 'darwin' ? 'Library/Application Support' : '.local/share';
+  const program = path.join(d.home, parent, 'acm-program');
+  const revision = '3'.repeat(40);
+  const release = path.join(program, 'releases', revision);
+  const launcher = path.join(program, 'bin/acm');
+  const alias = path.join(d.home, '.local/bin/acm');
+  const target = launcher.includes(' ') ? "'" + launcher + "'" : launcher;
+  const launcherContents = '#!/bin/sh\nexec ' + target + ' "$@"\n';
+  const repository = path.dirname(path.dirname(cli));
+  const installedCli = path.join(release, 'bin/acm.mjs');
+  fs.mkdirSync(path.dirname(launcher), { recursive: true, mode: 0o700 });
+  fs.copyFileSync(path.join(repository, 'packaging/prebuilt/acm'), launcher);
+  fs.chmodSync(launcher, 0o755);
+  fs.mkdirSync(release, { recursive: true, mode: 0o700 });
+  for (const folder of ['bin', 'core']) {
+    fs.cpSync(path.join(repository, folder), path.join(release, folder), { recursive: true });
+    fs.chmodSync(path.join(release, folder), 0o700);
+  }
+  fs.chmodSync(installedCli, 0o600);
+  fs.chmodSync(path.join(release, 'core/distribution.mjs'), 0o600);
+  const files = Object.fromEntries(['bin/acm.mjs', 'core/distribution.mjs'].map(name => [name,
+    createHash('sha256').update(fs.readFileSync(path.join(release, name))).digest('hex')]));
+  fs.writeFileSync(path.join(release, 'release.json'), JSON.stringify({ revision, platform: process.platform, arches: [process.arch], files }),
+    { mode: 0o600 });
+  fs.writeFileSync(path.join(program, 'format'), 'acm-program-v1\n', { mode: 0o600 });
+  fs.writeFileSync(path.join(program, 'current'), revision + '\n', { mode: 0o600 });
+  fs.unlinkSync(alias);
+  const invoke = (...args) => spawnSync(process.execPath, [installedCli, 'update', '--source', source, '--json', ...args],
+    { cwd: tmp, env: { HOME: d.home, PATH: process.env.PATH }, encoding: 'utf8', timeout: 16000 });
+  const update = (...args) => {
+    const actual = invoke(...args);
+    assert.equal(actual.status, 0, actual.stderr);
+    return JSON.parse(actual.stdout);
+  };
+  fs.writeFileSync(alias, launcherContents, { mode: 0o755 });
+  const preview = update('--dry-run');
+  put('rules/AGENTS.md', 'Replacement edition.\n');
+  assert.equal(invoke('--expect', preview.sha256).status, 2);
+  assert.equal(update('--expect', update('--dry-run').sha256).status, 'updated');
+  assert.equal(fs.readFileSync(alias, 'utf8'), launcherContents);
+  fs.writeFileSync(alias, launcherContents + '# Different wrapper.\n');
+  assert.equal(invoke('--dry-run').status, 2);
+  assert.match(fs.readFileSync(alias, 'utf8'), /Different wrapper/);
+  fs.unlinkSync(alias);
+  fs.symlinkSync(launcher, alias);
+  assert.equal(update('--dry-run').status, 'preview');
+  fs.unlinkSync(alias);
+  assert.equal(update().status, 'unchanged');
+  assert.equal(fs.existsSync(alias), false);
+  fs.writeFileSync(path.join(program, 'current'), '4'.repeat(40) + '\n');
+  assert.equal(invoke('--dry-run').status, 2);
+  assert.equal(fs.existsSync(alias), false);
 });
 
 test('foreign links and out-of-tree entries fail before activation', supported, t => {
