@@ -376,15 +376,17 @@ function assembleClaude(stage, plan, ambient, servers, argv) {
     fs.writeFileSync(file, guidance.join('\n\n'), { mode: 0o600 });
     args.push('--append-system-prompt-file', file);
   }
-  if (!servers.length || argv.some(arg => arg === '--mcp-config' || arg.startsWith('--mcp-config=') || arg === '--strict-mcp-config')) {
+  const separator = argv.indexOf('--');
+  const boundary = separator < 0 ? argv.length : separator;
+  const suppliedOptions = argv.slice(0, boundary);
+  if (!servers.length || suppliedOptions.some(arg => arg === '--mcp-config' || arg.startsWith('--mcp-config=') ||
+    arg === '--strict-mcp-config' || arg === '-w' || arg === '--worktree' || arg.startsWith('--worktree='))) {
     return { args: [...args, ...argv], env };
   }
   const file = path.join(stage, 'mcp.json');
   const mcpServers = Object.fromEntries(servers.map(({ id, ...server }) => [id, server]));
   fs.writeFileSync(file, JSON.stringify({ mcpServers }), { mode: 0o600 });
   // The native option is variadic. Keep its value away from the caller's positional prompt.
-  const separator = argv.indexOf('--');
-  const boundary = separator < 0 ? argv.length : separator;
   return { args: [...args, ...argv.slice(0, boundary), '--mcp-config', file, ...argv.slice(boundary)], env };
 }
 
@@ -484,23 +486,51 @@ function piSources(snapshot, root, workspace) {
   return { dynamic, names: { user, project } };
 }
 
-function claudeSettings(snapshot, root, workspace, ambient) {
+function claudeSettings(snapshot, root, workspace, ambient, { mcp = false } = {}) {
   check(!ambient.CLAUDE_CONFIG_DIR, 'Claude config-directory override has no verified discovery contract.');
   snapshot.inspect(root);
   check(!snapshot.inspect('/etc/claude-code'), 'Claude managed settings may change MCP or Hook discovery.');
-  check(!ancestorPaths(workspace, '.git').some(file => snapshot.inspect(file)?.isFile()),
+  check(mcp || !ancestorPaths(workspace, '.git').some(file => snapshot.inspect(file)?.isFile()),
     'Claude linked worktree may introduce independent native sources.');
   return [path.join(root, 'settings.json'), ...ancestorPaths(workspace, '.claude/settings.json'),
     ...ancestorPaths(workspace, '.claude/settings.local.json')].map(file => readShape(snapshot, file));
 }
 
+function claudeMcpDirectories(snapshot, workspace) {
+  const directories = ancestorPaths(workspace, '.');
+  const links = directories.map(dir => path.join(dir, '.git')).filter(file => snapshot.inspect(file)?.isFile());
+  if (!links.length) return directories;
+  const invalid = 'Claude linked worktree has no verifiable standard Git registration.';
+  check(process.platform === 'linux' && links.length === 1, invalid);
+  const [link] = links;
+  const readPointer = file => {
+    check(snapshot.inspect(file)?.isFile(), invalid);
+    return boundedFile(file, 4096).toString('utf8');
+  };
+  const gitdir = /^gitdir: ([^\r\n]+)\n?$/.exec(readPointer(link))?.[1];
+  check(gitdir, invalid);
+  const checkout = path.dirname(link);
+  const registration = path.resolve(checkout, gitdir);
+  check(snapshot.inspect(registration)?.isDirectory(), invalid);
+  const common = path.dirname(path.dirname(registration));
+  const direct = /^([^\r\n]+)\n?$/.exec(readPointer(path.join(registration, 'commondir')))?.[1];
+  const backlink = /^([^\r\n]+)\n?$/.exec(readPointer(path.join(registration, 'gitdir')))?.[1];
+  check(path.basename(common) === '.git' && path.basename(path.dirname(registration)) === 'worktrees' &&
+    snapshot.inspect(common)?.isDirectory() && direct && path.resolve(registration, direct) === common &&
+    backlink && path.resolve(registration, backlink) === link, invalid);
+  const main = path.dirname(common);
+  const corresponding = path.join(main, path.relative(checkout, workspace));
+  return [...new Set([...directories, ...ancestorPaths(corresponding, '.')])];
+}
+
 function claudeSources(snapshot, root, home, workspace, ambient) {
-  claudeSettings(snapshot, root, workspace, ambient);
-  const localServers = ancestorPaths(workspace, '.mcp.json').flatMap(file => Object.keys(readShape(snapshot, file).mcpServers ?? {}));
+  claudeSettings(snapshot, root, workspace, ambient, { mcp: true });
+  const folders = claudeMcpDirectories(snapshot, workspace);
+  const localServers = folders.flatMap(dir => Object.keys(readShape(snapshot, path.join(dir, '.mcp.json')).mcpServers ?? {}));
   // Plain MCP IDs can collide with the local, project, and user scopes.
   // Plugin and claude.ai names are independently scoped by Claude Code.
   const state = readShape(snapshot, path.join(home, '.claude.json'));
-  const projectServers = ancestorPaths(workspace, '.').flatMap(dir => Object.keys(state.projects?.[dir]?.mcpServers ?? {}));
+  const projectServers = folders.flatMap(dir => Object.keys(state.projects?.[dir]?.mcpServers ?? {}));
   return { names: { project: localServers, 'project-local': projectServers, user: Object.keys(state.mcpServers ?? {}) } };
 }
 
