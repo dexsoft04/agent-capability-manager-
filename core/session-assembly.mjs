@@ -596,10 +596,7 @@ function sessionBindings(assembly, device, { engine, workspace }, { root, home, 
       actual = { names: {} };
     }
     const nativeScopes = Object.keys(actual.names).filter(scope => actual.names[scope].some(name => nameKey(name) === nameKey(id)));
-    if (nativeScopes.length) return { status: 'native-conflict-kept', nativeScopes, reason:
-      nativeScopes.every(scope => scope === 'main-checkout-candidate')
-        ? 'A same-name main-checkout file was found. Its native activation has not been verified.'
-        : 'An independent native MCP declaration has priority.' };
+    if (nativeScopes.length) return { status: 'native-conflict-kept', nativeScopes, reason: 'An independent native MCP declaration has priority.' };
     const definitionsById = definitions();
     const server = own(definitionsById, id) && definitionsById[id];
     check(object(server) && Object.keys(server).every(key => ['command', 'env_vars'].includes(key)) &&
@@ -615,7 +612,8 @@ function sessionBindings(assembly, device, { engine, workspace }, { root, home, 
     check(hash(bytes) === target.command_sha256, 'MCP command content differs from the reviewed native target.');
     check(!servers.some(row => row.command === server.command), 'Another selected MCP binding uses the same command.');
     servers.push({ id, command: server.command, ...(engine === 'pi' && { exposure: target.exposure ?? 'deferred' }) });
-    return { status: 'session-mcp-configured' };
+    const inactiveMainDeclaration = actual.inactiveMainProject?.some(name => nameKey(name) === nameKey(id));
+    return { status: 'session-mcp-configured', ...(inactiveMainDeclaration && { nativeNote: 'Main checkout .mcp.json is outside this Claude worktree scope.' }) };
   }
   function resolveHook(target) {
     check(object(target) && digest(target.sha256), 'Hook binding needs the exact reviewed native source digest.');

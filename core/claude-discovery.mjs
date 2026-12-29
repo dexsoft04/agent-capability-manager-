@@ -81,8 +81,8 @@ export function claudeMcpSources(snapshot, boundedFile, readShape, root, home, w
     'The active Claude version has no verified linked-worktree MCP discovery contract.');
   for (const file of settings) readShape(snapshot, file);
   const ids = value => Object.keys(value ?? {});
-  // Keep both proven sides as collision candidates so an ACM injection cannot
-  // supersede a separately maintained native registration.
+  // Claude 2.1.358 discovers .mcp.json in the linked checkout. Main-checkout
+  // project-local state uses the main checkout key, but its .mcp.json does not.
   const registryNames = folders => folders.flatMap(dir => ids(readShape(snapshot, path.join(dir, '.mcp.json')).mcpServers));
   const project = registryNames(checkoutDirs);
   const mainProject = registryNames(mainDirs.filter(dir => !checkoutDirs.includes(dir)));
@@ -90,5 +90,5 @@ export function claudeMcpSources(snapshot, boundedFile, readShape, root, home, w
   // when Claude uses the main checkout's project-local state from a linked checkout.
   const state = readShape(snapshot, path.join(home, '.claude.json'));
   const local = configDirs.flatMap(dir => ids(state.projects?.[dir]?.mcpServers));
-  return { names: { project, 'main-checkout-candidate': mainProject, 'project-local': local, user: ids(state.mcpServers) } };
+  return { names: { project, 'project-local': local, user: ids(state.mcpServers) }, inactiveMainProject: mainProject };
 }

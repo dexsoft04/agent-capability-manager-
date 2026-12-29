@@ -144,7 +144,7 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
   } }) };
   let probedSession;
   const probeSession = () => probedSession ??= probeNativeSession(target, context.engine, ambient);
-  const claudeVersion = opts.engine === 'claude' && (nativeLaunch || action === 'doctor') ? () => {
+  const claudeVersion = opts.engine === 'claude' && (nativeLaunch || inspecting) ? () => {
     // A wrapper can change the native runtime after the version probe.
     if (entry || variables.some(([name, value]) => typeof value !== 'string' &&
       ['HOME', 'PATH', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS'].includes(name))) return null;

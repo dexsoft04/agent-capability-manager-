@@ -85,6 +85,6 @@ Pi 和 Claude 首次投递使用设备已审阅的无参数绝对 stdio 程序�
 
 Codex 的标准 linked worktree 通过互认的注册指针识别关联主检出，供 ACM 核对自身投递来源使用。额外的原生项目配置和 Hook 由 Codex 加载。启动保留调用 cwd 和原生参数，由 Codex 决定项目是否受信。
 
-Linux Claude 从标准 linked worktree 启动时，ACM 先核对工作树和主 checkout 的互认指针，再检查两处可能的原生 MCP 登记。任一侧的独立同名登记均保留。当前目录使用非标准链接，或由调用者传入原生 `--worktree` 改变启动目录时，MCP 不由 ACM 首次投递。Hook 信任的核对范围保持由原生入口决定。
+Linux Claude Code 2.1.358 从标准 linked worktree 启动时，ACM 核对工作树和主 checkout 的互认指针。项目 `.mcp.json` 以当前检出为准，主 checkout 的 project-local 登记仍有优先权。主 checkout 单独的 `.mcp.json` 同名项作为范围提示。当前目录使用非标准链接，或由调用者传入原生 `--worktree` 改变启动目录时，MCP 不由 ACM 首次投递。Hook 信任的核对范围仍由原生入口决定。
 
 原生参考：[Pi 扩展 API](https://pi.dev/docs/latest/extensions)、[Claude MCP](https://code.claude.com/docs/en/mcp)、[Claude Hook](https://code.claude.com/docs/en/hooks)、[Codex 配置](https://developers.openai.com/zh-Hans/docs/config-file/config-basic)。

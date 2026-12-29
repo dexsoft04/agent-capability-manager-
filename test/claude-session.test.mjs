@@ -119,10 +119,10 @@ test('Claude linked MCP follows native scope and declines unverified runtime or 
   fs.writeFileSync(stub, script);
   const nativeMcp = '{"mcpServers":{"sample-service":{"command":"/bin/false"}}}';
   const mainOnly = put('project/.mcp.json', nativeMcp);
-  assert.deepEqual(preview(linked).mcp[0].nativeScopes, ['main-checkout-candidate']);
-  assert.match(preview(linked).mcp[0].reason, /native activation has not been verified/);
+  assert.equal(preview(linked).mcp[0].status, 'session-mcp-configured');
+  assert.match(preview(linked).mcp[0].nativeNote, /outside this Claude worktree scope/);
   const external = put('linked/.mcp.json', nativeMcp);
-  assert.deepEqual(preview(linked).mcp[0].nativeScopes, ['project', 'main-checkout-candidate']);
+  assert.deepEqual(preview(linked).mcp[0].nativeScopes, ['project']);
   assert.equal(launch(linked, '--env', 'selected', '--', 'claude').mcp, undefined);
   fs.unlinkSync(external);
   fs.unlinkSync(mainOnly);

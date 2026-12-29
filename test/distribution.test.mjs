@@ -272,7 +272,7 @@ test('local directories only, including the remembered source', supported, t => 
   assert.deepEqual(fs.readdirSync(d.home), []);
   const initial = d.run('install', '--source', 'source');
   assert.equal(initial.source, source);
-  const receipt = path.join(initial.policyRoot, '../../receipt.json');
+  const receipt = path.join(initial.policyRoot, '../receipt.json');
   const record = JSON.parse(fs.readFileSync(receipt));
   for (const value of [url, file]) {
     d.refuse('update', '--source', value);
