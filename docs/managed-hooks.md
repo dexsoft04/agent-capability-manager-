@@ -69,7 +69,7 @@ Pi 的 `extensions` 以 ID 指向 `files` 中已经核对的原生入口，可�
 2. Codex `native-review-required` 由原生引擎审批。用 `acm preview --engine codex --json --hook-review-args` 读取准确的 `nativeReviewArgv`。命令正文只出现在这份显式本机审阅输出中。操作者在相同 HOME、工作区和命名配置用原生 CLI 及这些参数进入审阅界面，核对审批并退出。批准绑定该 HOME、槽位和定义。普通受管启动在审批缺失时返回诊断。 [Codex Hook 信任](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks)
 3. Claude 和 Pi 通过原生 flags 加载，无同等的按槽位审批界面。设备操作者核对清单与配套文件，再将各引擎预览给出的 `manifestSha256` 写到设备 TOML 的 `[hookApprovals]`。没有匹配批准时为 `device-review-required`。引擎自己的权限、项目审批、已启用的插件和管理设置继续由引擎处理。 [Claude settings 参数](https://code.claude.com/docs/en/cli-reference) · [Pi 扩展](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md#extension-locations)
 
-目标用户、项目、可见插件中观察到同事件同命令的既有登记时，受管启动报告冲突。Pi 对不透明的包或符号链接来源暂不能逐一验证，预检会停止。Codex 会拒绝覆盖受管 Hook 槽位或其审批的 CLI 参数。原生引擎的其他远端、运行中重配或替代启动线路需要独立验证。
+目标用户、项目、可见插件中观察到同事件同命令的既有登记时，受管启动报告冲突。Pi 用户根下的 `settings.json` 和 `extensions` 支持指向可核对的实体文件或目录的直接符号链接。ACM 使用现有本机来源规则验证链接位置、目标和实际扩展入口，并在启动前复核。Pi 继续通过原有入口加载；不透明的包或其他重定向来源仍会令预检停止。Codex 会拒绝覆盖受管 Hook 槽位或其审批的 CLI 参数。原生引擎的其他远端、运行中重配或替代启动线路需要独立验证。
 
 切换时应先备份原注册、其原生审批和 ACM 选择。逐入口确认受管会话与裸启动的差异，由操作者决定哪些入口改用 ACM。在确认正反事件各触发一次并核对审计后，才退役重复原生条目。回退时恢复原注册与 ACM 选择的原始字节，再起一个独立验证会话检查原生行为。
 

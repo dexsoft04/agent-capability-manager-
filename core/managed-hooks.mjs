@@ -62,9 +62,13 @@ const localFile = (file, absent = false) => {
 };
 
 function nativeConfig(file) {
+  return readNativeConfig(file, path.extname(file));
+}
+
+function readNativeConfig(file, format) {
   if (!localFile(file, true)) return {};
   const bytes = fs.readFileSync(file);
-  return file.endsWith('.toml') ? parseUserToml(bytes, 'native Hook settings') : parseConfigJson(bytes.toString('utf8'), 'native Hook settings');
+  return format === '.toml' ? parseUserToml(bytes, 'native Hook settings') : parseConfigJson(bytes.toString('utf8'), 'native Hook settings');
 }
 
 function nativeDirs(workspace) {
@@ -363,18 +367,46 @@ function claudeProjection(command, root, dirs, ambient) {
   return { settings: command.hooks };
 }
 
-function piProjection(manifest, ids, files, root, dirs, argv, workspace, home) {
+function piUserDiscoveryPath(entry, directory, assets, nativeLinks) {
+  const link = fs.lstatSync(entry, { throwIfNoEntry: false });
+  if (!link?.isSymbolicLink()) return entry;
+  check(link.uid === 0 || link.uid === process.getuid(), 'An untrusted owner controls a Pi native discovery link.');
+  assets.trustDirectory(path.dirname(entry));
+  const target = path.resolve(path.dirname(entry), fs.readlinkSync(entry));
+  const stat = fs.lstatSync(target, { throwIfNoEntry: false });
+  check((directory ? stat?.isDirectory() : stat?.isFile()) && fs.realpathSync(entry) === target,
+    'A Pi native discovery link must point directly to an existing canonical source.');
+  if (directory) assets.trustDirectory(target);
+  else assets.trust(target);
+  nativeLinks.push([entry, target, link.ino, link.ctimeMs, stat.dev, stat.ino, stat.ctimeMs]);
+  return target;
+}
+
+function piProjection(manifest, ids, files, root, dirs, argv, workspace, home, assets) {
   check(table(manifest.extensions), 'The managed Pi extension manifest is missing.');
   const scopes = [...new Set([root, ...dirs.map(dir => path.join(dir, '.pi'))])];
+  const nativeLinks = [];
+  const userExtensions = path.join(root, 'extensions');
+  // Pi follows these user discovery aliases. Keep project and managed asset rules separate.
+  const resolvedUserExtensions = piUserDiscoveryPath(userExtensions, true, assets, nativeLinks);
+  const redirectedDirectory = resolvedUserExtensions !== userExtensions;
+  const trustLinkedEntry = (entry, stat) => {
+    if (!stat || !redirectedDirectory || !entry.startsWith(resolvedUserExtensions + path.sep)) return;
+    check(fs.realpathSync(entry) === entry, 'Pi native extension discovery includes a redirected entry.');
+    if (stat.isDirectory()) assets.trustDirectory(entry);
+    else assets.trust(entry);
+  };
   const nativeEntries = [...argv.map(file => path.resolve(workspace, file))];
   for (const scope of scopes) {
-    const config = nativeConfig(path.join(scope, 'settings.json'));
+    const settings = path.join(scope, 'settings.json');
+    const source = scope === root ? piUserDiscoveryPath(settings, false, assets, nativeLinks) : settings;
+    const config = readNativeConfig(source, '.json');
     check(!config.packages?.length, 'Pi package extension sources need an independent discovery check before migration.');
     check(!own(config, 'extensions') || Array.isArray(config.extensions) && config.extensions.every(entry => typeof entry === 'string'),
       'Pi extension paths are not in the supported settings format.');
     nativeEntries.push(...(config.extensions ?? []).filter(entry => !/^[+-]?builtin:/.test(entry))
       .map(entry => path.resolve(scope, entry.replace(/^[+-]/, '').replace(/^~\//, `${home}/`))));
-    const directory = path.join(scope, 'extensions');
+    const directory = scope === root ? resolvedUserExtensions : path.join(scope, 'extensions');
     const stat = fs.lstatSync(directory, { throwIfNoEntry: false });
     if (!stat) continue;
     check(stat.isDirectory() && fs.realpathSync(directory) === directory, 'Pi extension discovery is redirected and cannot be verified.');
@@ -383,12 +415,17 @@ function piProjection(manifest, ids, files, root, dirs, argv, workspace, home) {
     nativeEntries.push(...entries.map(file => path.join(directory, file)));
   }
   const extensions = [], rows = [];
-  const existing = nativeEntries.flatMap(entry => {
+  const existing = nativeEntries.flatMap(nativeEntry => {
+    const entry = redirectedDirectory && (nativeEntry === userExtensions || nativeEntry.startsWith(userExtensions + path.sep))
+      ? path.join(resolvedUserExtensions, path.relative(userExtensions, nativeEntry)) : nativeEntry;
     const stat = fs.lstatSync(entry, { throwIfNoEntry: false });
     if (!stat) return [];
     check(!stat.isSymbolicLink(), 'Pi native extension discovery includes a redirected entry.');
+    trustLinkedEntry(entry, stat);
     if (!stat.isDirectory()) return [entry];
-    const definition = nativeConfig(path.join(entry, 'package.json')).pi?.extensions;
+    const packageFile = path.join(entry, 'package.json');
+    trustLinkedEntry(packageFile, fs.lstatSync(packageFile, { throwIfNoEntry: false }));
+    const definition = nativeConfig(packageFile).pi?.extensions;
     check(definition === undefined || Array.isArray(definition) && definition.every(name => typeof name === 'string' &&
       isRelative(name.replace(/^\.\//, ''))), 'Pi package extension paths cannot be verified.');
     return [entry, ...(definition ?? ['index.ts', 'index.js']).map(name => path.join(entry, name))];
@@ -403,13 +440,14 @@ function piProjection(manifest, ids, files, root, dirs, argv, workspace, home) {
       const stat = fs.lstatSync(entry, { throwIfNoEntry: false });
       if (!stat) return false;
       check(!stat.isSymbolicLink(), 'Pi native extension discovery includes a redirected entry.');
+      trustLinkedEntry(entry, stat);
       return entry === file || file.startsWith(`${entry}${path.sep}`) ||
         stat.isFile() && /\.(?:ts|js|mjs)$/.test(entry) && localFile(entry) && sha256(fs.readFileSync(entry)) === manifest.files[extension.entry];
     }), `Pi extension ${id} is already reachable through native discovery.`);
     extensions.push(file);
     rows.push({ id, events: extension.events });
   }
-  return { extensions, rows };
+  return { extensions, rows, nativeLinks };
 }
 
 export function prepareManagedHooks(ids, { context, device, ambient, argv = [], assets, version }) {
@@ -448,7 +486,7 @@ export function prepareManagedHooks(ids, { context, device, ambient, argv = [], 
       const dirs = nativeDirs(workspace);
       if (engine === 'codex') return codexProjection(command, root, dirs, options.profile ?? context.entryProfile);
       if (engine === 'claude') return claudeProjection(command, root, dirs, ambient);
-      return piProjection(manifest, ids, files, root, dirs, options.extensions, workspace, ambient.HOME);
+      return piProjection(manifest, ids, files, root, dirs, options.extensions, workspace, ambient.HOME, assets);
     };
     const native = projection();
     view.rows = command?.rows ?? native.rows;
@@ -464,8 +502,11 @@ export function prepareManagedHooks(ids, { context, device, ambient, argv = [], 
     view.status = 'ready';
     const verify = () => {
       try {
-        check(sha256(assets.readAsset(base, name)) === view.manifestSha256 && !projection().review,
-          'Managed Hook approval or source changed since preflight.');
+        check(sha256(assets.readAsset(base, name)) === view.manifestSha256, 'Managed Hook approval or source changed since preflight.');
+        const current = projection();
+        check(!current.review, 'Managed Hook approval or source changed since preflight.');
+        if (engine === 'pi') check(JSON.stringify(current.nativeLinks) === JSON.stringify(native.nativeLinks),
+          'Pi native discovery links changed since preflight.');
       } catch (error) {
         if (error instanceof AcmError) throw error;
         throw new AcmError('MANAGED_HOOKS', 'Unable to recheck the required Hook sources before spawning the engine.');
