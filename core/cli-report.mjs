@@ -1,5 +1,6 @@
 import { codexProjectionIssue } from './run.mjs';
 import { skillOrigins } from './assembly-size.mjs';
+import { graphemes, padText, segmentWidth } from './terminal-text.mjs';
 
 const identity = value => value;
 
@@ -32,13 +33,10 @@ function table(headers, rows) {
   return values.map(row => headers.map((_, index) => (row[index] ?? '').padEnd(widths[index])).join('  ').trimEnd());
 }
 
-const graphemes = new Intl.Segmenter('en', { granularity: 'grapheme' });
-const wide = /[\p{Emoji_Presentation}\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe10-\ufe6f\uff01-\uff60\uffe0-\uffe6\u{20000}-\u{3ffff}]/u;
-const widthOf = segment => /[\uFE0F]/u.test(segment) || wide.test(segment) ? 2 : 1;
 function clip(text, limit) {
   let width = 0, value = '';
   for (const { segment } of graphemes.segment(text)) {
-    width += widthOf(segment);
+    width += segmentWidth(segment);
     if (width > limit - 1) {
       if (width === limit && value.length + segment.length === text.length) return text;
       return value + '…';
@@ -49,9 +47,7 @@ function clip(text, limit) {
 }
 
 function nameCell(text, width) {
-  const value = clip(text, width);
-  const used = [...graphemes.segment(value)].reduce((sum, { segment }) => sum + widthOf(segment), 0);
-  return value + ' '.repeat(width - used);
+  return padText(clip(text, width), width);
 }
 
 function capabilityTable(result, terminalWidth, expanded) {

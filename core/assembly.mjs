@@ -10,6 +10,7 @@ const states = {
   hooks: ['enabled', 'required', 'disabled'],
 };
 const nativeId = id => typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(id);
+const hasDescriptions = kind => kind === 'skills' || kind === 'mcp';
 const documentPath = (file, kind) => isRelative(file) &&
   (kind === 'rules' ? /^AGENTS(?:\.[a-z0-9]+(?:-[a-z0-9]+)*)?\.md$/.test(path.posix.basename(file)) :
     file.endsWith('.md') && !/^agents(?:\.override)?\.md$/i.test(path.posix.basename(file)));
@@ -112,9 +113,9 @@ export function validateAssemblyLayer(data, label, shared = false) {
   }
   for (const [kind, modes] of Object.entries(states)) {
     if (!own(data, kind)) continue;
-    if (kind !== 'hooks') keys(data[kind], kind === 'skills' ? [...modes, 'descriptions'] : modes, `${label}.${kind}`);
+    if (kind !== 'hooks') keys(data[kind], hasDescriptions(kind) ? [...modes, 'descriptions'] : modes, `${label}.${kind}`);
     for (const [mode, ids] of Object.entries(data[kind])) {
-      if (mode === 'require_native' || kind === 'skills' && mode === 'descriptions') continue;
+      if (mode === 'require_native' || hasDescriptions(kind) && mode === 'descriptions') continue;
       requireThat(Array.isArray(ids) && ids.every(kind === 'skills' || kind === 'workflows' ? isId : nativeId),
         `${label}.${kind}.${mode} 需要有效的 ID 列表`, 'ASSEMBLY_CONFIG');
 
@@ -123,15 +124,16 @@ export function validateAssemblyLayer(data, label, shared = false) {
   return data;
 }
 
-export function skillDescriptions(layers) {
+export function capabilityDescriptions(layers, kind) {
   const descriptions = new Map();
+  const validId = kind === 'mcp' ? nativeId : isId;
   for (const [, layer] of layers) {
-    const table = layer.skills?.descriptions;
+    const table = layer[kind]?.descriptions;
     if (!table || typeof table !== 'object' || Array.isArray(table)) continue;
     for (const [id, value] of Object.entries(table)) {
-      if (!isId(id) || typeof value !== 'string' || /[\p{Cc}\p{Cf}\u2028\u2029]/u.test(value)) continue;
+      if (!validId(id) || typeof value !== 'string' || /[\p{Cc}\p{Cf}\u2028\u2029]/u.test(value)) continue;
       const purpose = value.trim();
-      if (purpose && [...purpose].length <= 160) descriptions.set(id, purpose);
+      if (purpose && [...purpose].length <= 160) descriptions.set(id.toLowerCase(), purpose);
     }
   }
   return descriptions;
@@ -157,7 +159,7 @@ export function mergeAssemblyLayers(layers, conflicts) {
     const selected = new Map();
     for (const [source, layer] of layers) {
       for (const [mode, ids] of Object.entries(layer[kind] ?? {})) {
-        if (mode === 'require_native' || kind === 'skills' && mode === 'descriptions') continue;
+        if (mode === 'require_native' || hasDescriptions(kind) && mode === 'descriptions') continue;
         for (const id of ids) {
           const previous = selected.get(id.toLowerCase());
           if (conflicts && previous && previous.mode !== mode) conflicts.push({ kind, name: id, from: previous.source, to: source });

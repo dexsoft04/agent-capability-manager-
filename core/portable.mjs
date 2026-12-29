@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { validateAssemblyLayer, mergeAssembly, mergeAssemblyLayers, mergeLaunchVariables, orderedEnvNames, selectedEnvLayers, skillDescriptions } from './assembly.mjs';
+import { validateAssemblyLayer, mergeAssembly, mergeAssemblyLayers, mergeLaunchVariables, orderedEnvNames, selectedEnvLayers, capabilityDescriptions } from './assembly.mjs';
 import { launchDeclarations, launchKeyHelper, launchVariableView, overlayLaunchVariables,
   readLaunchDevice, readLaunchPolicy } from './program-launch.mjs';
 import { AcmError, configDescription, defaultDevicePath, defaultPolicyPath, isId, isLocalPath, parseUserToml,
@@ -16,7 +16,7 @@ import { bytesOf, capture, fail, fingerprint, maxBytes, maxFiles, physicalDirect
   validatePackage, validatePayload } from './portable-files.mjs';
 import { hookDefinition } from './portable-hook.mjs';
 import { assetKey, boundedReader, contains, entrypoint, hasExecutable, inspectBoundAsset, loadLocations, resolveAsset } from './portable-assets.mjs';
-import { readSkillSummary, skillSummary, skillPurpose } from './skill-summary.mjs';
+import { readSkillSummary, skillSummary } from './skill-summary.mjs';
 import { libraryOrigin } from './assembly-size.mjs';
 import { codexOriginSkills } from './native-discovery.mjs';
 import { dotenvReferences, projectLaunchSelection } from './project-env.mjs';
@@ -245,14 +245,15 @@ function describe(dir, opts) {
   const variables = launchDeclarations(policy, opts.name);
   const selected = entries(merged);
   const origin = opts.origin && libraryOrigin(opts.origin);
-  const descriptions = !opts.json && opts.skills ? skillDescriptions(layers) : undefined;
+  const descriptions = opts.json ? {} : Object.fromEntries(['skills', 'mcp'].filter(kind => opts[kind])
+    .map(kind => [kind, capabilityDescriptions(layers, kind)]));
   for (const [kind, rows] of Object.entries(selected)) {
     selected[kind] = rows.flatMap(row => {
       const source = layers.findLast(([, layer]) => row.file ? layer[kind]?.file === row.file :
         layer[kind]?.[row.required ? 'required' : row.mode]?.includes(row.id))?.[0] ? 'profile' : 'common';
       const metadata = kind === 'skills' || !opts.json && opts[kind] ? describeAsset(dir, kind, row) : {};
       if (origin && (kind !== 'skills' || libraryOrigin(metadata.origin) !== origin)) return [];
-      if (kind === 'skills' && descriptions) metadata.description = skillPurpose(descriptions.get(row.id) ?? metadata.description);
+      if (descriptions[kind]) metadata.description = descriptions[kind].get(row.id.toLowerCase()) ?? metadata.description ?? 'No description available';
       return [{ ...row, source, ...(kind === 'skills' && { origin: libraryOrigin(metadata.origin) }), ...(!opts.json && { metadata }) }];
     });
     if (opts.origin && !selected[kind].length) delete selected[kind];
@@ -262,9 +263,9 @@ function describe(dir, opts) {
     const native = (dir.nativeSkills ?? []).filter(row => !existing.has(row.id) && (!origin || row.origin === origin));
     if (native.length) (selected.skills ??= []).push(...native.map(({ id, mode, origin }) => {
       const file = dir.nativeSkillFiles?.get(id);
-      const description = descriptions?.get(id) ?? (file && readSkillSummary(file, id.split(':').at(-1))?.description);
+      const description = descriptions.skills?.get(id) ?? (file && readSkillSummary(file, id.split(':').at(-1))?.description);
       return { id, mode, origin, source: 'native', ...(!opts.json && { metadata: { origin,
-        ...(descriptions && { description: skillPurpose(description) }) } }) };
+        ...(descriptions.skills && { description: description || 'No description available' }) } }) };
     }));
   }
   return { name: opts.name, ...(description && { description }),
