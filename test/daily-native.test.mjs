@@ -189,7 +189,7 @@ test('the native Linux entries preserve cwd and argv and report unmapped selecti
       };
       assert.equal(linked().status, 'session-mcp-configured');
       const mainMcp = put('primary/.mcp.json', '{"mcpServers":{"fixture_service":{"command":"primary-fixture"}}}');
-      assert.deepEqual(linked().nativeScopes, ['project']);
+      assert.deepEqual(linked().nativeScopes, ['main-checkout-candidate']);
       fs.unlinkSync(mainMcp);
       const linkedMcp = put('linked-fixture/.mcp.json', '{"mcpServers":{"fixture_service":{"command":"linked-fixture"}}}');
       assert.deepEqual(linked().nativeScopes, ['project']);

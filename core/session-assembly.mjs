@@ -596,7 +596,10 @@ function sessionBindings(assembly, device, { engine, workspace }, { root, home, 
       actual = { names: {} };
     }
     const nativeScopes = Object.keys(actual.names).filter(scope => actual.names[scope].some(name => nameKey(name) === nameKey(id)));
-    if (nativeScopes.length) return { status: 'native-conflict-kept', nativeScopes, reason: 'An independent native MCP declaration has priority.' };
+    if (nativeScopes.length) return { status: 'native-conflict-kept', nativeScopes, reason:
+      nativeScopes.every(scope => scope === 'main-checkout-candidate')
+        ? 'A same-name main-checkout file was found. Its native activation has not been verified.'
+        : 'An independent native MCP declaration has priority.' };
     const definitionsById = definitions();
     const server = own(definitionsById, id) && definitionsById[id];
     check(object(server) && Object.keys(server).every(key => ['command', 'env_vars'].includes(key)) &&

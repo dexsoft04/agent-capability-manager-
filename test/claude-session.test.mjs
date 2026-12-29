@@ -118,12 +118,14 @@ test('Claude linked MCP follows native scope and declines unverified runtime or 
   assert.equal(older.mcp, undefined);
   fs.writeFileSync(stub, script);
   const nativeMcp = '{"mcpServers":{"sample-service":{"command":"/bin/false"}}}';
-  put('project/.mcp.json', nativeMcp);
-  assert.equal(preview(linked).mcp[0].status, 'session-mcp-configured');
+  const mainOnly = put('project/.mcp.json', nativeMcp);
+  assert.deepEqual(preview(linked).mcp[0].nativeScopes, ['main-checkout-candidate']);
+  assert.match(preview(linked).mcp[0].reason, /native activation has not been verified/);
   const external = put('linked/.mcp.json', nativeMcp);
-  assert.deepEqual(preview(linked).mcp[0].nativeScopes, ['project']);
+  assert.deepEqual(preview(linked).mcp[0].nativeScopes, ['project', 'main-checkout-candidate']);
   assert.equal(launch(linked, '--env', 'selected', '--', 'claude').mcp, undefined);
   fs.unlinkSync(external);
+  fs.unlinkSync(mainOnly);
   put('home/.claude.json', JSON.stringify({ projects: { [project]: { mcpServers: { 'sample-service': {} } } } }));
   assert.deepEqual(preview(linked).mcp[0].nativeScopes, ['project-local']);
   put('project/.claude/agents/project.md', '---\nname: read_probe\ndescription: Main checkout role\n---\nMain');

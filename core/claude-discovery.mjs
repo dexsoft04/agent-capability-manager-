@@ -83,11 +83,12 @@ export function claudeMcpSources(snapshot, boundedFile, readShape, root, home, w
   const ids = value => Object.keys(value ?? {});
   // Keep both proven sides as collision candidates so an ACM injection cannot
   // supersede a separately maintained native registration.
-  const projectFiles = [...new Set([...checkoutDirs, ...mainDirs])].map(dir => path.join(dir, '.mcp.json'));
-  const project = projectFiles.flatMap(file => ids(readShape(snapshot, file).mcpServers));
+  const registryNames = folders => folders.flatMap(dir => ids(readShape(snapshot, path.join(dir, '.mcp.json')).mcpServers));
+  const project = registryNames(checkoutDirs);
+  const mainProject = registryNames(mainDirs.filter(dir => !checkoutDirs.includes(dir)));
   // Read names and policy shape only. Keep both paths as conservative collision candidates
   // when Claude uses the main checkout's project-local state from a linked checkout.
   const state = readShape(snapshot, path.join(home, '.claude.json'));
   const local = configDirs.flatMap(dir => ids(state.projects?.[dir]?.mcpServers));
-  return { names: { project, 'project-local': local, user: ids(state.mcpServers) } };
+  return { names: { project, 'main-checkout-candidate': mainProject, 'project-local': local, user: ids(state.mcpServers) } };
 }
