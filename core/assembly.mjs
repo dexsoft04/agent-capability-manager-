@@ -1,8 +1,9 @@
 import path from 'node:path';
 import { isId, isRelative, own, requireThat } from './config.mjs';
 
+export const skillModes = ['visible', 'explicit', 'disabled'];
 const states = {
-  skills: ['visible', 'explicit', 'disabled'],
+  skills: skillModes,
   mcp: ['enabled', 'required', 'disabled'],
   subagents: ['enabled', 'disabled'],
   workflows: ['explicit', 'disabled'],
@@ -111,15 +112,29 @@ export function validateAssemblyLayer(data, label, shared = false) {
   }
   for (const [kind, modes] of Object.entries(states)) {
     if (!own(data, kind)) continue;
-    if (kind !== 'hooks') keys(data[kind], modes, `${label}.${kind}`);
+    if (kind !== 'hooks') keys(data[kind], kind === 'skills' ? [...modes, 'descriptions'] : modes, `${label}.${kind}`);
     for (const [mode, ids] of Object.entries(data[kind])) {
-      if (mode === 'require_native') continue;
+      if (mode === 'require_native' || kind === 'skills' && mode === 'descriptions') continue;
       requireThat(Array.isArray(ids) && ids.every(kind === 'skills' || kind === 'workflows' ? isId : nativeId),
         `${label}.${kind}.${mode} 需要有效的 ID 列表`, 'ASSEMBLY_CONFIG');
 
     }
   }
   return data;
+}
+
+export function skillDescriptions(layers) {
+  const descriptions = new Map();
+  for (const [, layer] of layers) {
+    const table = layer.skills?.descriptions;
+    if (!table || typeof table !== 'object' || Array.isArray(table)) continue;
+    for (const [id, value] of Object.entries(table)) {
+      if (!isId(id) || typeof value !== 'string' || /[\p{Cc}\p{Cf}\u2028\u2029]/u.test(value)) continue;
+      const purpose = value.trim();
+      if (purpose && [...purpose].length <= 160) descriptions.set(id, purpose);
+    }
+  }
+  return descriptions;
 }
 
 export function mergeAssembly(shared, profile = {}) {
@@ -142,7 +157,7 @@ export function mergeAssemblyLayers(layers, conflicts) {
     const selected = new Map();
     for (const [source, layer] of layers) {
       for (const [mode, ids] of Object.entries(layer[kind] ?? {})) {
-        if (mode === 'require_native') continue;
+        if (mode === 'require_native' || kind === 'skills' && mode === 'descriptions') continue;
         for (const id of ids) {
           const previous = selected.get(id.toLowerCase());
           if (conflicts && previous && previous.mode !== mode) conflicts.push({ kind, name: id, from: previous.source, to: source });

@@ -135,7 +135,8 @@ function codex(root, home, dirs, addStamp, profile, assemblyOptions, entrySetsPr
         ...(mode === 'visible' && { indexBytes: skillIndexBytes(skill.file, id) }) };
     };
     const selected = inspectCodexSelection(assembly, { ...assemblyOptions, root, dirs, config, named, addStamp, skills,
-      nativeSkills: plugins => codexOriginSkills(root, rules, plugins, assembly.skills.length || assembly.workflows.length ? list : undefined),
+      nativeSkills: plugins => codexOriginSkills(root, rules, plugins,
+        assembly.skills.length || assembly.workflows.length ? list : undefined, assemblyOptions.skillFiles),
       trust, bestEffort: true });
     const args = [...(profile ? ['--profile', profile] : []), ...selected.args];
     if (delta.length) {

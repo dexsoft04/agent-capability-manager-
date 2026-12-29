@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { validateAssemblyLayer, mergeAssembly, mergeAssemblyLayers, mergeLaunchVariables, orderedEnvNames, selectedEnvLayers } from './assembly.mjs';
+import { validateAssemblyLayer, mergeAssembly, mergeAssemblyLayers, mergeLaunchVariables, orderedEnvNames, selectedEnvLayers, skillDescriptions } from './assembly.mjs';
 import { launchDeclarations, launchKeyHelper, launchVariableView, overlayLaunchVariables,
   readLaunchDevice, readLaunchPolicy } from './program-launch.mjs';
 import { AcmError, configDescription, defaultDevicePath, defaultPolicyPath, isId, isLocalPath, parseUserToml,
@@ -16,7 +16,7 @@ import { bytesOf, capture, fail, fingerprint, maxBytes, maxFiles, physicalDirect
   validatePackage, validatePayload } from './portable-files.mjs';
 import { hookDefinition } from './portable-hook.mjs';
 import { assetKey, boundedReader, contains, entrypoint, hasExecutable, inspectBoundAsset, loadLocations, resolveAsset } from './portable-assets.mjs';
-import { skillSummary } from './skill-summary.mjs';
+import { readSkillSummary, skillSummary, skillPurpose } from './skill-summary.mjs';
 import { libraryOrigin } from './assembly-size.mjs';
 import { codexOriginSkills } from './native-discovery.mjs';
 import { dotenvReferences, projectLaunchSelection } from './project-env.mjs';
@@ -245,12 +245,14 @@ function describe(dir, opts) {
   const variables = launchDeclarations(policy, opts.name);
   const selected = entries(merged);
   const origin = opts.origin && libraryOrigin(opts.origin);
+  const descriptions = !opts.json && opts.skills ? skillDescriptions(layers) : undefined;
   for (const [kind, rows] of Object.entries(selected)) {
     selected[kind] = rows.flatMap(row => {
       const source = layers.findLast(([, layer]) => row.file ? layer[kind]?.file === row.file :
         layer[kind]?.[row.required ? 'required' : row.mode]?.includes(row.id))?.[0] ? 'profile' : 'common';
       const metadata = kind === 'skills' || !opts.json && opts[kind] ? describeAsset(dir, kind, row) : {};
       if (origin && (kind !== 'skills' || libraryOrigin(metadata.origin) !== origin)) return [];
+      if (kind === 'skills' && descriptions) metadata.description = skillPurpose(descriptions.get(row.id) ?? metadata.description);
       return [{ ...row, source, ...(kind === 'skills' && { origin: libraryOrigin(metadata.origin) }), ...(!opts.json && { metadata }) }];
     });
     if (opts.origin && !selected[kind].length) delete selected[kind];
@@ -258,8 +260,12 @@ function describe(dir, opts) {
   if (!origin || ['plugin', 'official'].includes(origin)) {
     const existing = new Set((selected.skills ?? []).map(row => row.id));
     const native = (dir.nativeSkills ?? []).filter(row => !existing.has(row.id) && (!origin || row.origin === origin));
-    if (native.length) (selected.skills ??= []).push(...native.map(({ id, mode, origin }) => ({ id, mode, origin, source: 'native',
-      ...(!opts.json && { metadata: { origin } }) })));
+    if (native.length) (selected.skills ??= []).push(...native.map(({ id, mode, origin }) => {
+      const file = dir.nativeSkillFiles?.get(id);
+      const description = descriptions?.get(id) ?? (file && readSkillSummary(file, id.split(':').at(-1))?.description);
+      return { id, mode, origin, source: 'native', ...(!opts.json && { metadata: { origin,
+        ...(descriptions && { description: skillPurpose(description) }) } }) };
+    }));
   }
   return { name: opts.name, ...(description && { description }),
     ...(!opts.origin && variables.length && { launchVariables: launchVariableView(variables) }),
@@ -582,7 +588,8 @@ export function portable(action, opts) {
     try {
       const conf = path.join(root, 'config.toml');
       const native = stat(conf)?.isFile() ? readUserConfig(conf, 'Codex config') : {};
-      dir.nativeSkills = codexOriginSkills(root, native.skills?.config, native.plugins);
+      if (action === 'describe' && !opts.json && opts.skills) dir.nativeSkillFiles = new Map();
+      dir.nativeSkills = codexOriginSkills(root, native.skills?.config, native.plugins, undefined, dir.nativeSkillFiles);
     } catch { /* Native inventory is optional for portable operations. */ }
   }
   if (opts.locations) Object.assign(dir, loadLocations(opts.locations, dir));

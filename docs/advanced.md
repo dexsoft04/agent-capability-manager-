@@ -94,7 +94,7 @@ acm desc demonotes
 
 `list` 显示环境名称与英文简介，`--names` 每行只输出名称。`desc NAME` 按类别显示能力计数，`--skills`、`--mcp` 和 `--hooks` 展开所选清单。用 `--origin self-developed` 或 `--origin third-party` 筛选可核实的 Skill 来源。两个命令都可加相同的 `--source /path/to/07_AI-Assets` 浏览尚未部署的本地配置。脚本可显式使用 `--json`，`describe` 仍是 `desc` 的别名。
 
-`acm preview` 显示当前选择和装配摘要。`acm preview --env demo` 可预览指定 env，`--skills`、`--mcp` 和 `--hooks` 展开明细，`--porcelain=v1` 提供完整结果。
+`acm preview` 显示当前选择、装配摘要和完整技能列表，每项列出名称、调用方式与用途。`acm preview --env demo` 可预览指定 env。`--mcp` 和 `--hooks` 展开相应明细，`--skills` 仍可用于旧命令，`--porcelain=v1` 输出机器可读的装配结果。
 
 脚本可像使用 Git 一样固定机器输出版本。
 

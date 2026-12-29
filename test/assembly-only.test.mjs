@@ -149,6 +149,56 @@ test('local readiness checks native MCP executables and doctor summarizes native
   assert.ok(!ok(f.invoke('--env', 'sample', '--', 'codex')).argv.includes('mcp_servers.fixture-server.required=true'));
 });
 
+test('preview lists inherited Skill purposes without changing plans or native launch', unix, t => {
+  const f = fixture(t);
+  const root = 'home/.agents/acm/';
+  const project = { include: ['sample'], skills: { disabled: ['alpha'] } };
+  f.put(root + 'profiles/project.toml', encodeToml(project));
+  f.put('native/skills/.system/sample-official/SKILL.md', '---\nname: sample-official\ndescription: >-\n  Built-in summary.\n---\nBody.\n');
+  f.native.plugins = { 'sample@fixtures': { enabled: true } };
+  f.saveNative();
+  f.put('native/plugins/cache/fixtures/sample/1/.codex-plugin/plugin.json', '{"name":"sample"}');
+  f.put('native/plugins/cache/fixtures/sample/1/skills/format/SKILL.md', '---\nname: format\ndescription: Format text.\n---\nHidden body.\n');
+  const native = ['--engine', 'codex', '--env', 'sample'];
+  const launch = ['--env', 'sample', '--', 'codex', 'Synthetic prompt'];
+  const before = ok(f.invoke('preview', ...native, '--json'));
+  const argv = ok(f.invoke(...launch)).argv;
+  const human = (...args) => {
+    const result = f.invoke(...args);
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    return result.stdout;
+  };
+  assert.match(human('preview', ...native), /alpha \(visible\) · Fixture skill\./);
+
+  f.policy.skills.descriptions = { alpha: '公共用途。', beta: '另一个用途。', 'doc-only': 'Unselected.' };
+  f.profile.skills.descriptions = { alpha: '继承层用途。', beta: ' ' };
+  project.skills.descriptions = { beta: '项目用途。' };
+  f.put(root + 'config.toml', encodeToml(f.policy));
+  f.put(root + 'profiles/sample.toml', encodeToml(f.profile));
+  f.put(root + 'profiles/project.toml', encodeToml(project));
+  assert.deepEqual(ok(f.invoke('preview', ...native, '--skills', '--json')), before);
+  assert.deepEqual(ok(f.invoke(...launch)).argv, argv);
+  const nativePreview = human('preview', ...native);
+  assert.match(nativePreview, /alpha \(visible\) · 继承层用途。/);
+  assert.match(nativePreview, /beta \(disabled\) · 另一个用途。/);
+  assert.match(nativePreview, /sample-official \(visible\) · Built-in summary\./);
+  assert.match(nativePreview, /sample:format \(visible\) · Format text\./);
+  assert.doesNotMatch(nativePreview, /Hidden body|doc-only/);
+  assert.match(human('preview'), /alpha \(visible\) · 公共用途。/);
+  const named = human('preview', '--env', 'project');
+  assert.match(named, /alpha \(disabled\) · 继承层用途。/);
+  assert.match(named, /beta \(disabled\) · 项目用途。/);
+  assert.match(human('desc', 'project', '--skills'), /项目用途。/);
+
+  const ids = Array.from({ length: 40 }, (_, index) => `notebook-${String(index).padStart(2, '0')}`);
+  f.put(root + 'profiles/notebook.toml', encodeToml({ skills: { explicit: ids } }));
+  f.put('work/.env', 'ACM_ENVS=notebook\n');
+  const notebook = human('preview');
+  assert.match(notebook, /^Env notebook\b/);
+  assert.equal(notebook.match(/notebook-\d+ \(explicit\) · 暂无用途说明/g)?.length, ids.length);
+  assert.equal(human('preview', '--skills'), notebook);
+});
+
 test('a verified prefixed entry checks the wrapper’s Codex home and preserves native arguments', unix, t => {
   const f = fixture(t);
   f.put('home/.agents/acm/config.toml', 'version = 2\n');
