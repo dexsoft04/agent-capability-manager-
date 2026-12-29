@@ -870,8 +870,13 @@ test('project-native roles stay native and cannot be overwritten by ACM', { skip
 
   const native = f.abs('native/agents/fixture.toml');
   const local = f.put('work/roles/local.toml', fs.readFileSync(native));
-  fs.symlinkSync('../../roles/local.toml', f.abs('work/.codex/agents/different-filename.toml'));
+  const projectEntry = f.abs('work/.codex/agents/different-filename.toml');
+  fs.symlinkSync('../../roles/local.toml', projectEntry);
   assert.equal(ok(f.invoke(...args)).native.selection.subagents[0].status, 'native-project-role-preserved');
+  const preserved = f.invoke('doctor', ...args.slice(1));
+  assert.deepEqual(JSON.parse(preserved.stdout).nativeSources, [{
+    kind: 'subagent', id: 'fixture_agent', sources: [{ scope: 'user', file: native }, { scope: 'project', file: projectEntry }],
+  }]);
 
   fs.writeFileSync(local, fs.readFileSync(native, 'utf8').replace('Fixture.', 'Project instruction.'));
   const conflict = f.invoke(...args);

@@ -50,7 +50,7 @@ function codex(root, home, dirs, addStamp, profile, assemblyOptions, entrySetsPr
   if (namedStat) addStamp(named);
   const assembly = assemblyOptions?.assembly;
   if (hasAssemblyRequests(assembly, 'codex')) {
-    const { trust } = assemblyOptions;
+    const { trust, nativeSources } = assemblyOptions;
     const { list, scan, nameOf } = findSkills();
     const delta = [];
     const skillAdditions = [];
@@ -65,6 +65,9 @@ function codex(root, home, dirs, addStamp, profile, assemblyOptions, entrySetsPr
     const skills = (id, mode, asset = assemblyOptions.locateSkill(id, addStamp)) => {
       stop(!asset || nameOf(asset.file) === id, '可信技能库目录名与 SKILL.md 的名称不一致');
       let candidates = [...list.values()].filter(entry => entry.name.toLowerCase() === id);
+      if (nativeSources && candidates.length > 1) {
+        nativeSources.push({ kind: 'skill', id, sources: candidates.map(({ scope, file }) => ({ scope, file })) });
+      }
       // A plugin can expose the same short name. Never project a rule onto it.
       // Only an independently verified personal path can be disabled alongside a plugin.
       if (mode === 'disabled' && candidates.some(entry => entry.scope === 'plugin')) {

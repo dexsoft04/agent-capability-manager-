@@ -382,6 +382,13 @@ export function printPreview(report, { flags, layers, assembly, device, descript
     lines.push(...shown.map(issue => `  ${label(issue)}`));
     if (shown.length < issues.length) lines.push(`  ${issues.length - shown.length} more. Run ${action} with --json.`);
   }
+  if (action === 'doctor' && report.nativeSources?.length) {
+    lines.push('Overlapping sources');
+    for (const { kind, id, sources } of report.nativeSources) {
+      lines.push(`  ${label(kind)} ${label(id)}`);
+      lines.push(...sources.map(({ scope, file }) => `    ${label(scope)} ${label(file)}`));
+    }
+  }
   if (flags.skills && skills.length) lines.push('', ...previewTable('Skill', skillRows(skills, layers, assets, native?.skills ?? [], skillFiles), 120, false));
   if (flags.mcp) lines.push('MCP list', ...expand(mcp, row => bindingSource('mcp', layers, row)));
   if (flags.hooks) lines.push('Hook list', ...expand([...hooks, ...registrations], row => bindingSource('hooks', layers, row)));

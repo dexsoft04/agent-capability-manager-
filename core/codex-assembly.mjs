@@ -68,7 +68,7 @@ function projectRoleDirs(dirs, markers, addStamp) {
   return dirs.slice(0, rootIndex + 1 || 1);
 }
 
-export function inspectCodexSelection(assembly, { root, dirs, config, named, addStamp, trust, readReference, skills, locateSkill, nativeSkills, sourceRoot, trustDirectory, trustExecutable, bestEffort, checkNativeMcp, nativeGuidance }) {
+export function inspectCodexSelection(assembly, { root, dirs, config, named, addStamp, trust, readReference, skills, locateSkill, nativeSkills, sourceRoot, trustDirectory, trustExecutable, bestEffort, checkNativeMcp, nativeGuidance, nativeSources }) {
   const results = {}, args = [], issues = [], fingerprints = [];
   function inspect(group, fn) {
     const argCount = args.length;
@@ -127,7 +127,12 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
       check(guide.user, bestEffort ? '原生规则文件缺失/失效' : '未找到生效的原生用户级 AGENTS.override.md 或 AGENTS.md');
       check(fs.realpathSync(guide.user.file) === ref.canonical, `引用与生效的原生用户级 ${path.basename(guide.user.file)} 指向不同原件`);
       check(Buffer.byteLength(ref.body) <= guide.budget, '原生规则原件超出当前预算');
-      check(normalize(ref.body) && guide.files.filter(entry => normalize(entry.body) === normalize(ref.body)).length === 1,
+      const matches = guide.files.filter(entry => normalize(entry.body) === normalize(ref.body));
+      if (nativeSources && matches.length > 1) {
+        nativeSources.push({ kind: 'rules', id: assembly.rules.file, sources: matches.map(entry =>
+          ({ scope: entry === guide.user ? 'user' : 'project', file: entry.file })) });
+      }
+      check(normalize(ref.body) && matches.length === 1,
         '同一整份规则在多个原生入口重复出现');
       return { file: assembly.rules.file, status: 'native-file-matched', nativeEntry: path.basename(guide.user.file), sha256: sha256(ref.body), bytes: Buffer.byteLength(ref.body) };
     });
@@ -176,18 +181,25 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
       }),
     }));
   }
-  let externalMcp;
+  let externalMcp, externalMcpFile;
   if (assembly.mcp.length) results.mcp = assembly.mcp.map(row => ({
     ...row, ...inspect(`MCP ${row.id}`, () => {
       const { id, mode } = row;
       if (!externalMcp) {
         const location = sourceRoot('mcp');
-        const file = location && path.join(location, 'config.toml');
-        check(!file || present(file), '可信 MCP 来源中缺少原生 config.toml');
-        externalMcp = file ? nativeToml(file, trust, addStamp).mcp_servers : {};
+        externalMcpFile = location && path.join(location, 'config.toml');
+        check(!externalMcpFile || present(externalMcpFile), '可信 MCP 来源中缺少原生 config.toml');
+        externalMcp = externalMcpFile ? nativeToml(externalMcpFile, trust, addStamp).mcp_servers : {};
         check(table(externalMcp), '可信 MCP 来源缺少原生 mcp_servers 表');
       }
       const native = effective.mcp_servers ?? {};
+      if (nativeSources) {
+        const sources = [[config, base.mcp_servers, 'user'], [named, overlay.mcp_servers, 'profile'],
+          [externalMcpFile, externalMcp, 'library']].filter(([file, entries]) => file &&
+            Object.keys(entries ?? {}).some(name => name.toLowerCase() === id.toLowerCase()))
+          .map(([file, , scope]) => ({ scope, file }));
+        if (sources.length > 1) nativeSources.push({ kind: 'mcp', id, sources });
+      }
       const names = [...new Set([...Object.keys(native), ...Object.keys(externalMcp)])].filter(name => name.toLowerCase() === id.toLowerCase());
       check(names.length === 1 && names[0] === id, '原生 mcp_servers 缺少该 ID 或大小写冲突');
       const fromNative = own(native, id);
@@ -222,6 +234,13 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
   if (assembly.subagents.length) results.subagents = inspect('原生子代理', () => {
     const selected = new Set(assembly.subagents.map(({ id }) => id.toLowerCase()));
     const candidates = new Map();
+    const roleLocations = new Map();
+    const recordRole = (id, file, scope) => {
+      const key = id.toLowerCase();
+      if (nativeSources && selected.has(key)) {
+        roleLocations.set(key, [...(roleLocations.get(key) ?? []), { file, scope }]);
+      }
+    };
     const add = (id, file, definition, external) => {
       const key = id.toLowerCase();
       if (!selected.has(key)) return;
@@ -289,6 +308,7 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
             selected.has(definition.name.toLowerCase())) {
             const key = definition.name.toLowerCase();
             projectNames.set(key, [...(projectNames.get(key) ?? []), definition]);
+            recordRole(definition.name, file, 'project');
             addStamp(file);
           }
           continue;
@@ -303,8 +323,12 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
         }
         const definition = nativeToml(source, trust, addStamp);
         check(text(definition.name) && text(definition.description) && text(definition.developer_instructions), '存在不能核对的原生子代理定义');
+        recordRole(definition.name, file, external ? 'library' : 'user');
         if (!external) {
           const previous = discovered.get(definition.name);
+          if (previous && nativeSources && selected.has(definition.name.toLowerCase())) {
+            nativeSources.push({ kind: 'subagent', id: definition.name, sources: roleLocations.get(definition.name.toLowerCase()) });
+          }
           check(!previous, `重复角色 ${definition.name}，请保留一个原生入口：${previous}、${file}`);
           discovered.set(definition.name, file);
         }
@@ -319,10 +343,13 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
       check(present(file) && fs.lstatSync(file).isFile(), '子代理 config_file 不存在');
       const definition = nativeToml(file, trust, addStamp);
       check(text(definition.developer_instructions) && text(role.description ?? definition.description), '原生子代理定义不完整');
+      recordRole(id, file, overlayRole ? 'profile' : 'user');
       add(id, file, definition, false);
     }
     return assembly.subagents.map(({ id, mode }) => ({
       id, mode, ...inspect(`子代理 ${id}`, () => {
+        const sources = roleLocations.get(id.toLowerCase()) ?? [];
+        if (nativeSources && sources.length > 1) nativeSources.push({ kind: 'subagent', id, sources });
         check(!['default', 'worker', 'explorer'].includes(id.toLowerCase()), '该名称与原生内置角色冲突');
         const rows = candidates.get(id.toLowerCase()) ?? [];
         check(rows.length === 1 && rows[0].id === id, '子代理定义缺失或同名冲突');

@@ -137,7 +137,8 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
   const target = nativeAdapter && !entry && opts.engine === 'pi' ? managedPiDevice(device, ambient) : { device };
   const callerEnv = target.installRoot ? { ...ambient, PI_MANAGED_INSTALL_ROOT: target.installRoot } : ambient;
   const mcpIssues = [];
-  const planOptions = { ambient: nativeAmbient, skillFiles, nativeGuidance, ...(inspecting && { checkNativeMcp: (id, command) => {
+  const nativeSources = action === 'doctor' ? [] : undefined;
+  const planOptions = { ambient: nativeAmbient, skillFiles, nativeGuidance, nativeSources, ...(inspecting && { checkNativeMcp: (id, command) => {
     if (!hasExecutable(command, ambient, context.workspace)) mcpIssues.push(`MCP ${id}: command is unavailable.`);
   } }) };
   const plan = nativeAdapter ? prepareNativeSession(policy, device, context, target.installRoot ? callerEnv : nativeAmbient, nativeGuidance)
@@ -191,7 +192,8 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
       ...(nativeAdapter && { sessionTarget: target, callerEnv }) }];
   }
   if (action === 'doctor') {
-    const info = engineView(doctor(policy, device, context, { ...planOptions, ambient, plan, entry }), opts.engine, variableView);
+    const info = engineView(doctor(policy, device, context, { ...planOptions, ambient, plan, entry }), opts.engine,
+      { ...variableView, ...(nativeSources.length && { nativeSources }) });
     output(info, device);
     return info.issues.length ? 2 : undefined;
   }

@@ -138,6 +138,8 @@ disabled = ["example_gate"]
 
 ACM 装配计划按调用目录定位引用和同名资产，Linux Codex 适配支持标准 linked worktree。原生参数仍按原样传给 Codex，由 Codex 解析工作目录、配置层与目录信任。参见 [会话绑定](native-session-bindings.md)。插件、项目及其他独立发现的能力继续由引擎管理。原生入口参考 [Codex AGENTS.md](https://learn.chatgpt.com/docs/agent-configuration/agents-md)、[Codex 原生 Hook](https://learn.chatgpt.com/docs/hooks)、[Codex 配置参考](https://learn.chatgpt.com/docs/config-file/config-reference)。
 
+Codex 的 `acm doctor` 在同名选择遇到多个已核对来源时列出其作用域和文件。`--json` 中对应 `nativeSources`。同名来源可能是原生项目优先或可信库复用，启动问题仍以独立的 `issues` 为准。
+
 ## 第三方技能与隔离验证
 
 先审查上游来源、版本、许可、脚本与依赖。仅入库时不创建发现链接。已经审查并明确要在 Linux、macOS 或 Windows 设备安装使用时，先把原件放到查询返回的目录，再执行第二条命令。
