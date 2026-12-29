@@ -160,6 +160,12 @@ def test_codex(f):
     assert notebook['codexHookAccount'] == 'notebook' and notebook['managedHooks']['status'] == 'ready'
     assert set(turn(f.managed('codex-notebook', '--env', 'without'), 'DENY')) == {'barrier', 'policy'}
     assert Counter(f.read_trace()) == Counter(['startup', 'policy', 'barrier'])
+    f.policy.write_text('version=2\n')
+    f.device.write_text(f.device_source + '[managedHookAccounts.codex.notebook]\n'
+                        f'home={json.dumps(str(f.notebook))}\nids=["session-policy"]\n')
+    assert 'managedHooks' not in f.preview('codex', '--env', 'notebook')
+    assert f.preview('codex-notebook', '--env', 'notebook')['managedHooks']['status'] == 'ready'
+    assert set(turn(f.managed('codex-notebook', '--env', 'notebook'), 'DENY')) == {'barrier', 'policy'}
     f.policy.write_text('version=2\n[hooks.managed]\nclaude=["session-policy"]\npi=["session-policy"]\n')
     f.device.write_text(f.device_source)
     print('Codex HOME scope: the Notebook env did not select Hooks for the default HOME, and the Notebook wrapper selected independently')
@@ -202,6 +208,19 @@ def test_claude(f):
         result.returncode, result.stdout, result.stderr, f.read_trace())
     conflict = f.preview('claude', '--', '--settings', '{}', expected=2)
     assert conflict['managedHooks']['status'] == 'blocked'
+    f.policy.write_text('version=2\n')
+    f.device.write_text(f.device_source + '[managedHookAccounts.claude.local]\n'
+                        f'home={json.dumps(str(f.claude_home))}\nids=["session-policy"]\n'
+                        f'[hookApprovals]\nclaude="{digest(manifest)}"\n')
+    assert f.preview('claude')['claudeHookAccount'] == 'local'
+    assert f.preview('claude', '--env', 'notebook')['managedHooks']['status'] == 'ready'
+    f.clear_trace()
+    f.run([*f.managed('claude', '--env', 'notebook'), *cli, '--', 'DENY'], expected=None)
+    assert Counter(f.read_trace()) == Counter(['startup', 'barrier', 'policy'])
+    other = {**f.env, 'CLAUDE_CONFIG_DIR': str(f.home / 'different-claude-account')}
+    raw = f.run([*f.acm, 'preview', '--engine', 'claude', '--json', *f.flags], env=other).stdout
+    assert 'managedHooks' not in json.loads(raw)
+    f.policy.write_text('version=2\n[hooks.managed]\npi=["session-policy"]\n')
     print('Claude: device approval, additive native settings, positive/negative events, one execution, and baseline preservation')
 
 

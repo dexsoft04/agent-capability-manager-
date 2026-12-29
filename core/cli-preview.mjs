@@ -156,7 +156,7 @@ export function printPreview(report, { flags, layers, assembly, device, descript
       ['Instructions', guidanceField('instructions', assembly, native, report, layers)],
       ['Skills', `${skillModeCounts.replaceAll(' · ', ', ')} (${skillOriginCounts.replaceAll(' · ', ', ')})`],
       ['MCP', String(mcpNames.length)],
-      ['Hooks', `${hookCount} selected, ${required ? 'native required' : 'native not required by ACM'}, ${hookRegistration}${report.codexHookAccount ? `, Codex account ${report.codexHookAccount}` : ''}`],
+      ['Hooks', `${hookCount} selected, ${required ? 'native required' : 'native not required by ACM'}, ${hookRegistration}${report.codexHookAccount ? `, Codex account ${report.codexHookAccount}` : ''}${report.claudeHookAccount ? `, Claude account ${report.claudeHookAccount}` : ''}`],
       ['Context', `${typeof estimate.contextBytes === 'number' ? '~' : ''}${byteLabel(estimate.contextBytes)} (Skill index ${byteLabel(estimate.skillIndexBytes)}, instructions ${byteLabel(estimate.instructionBytes)}, MCP schema ${byteLabel(estimate.mcpSchemaBytes)})`],
       ['Issues', issues.length ? String(issues.length) : 'none'],
     ];

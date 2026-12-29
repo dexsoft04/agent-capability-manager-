@@ -5,7 +5,9 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { hasAssemblyRequests, mergeAssemblyLayers, validateAssemblyLayer } from '../core/assembly.mjs';
 import { launchNativeSession } from '../core/session-assembly.mjs';
-import { selectManagedHooks } from '../core/managed-hooks.mjs';
+import { createHash } from 'node:crypto';
+import { prepareManagedHooks, selectManagedHooks } from '../core/managed-hooks.mjs';
+import { assemblyAssets } from '../core/plan.mjs';
 
 test('managed Hook selection is scoped by engine and replaced by an explicit environment', () => {
   const common = { version: 2, hooks: { managed: { codex: ['audit', 'guard'] } } };
@@ -32,6 +34,59 @@ test('the Codex account HOME selects Hooks independently of named envs', t => {
     { ids: ['tool-policy'], account: 'notebook' });
   assert.throws(() => validateAssemblyLayer({ hooks: common.hooks }, 'named'), /codex_accounts/);
   assert.throws(() => mergeAssemblyLayers([[null, common], ['notebook', { hooks: { managed: { codex: ['tool-policy'] } } }]]), /never both/);
+});
+
+test('private device accounts select only the effective engine home', t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'acm-local-hook-accounts-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const notebook = path.join(home, 'notebook'), claude = path.join(home, '.claude');
+  fs.mkdirSync(notebook);
+  fs.mkdirSync(claude);
+  const device = { managedHookAccounts: {
+    codex: { notebook: { home: notebook, ids: ['notebook-policy'] } },
+    claude: { local: { home: claude, ids: ['claude-policy'] } },
+  } };
+  assert.deepEqual(selectManagedHooks({}, 'codex', device, { HOME: home }).ids, []);
+  assert.deepEqual(selectManagedHooks({}, 'codex', device, { HOME: home, CODEX_HOME: notebook }).ids, ['notebook-policy']);
+  assert.deepEqual(selectManagedHooks({}, 'claude', device, { HOME: home }).ids, ['claude-policy']);
+  assert.deepEqual(selectManagedHooks({}, 'claude', device, { HOME: home, CLAUDE_CONFIG_DIR: notebook }).ids, []);
+  assert.equal(selectManagedHooks({}, 'pi', device, { HOME: home }).ids, undefined);
+  assert.throws(() => selectManagedHooks({ managed: { claude: ['other'] } }, 'claude', device, { HOME: home }), /either device accounts/);
+});
+
+test('relocated Hooks reject original native duplicates and recheck the runtime link', { skip: process.platform !== 'linux' }, t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'acm-hook-relocation-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (const folder of ['managed', '.claude', 'source', 'runtime', 'work']) fs.mkdirSync(path.join(root, folder), { mode: 0o700 });
+  const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+  const source = path.join(root, 'source/check.py');
+  const entry = path.join(root, 'runtime/check.py');
+  fs.writeFileSync(source, 'pass\n', { mode: 0o600 });
+  fs.symlinkSync('../source/check.py', entry);
+  const original = { type: 'command', command: 'python3 /old/check.py' };
+  const command = { type: 'command', command: '/usr/bin/python3', args: [entry] };
+  const manifest = Buffer.from(JSON.stringify({
+    version: 1, files: { 'source/check.py': digest('pass\n') },
+    assetLinks: { 'runtime/check.py': 'source/check.py' }, absentFiles: ['source/optional.toml'],
+    groups: { PreToolUse: [{ id: 'guard', matcher: 'Bash', hooks: [command], replaces: [{ command: original.command }] }] },
+  }));
+  fs.writeFileSync(path.join(root, 'managed/claude.json'), manifest, { mode: 0o600 });
+  const config = path.join(root, '.claude/settings.json');
+  const device = { platform: 'linux', roots: { 'managed-hooks': root }, hookApprovals: { claude: digest(manifest) } };
+  const preflight = () => prepareManagedHooks(['guard'], { context: { engine: 'claude', workspace: path.join(root, 'work') },
+    ambient: { HOME: root }, device, assets: assemblyAssets(device), version: () => '2.1.358' });
+  fs.writeFileSync(config, JSON.stringify({ hooks: { PreToolUse: [{ hooks: [original] }] } }));
+  assert.match(preflight().error, /original managed PreToolUse command/);
+  fs.writeFileSync(config, '{}');
+  const ready = preflight();
+  assert.equal(ready.view.status, 'ready');
+  assert.deepEqual(ready.settings.PreToolUse, [{ matcher: 'Bash', hooks: [command] }]);
+  fs.writeFileSync(path.join(root, 'source/optional.toml'), '');
+  assert.throws(() => ready.verify(), /Unexpected managed Hook asset/);
+  fs.unlinkSync(path.join(root, 'source/optional.toml'));
+  fs.unlinkSync(entry);
+  fs.symlinkSync('../source', entry);
+  assert.throws(() => ready.verify(), /asset link changed/);
 });
 
 test('native temporary settings failure blocks the managed launch and preserves advisory fallback', async t => {

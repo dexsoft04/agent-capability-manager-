@@ -14,21 +14,26 @@ const check = (condition, reason) => requireThat(condition, reason, 'MANAGED_HOO
 const text = (value, limit) => typeof value === 'string' && value.trim() && value.length <= limit && !value.includes('\0');
 
 export function selectManagedHooks(hooks, engine, device, ambient) {
-  const scopes = engine === 'codex' && hooks.codex_accounts;
-  if (!scopes) return { ids: hooks.managed?.[engine] };
-  const root = ambient.CODEX_HOME || (ambient.HOME && path.join(ambient.HOME, '.codex'));
-  check(root && path.isAbsolute(root), 'Cannot verify the effective Codex account HOME.');
-  const entries = Object.entries(scopes).map(([name, ids]) => {
-    const home = device.hookCodexHomes?.[name];
+  const localScopes = device.managedHookAccounts?.[engine];
+  const sharedScopes = engine === 'codex' && hooks.codex_accounts;
+  if (!localScopes && !sharedScopes) return { ids: hooks.managed?.[engine] };
+  check(!localScopes || !sharedScopes && !hooks.managed?.[engine]?.length,
+    'Choose managed Hooks for this engine in either device accounts or env configuration.');
+  const [key, folder] = engine === 'codex' ? ['CODEX_HOME', '.codex'] : ['CLAUDE_CONFIG_DIR', '.claude'];
+  const root = ambient[key] || (ambient.HOME && path.join(ambient.HOME, folder));
+  check(root && path.isAbsolute(root), 'Cannot verify the effective managed Hook account home.');
+  const scopes = localScopes ?? Object.fromEntries(Object.entries(sharedScopes)
+    .map(([name, ids]) => [name, { home: device.hookCodexHomes?.[name], ids }]));
+  const entries = Object.entries(scopes).map(([name, { home, ids }]) => {
     check(home && path.resolve(home) === home && fs.statSync(home, { throwIfNoEntry: false })?.isDirectory() && fs.realpathSync(home) === home,
-      `Codex Hook account ${name} needs a canonical device HOME binding.`);
+      `Managed Hook account ${name} needs a canonical device home binding.`);
     return { name, home, ids };
   });
-  check(new Set(entries.map(entry => entry.home)).size === entries.length, 'Codex Hook account HOME bindings overlap.');
+  check(new Set(entries.map(entry => entry.home)).size === entries.length, 'Managed Hook account home bindings overlap.');
   const canonical = fs.existsSync(root) ? fs.realpathSync(root) : root;
   const match = entries.find(entry => entry.home === canonical);
-  check(!match || root === canonical, 'Managed Codex Hooks need the canonical account HOME.');
-  return { ids: match?.ids ?? [], account: match?.name ?? 'unbound' };
+  check(!match || root === canonical, 'Managed Hooks need the canonical account home.');
+  return { ids: match?.ids ?? [], account: match?.name ?? (sharedScopes ? 'unbound' : undefined) };
 }
 const localFile = (file, absent = false) => {
   const stat = fs.lstatSync(file, { throwIfNoEntry: false });
@@ -120,6 +125,35 @@ function packageFiles(manifest, ids, base, root, assets) {
     check(sha256(assets.readAsset(base, name)) === digest, `Managed Hook asset changed: ${name}.`);
     files.set(name, file);
   }
+  if (manifest.assetLinks !== undefined) {
+    check(table(manifest.assetLinks) && Object.keys(manifest.assetLinks).length <= 64, 'Invalid managed Hook asset links.');
+    for (const [relative, destination] of Object.entries(manifest.assetLinks)) {
+      check(isRelative(relative) && isRelative(destination), 'Invalid managed Hook asset link.');
+      const link = path.join(base, relative);
+      const target = path.join(base, destination);
+      assets.trustDirectory(path.dirname(link));
+      if (!files.has(destination)) {
+        check([...files.keys()].some(name => name.startsWith(destination + '/')), 'A managed Hook directory link has no reviewed files.');
+        assets.trustDirectory(target);
+      }
+      check(fs.lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink() && fs.realpathSync(link) === target,
+        `Managed Hook asset link changed: ${relative}.`);
+    }
+  }
+  for (const [field, required] of [['executables', true], ['absentFiles', false]]) {
+    if (!own(manifest, field)) continue;
+    check(Array.isArray(manifest[field]) && manifest[field].length <= 64 && manifest[field].every(isRelative),
+      `Invalid managed Hook ${field}.`);
+    for (const relative of manifest[field]) {
+      if (required) {
+        check(files.has(relative) && (fs.statSync(files.get(relative)).mode & 0o100), `Managed Hook executable mode changed: ${relative}.`);
+      } else {
+        const file = path.join(base, relative);
+        assets.trustDirectory(path.dirname(file));
+        check(!fs.lstatSync(file, { throwIfNoEntry: false }), `Unexpected managed Hook asset: ${relative}.`);
+      }
+    }
+  }
   if (manifest.nativeFiles !== undefined) {
     check(table(manifest.nativeFiles), 'Invalid managed Hook native path bindings.');
     for (const [native, binding] of Object.entries(manifest.nativeFiles)) {
@@ -146,21 +180,29 @@ function commandGroups(manifest, engine, ids) {
   const language = engine === 'codex' ? codexHookEvents : claudeEvents;
   const selected = new Map(ids.map(id => [id, []]));
   const hooks = {};
+  const retired = new Map();
   const identities = new Set();
   check(table(manifest.groups), 'Managed Hook matcher groups are missing.');
   for (const [event, groups] of Object.entries(manifest.groups)) {
     check(language.has(event) && Array.isArray(groups) && groups.length <= 64, `Unsupported managed Hook event: ${event}.`);
     const projected = [];
     for (const [slot, row] of groups.entries()) {
-      check(fields(row, ['id', 'matcher', 'hooks']) && isId(row.id) && Array.isArray(row.hooks) && row.hooks.length > 0 && row.hooks.length <= 16 &&
+      check(fields(row, ['id', 'matcher', 'hooks', 'replaces']) && isId(row.id) && Array.isArray(row.hooks) && row.hooks.length > 0 && row.hooks.length <= 16 &&
         (!own(row, 'matcher') || typeof row.matcher === 'string' && row.matcher.length <= 512 && !/[\x00-\x1f\x7f]/.test(row.matcher)),
       `Invalid matcher group for ${event}.`);
-      const { id, ...group } = row;
+      const { id, replaces, ...group } = row;
       check(engine !== 'codex' || group.matcher === undefined || codexHookMatcherEvents.has(event),
         `Codex does not apply a matcher on ${event}.`);
       if (!selected.has(id)) {
         if (engine === 'codex') projected.push({ hooks: [] });
         continue;
+      }
+      if (replaces !== undefined) {
+        check(Array.isArray(replaces) && replaces.length === group.hooks.length && replaces.every(previous =>
+          fields(previous, ['command', 'args']) && text(previous.command, 24 * 1024) &&
+          (!own(previous, 'args') || engine === 'claude' && Array.isArray(previous.args) &&
+            previous.args.every(arg => typeof arg === 'string' && !arg.includes('\0')))), `Invalid original command for ${event}.`);
+        retired.set(event, [...(retired.get(event) ?? []), ...replaces]);
       }
       for (const handler of group.hooks) {
         check(table(handler) && handler.type === 'command' && text(handler.command, 24 * 1024), `Invalid command handler for ${event}.`);
@@ -185,14 +227,16 @@ function commandGroups(manifest, engine, ids) {
     if (projected.some(group => group.hooks.length)) hooks[event] = projected;
   }
   for (const [id, slots] of selected) check(slots.length, `Managed Hook ${id} has no matcher group.`);
-  return { hooks, rows: [...selected].map(([id, slots]) => ({ id, slots })) };
+  return { hooks, retired, rows: [...selected].map(([id, slots]) => ({ id, slots })) };
 }
 
-function rejectOverlappingCommands(selected, configurations) {
-  for (const [event, groups] of Object.entries(selected)) {
+function rejectOverlappingCommands({ hooks, retired }, configurations) {
+  for (const [event, groups] of Object.entries(hooks)) {
     const existing = configurations.flatMap(config => config.hooks?.[event] ?? []);
     const signature = row => JSON.stringify([row.command, row.args ?? []]);
     const commands = new Set(existing.flatMap(group => (group.hooks ?? []).filter(row => row.type === 'command').map(signature)));
+    check(!(retired.get(event) ?? []).some(row => commands.has(signature(row))),
+      `The original managed ${event} command still has a native registration.`);
     check(!groups.some(group => group.hooks.some(row => commands.has(signature(row)))),
       `A managed ${event} command still has a native registration.`);
   }
@@ -218,22 +262,29 @@ function pluginHooks(directory, engine) {
 
 function enabledCodexPluginHooks(root, configurations) {
   const plugins = Object.assign({}, ...configurations.map(config => config.plugins));
-  return Object.entries(plugins).filter(([, settings]) => settings?.enabled === true).flatMap(([id]) => {
+  return Object.entries(plugins).filter(([, settings]) => settings?.enabled !== false).flatMap(([id]) => {
     const [, name, marketplace] = /^([^@]+)@([^@]+)$/.exec(id) ?? [];
     check(isRelative(name) && !name.includes('/') && isRelative(marketplace) && !marketplace.includes('/'),
       'An enabled Codex plugin has an unrecognized cache identity.');
     const cache = path.join(root, 'plugins/cache', marketplace, name);
-    const stat = fs.lstatSync(cache, { throwIfNoEntry: false });
-    check(stat?.isDirectory() && fs.realpathSync(cache) === cache, 'An enabled Codex plugin cache cannot be verified.');
-    const installs = fs.readdirSync(cache, { withFileTypes: true }).filter(entry => entry.isDirectory() && !entry.name.startsWith('.'));
+    // Codex 0.180 only loads Hook sources from active installations in this cache.
+    // A configured plugin with no materialized installation contributes no sources.
+    for (const dir of [path.join(root, 'plugins'), path.join(root, 'plugins/cache'), path.dirname(cache), cache]) {
+      const entry = fs.lstatSync(dir, { throwIfNoEntry: false });
+      if (!entry) return [];
+      check(entry.isDirectory() && fs.realpathSync(dir) === dir, 'An enabled Codex plugin cache cannot be verified.');
+    }
+    const installs = fs.readdirSync(cache, { withFileTypes: true }).filter(entry => !entry.name.startsWith('.') && (entry.isDirectory() || entry.isSymbolicLink()));
+    if (!installs.length) return [];
     check(installs.length === 1, 'The active Codex plugin cache version cannot be verified.');
     const install = path.join(cache, installs[0].name);
+    check(installs[0].isDirectory() && fs.realpathSync(install) === install, 'An installed Codex plugin cache is redirected.');
     check(localFile(path.join(install, '.codex-plugin/plugin.json'), true), 'An enabled Codex plugin has no verifiable manifest.');
     return pluginHooks(install, 'codex');
   });
 }
 
-function codexProjection(hooks, root, dirs, profile) {
+function codexProjection(command, root, dirs, profile) {
   const user = nativeConfig(path.join(root, 'config.toml'));
   const named = profile ? nativeConfig(path.join(root, `${profile}.config.toml`)) : {};
   if (profile) check(localFile(path.join(root, `${profile}.config.toml`), true), 'The effective Codex profile is missing.');
@@ -246,7 +297,8 @@ function codexProjection(hooks, root, dirs, profile) {
   const requirements = nativeConfig('/etc/codex/requirements.toml');
   check(requirements.allow_managed_hooks_only !== true && requirements.features?.hooks !== false,
     'Codex requirements disable user Hooks.');
-  rejectOverlappingCommands(hooks, [...configurations, requirements, ...enabledCodexPluginHooks(root, configurations)]);
+  rejectOverlappingCommands(command, [...configurations, requirements, ...enabledCodexPluginHooks(root, configurations)]);
+  const { hooks } = command;
   const args = Object.entries(hooks).flatMap(([event, groups]) => {
     const override = `hooks.${event}=${tomlLiteral(groups)}`;
     check(Buffer.byteLength(override) < 32 * 1024, `Managed ${event} Hook exceeds the native argument budget.`);
@@ -262,7 +314,7 @@ function codexProjection(hooks, root, dirs, profile) {
   return { args };
 }
 
-function claudeProjection(hooks, root, dirs, ambient) {
+function claudeProjection(command, root, dirs, ambient) {
   const managedDir = '/etc/claude-code/managed-settings.d';
   const dropIns = fs.lstatSync(managedDir, { throwIfNoEntry: false });
   check(!dropIns || dropIns.isDirectory() && fs.realpathSync(managedDir) === managedDir, 'Claude managed settings are redirected.');
@@ -289,8 +341,8 @@ function claudeProjection(hooks, root, dirs, ambient) {
     check(path.isAbsolute(directory) && fs.realpathSync(directory) === directory, 'A Claude plugin directory cannot be verified.');
     return pluginHooks(directory, 'claude');
   });
-  rejectOverlappingCommands(hooks, [...configurations, ...pluginConfigurations]);
-  return { settings: hooks };
+  rejectOverlappingCommands(command, [...configurations, ...pluginConfigurations]);
+  return { settings: command.hooks };
 }
 
 function piProjection(manifest, ids, files, root, dirs, argv, workspace, home) {
@@ -357,7 +409,7 @@ export function prepareManagedHooks(ids, { context, device, ambient, argv = [], 
     const bytes = assets.readAsset(base, name);
     view.manifestSha256 = sha256(bytes);
     const manifest = parseConfigJson(bytes.toString('utf8'), 'managed Hook manifest');
-    check(fields(manifest, ['version', 'files', 'nativeFiles', engine === 'pi' ? 'extensions' : 'groups']) && manifest.version === 1,
+    check(fields(manifest, ['version', 'files', 'nativeFiles', 'assetLinks', 'executables', 'absentFiles', engine === 'pi' ? 'extensions' : 'groups']) && manifest.version === 1,
       'Invalid managed Hook manifest version or fields.');
     const roots = { codex: ambient.CODEX_HOME || path.join(ambient.HOME, '.codex'),
       claude: ambient.CLAUDE_CONFIG_DIR || path.join(ambient.HOME, '.claude'), pi: ambient.PI_CODING_AGENT_DIR || path.join(ambient.HOME, '.pi/agent') };
@@ -371,8 +423,8 @@ export function prepareManagedHooks(ids, { context, device, ambient, argv = [], 
     const projection = () => {
       const files = packageFiles(manifest, ids, assetsRoot, root, assets);
       const dirs = nativeDirs(workspace);
-      if (engine === 'codex') return codexProjection(command.hooks, root, dirs, options.profile ?? context.entryProfile);
-      if (engine === 'claude') return claudeProjection(command.hooks, root, dirs, ambient);
+      if (engine === 'codex') return codexProjection(command, root, dirs, options.profile ?? context.entryProfile);
+      if (engine === 'claude') return claudeProjection(command, root, dirs, ambient);
       return piProjection(manifest, ids, files, root, dirs, options.extensions, workspace, ambient.HOME);
     };
     const native = projection();

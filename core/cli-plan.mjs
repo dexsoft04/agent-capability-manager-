@@ -81,9 +81,9 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
   const directEngine = opts.engine && opts.engine !== 'dsh' &&
     !hasAssemblyRequests(assembly, opts.engine) && !explicitPlan && (nativeLaunch || action === 'preview');
   const readDevice = () => hasDevice ? readLaunchDevice(devicePath) : undefined;
-  const declaredDevice = directEngine && (commonPresent || profile !== undefined) ? readDevice() : undefined;
+  const declaredDevice = directEngine && (commonPresent || profile !== undefined || ['codex', 'claude'].includes(opts.engine)) ? readDevice() : undefined;
   const configured = declaredDevice?.engines?.[opts.engine]?.executable;
-  const direct = !opts.engine && nativeLaunch || directEngine &&
+  const direct = !opts.engine && nativeLaunch || directEngine && !declaredDevice?.managedHookAccounts?.[opts.engine] &&
     (entry || !configured || sessionEngine && process.platform !== 'linux');
   const dshPreview = opts.engine === 'dsh' && previewArgv !== undefined && !opts.simulate;
   if (direct || dshPreview) {
@@ -127,9 +127,10 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
   }
   const localDevice = deviceInput ?? declaredDevice ?? readDevice();
   const device = validateDevice(localDevice ?? { version: 1, platform: process.platform }, policy);
-  const scopedCodex = opts.engine === 'codex' && assembly.hooks.codex_accounts;
-  if (scopedCodex) requireThat(!(entryName && !entry) && !variables.some(([name, value]) => typeof value !== 'string' &&
-    ['HOME', 'PATH', 'CODEX_HOME'].includes(name)), 'Cannot verify the effective Codex account HOME.', 'MANAGED_HOOKS');
+  const scopedHooks = device.managedHookAccounts?.[opts.engine] || opts.engine === 'codex' && assembly.hooks.codex_accounts;
+  if (scopedHooks) requireThat(!(entryName && !entry) && !variables.some(([name, value]) => typeof value !== 'string' &&
+    ['HOME', 'PATH', opts.engine === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR'].includes(name)),
+  'Cannot verify the effective managed Hook account home.', 'MANAGED_HOOKS');
   const hookSelection = selectManagedHooks(assembly.hooks, opts.engine, device, nativeAmbient);
   const launchEnvironment = env => applyLaunchKeys(dotenv.length
     ? overlayLaunchVariables(Object.fromEntries(dotenv), Object.entries(env)) : env, variables, helper);
@@ -151,7 +152,7 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
       return probeVersion(entry ? {} : target.device, opts.engine, { ambient: nativeAmbient }).version;
     },
   });
-  if (hookSelection.account) plan.view.codexHookAccount = hookSelection.account;
+  if (hookSelection.account) plan.view[`${opts.engine}HookAccount`] = hookSelection.account;
   if (managed) {
     if (!managed.error && plan.native?.args.some(token => token.startsWith('hooks.'))) {
       managed.error = 'Legacy and managed Codex Hook projection both claim native session arguments.';

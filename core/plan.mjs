@@ -246,7 +246,7 @@ export function assemblyAssets(device) {
     requireTrustedPath(true, [dir]);
     return dir;
   };
-  return { trust, readReference, locateSkill, sourceRoot, readAsset };
+  return { trust, trustDirectory: dir => requireTrustedPath(true, [dir]), readReference, locateSkill, sourceRoot, readAsset };
 }
 
 export function prepare(policy, device, context, { ambient, home, inspectNativeSources = true, checkNativeMcp, skillFiles } = {}) {

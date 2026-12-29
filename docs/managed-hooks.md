@@ -15,11 +15,15 @@ pi = ["session-policy"]
 
 若同一台设备上的 Codex 账号需要独立启用 Hook，可在公共配置使用 `[hooks.codex_accounts]`，例如 `default = []` 与 `notebook = ["tool-policy"]`。设备的 `[hookCodexHomes]` 将每个账号名绑定到各自的绝对实体目录。ACM 按传给引擎的 `CODEX_HOME` 选择，识别的账号 wrapper 优先，无 `CODEX_HOME` 时使用 `$HOME/.codex`。命名 env 与账号选择独立，无绑定账号不会获得任何受管 Codex Hook。启用账号配置时，各 env 中省略 `hooks.managed.codex` 或将其清空。用 `acm preview --entry codex-notebook --hooks` 与 `acm preview --engine codex --hooks` 核对 `Codex account`。
 
+仅在本机启用时，在设备 TOML 的 `[managedHookAccounts.codex.notebook]` 或 `[managedHookAccounts.claude.local]` 中填写账号的绝对实体 `home` 和 `ids`。Claude 以实际 `CLAUDE_CONFIG_DIR` 或 `$HOME/.claude` 匹配。普通 ACM、业务 env 和识别的账号 wrapper 都按实际账号选择，同一引擎只用一种选择方式。公共配置、原生裸启和无绑定的独立账号不需要改动。
+
 ## 来源与识别
 
 设备上的 `[roots].managed-hooks` 指向存放 `managed/codex.json`、`managed/claude.json`、`managed/pi.json` 的实体目录。省略时沿用 `[roots].hooks`。`[roots].hook-assets` 可指向独立的配套文件根。省略时使用清单根。清单和配套文件按 ACM 已有的本机资产来源规则检查。设备字段及批准均由操作者管理，受管 Hook 选择依赖设备来源，不能用可移植 ZIP 代替。
 
 Codex 与 Claude 原生命令清单使用 `version`、`files`、`groups`，可增加 `nativeFiles`。`files` 逐项声明配套文件的相对路径和 SHA-256。`nativeFiles` 记录运行时引擎目录内的文件名及它应指向的同一份已核对资产。使用 `{"file":"...","ids":["..."]}` 可把这一关系限定到需要此文件的 Hook ID。部署原有脚本时应列齐导入、调用或配置依赖。选择与审批以清单声明范围为准，ACM 不推导任意 Shell 的间接依赖。
+
+会话载荷可使用可信资产根内的私有入口，`assetLinks` 将相对别名绑定到已固定的文件或包含已固定文件的目录。可用 `executables` 核对必要的可执行位，用 `absentFiles` 确认会改变行为的可选配置仍未部署。迁移改了命令路径时，在相同事件分组用 `replaces` 列出旧的 `command` 和（如有）`args`。发现旧登记时 ACM 仍阻止受管启动。管理者应在移除旧登记前检查实际交给原生引擎的路径、完整依赖和原生审批效果。更新时制作新的可信快照，重新核对设备摘要或 Codex 的实际命令与槽位。
 
 ```json
 {
