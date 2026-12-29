@@ -7,11 +7,12 @@ import { checkPiSkillAddition } from './native-verify.mjs';
 import { assemblyAssets, hash, normalizedInstruction } from './plan.mjs';
 import { assemblySize, libraryOrigin, skillIndexBytes } from './assembly-size.mjs';
 import { sameSkillPackage } from './skill-identity.mjs';
+import { inspectPiSessionRoles } from './pi-session-roles.mjs';
 
 const invocationField = /^(?:disable-model-invocation|"disable-model-invocation"|'disable-model-invocation')[ \t]*:.*$/m;
 
 const nativeEngines = {
-  pi: { versions: ['1.11.0'] },
+  pi: { versions: ['1.11.0', '1.12.0'] },
   claude: { versions: ['2.1.358', '2.1.357', '2.1.356'] },
 };
 
@@ -204,11 +205,15 @@ export function prepareNativeSession(policy, device, context, ambient = process.
     unsupported.mcp = bindings.mcp.filter(row => ['unverified', 'native-unverified'].includes(row.status))
       .map(({ status, reason, ...row }) => row);
   }
-  for (const kind of ['subagents', 'workflows']) {
-    if (assembly[kind].length) unsupported[kind] = assembly[kind];
-  }
+  const piRoles = engine === 'pi' && assembly.subagents.length ? inspectPiSessionRoles(assembly.subagents, assets) : undefined;
+  const unavailableRoles = piRoles ? piRoles.filter(row => row.status !== 'session-omitted') : assembly.subagents;
+  if (unavailableRoles.length) unsupported.subagents = unavailableRoles.map(({ id, mode }) => ({ id, mode }));
+  if (assembly.workflows.length) unsupported.workflows = assembly.workflows;
   if (bindings.hooks.some(row => row.status === 'unverified')) unsupported.hooks = assembly.hooks;
   const issues = [...bindings.problems];
+  for (const row of piRoles ?? []) {
+    if (row.reason) issues.push(`Pi subagent ${row.id}: ${row.reason}`);
+  }
   for (const row of skills) {
     if (row.status === 'unverified') issues.push(`Skill ${row.id}: ${row.reason}`);
   }
@@ -220,7 +225,7 @@ export function prepareNativeSession(policy, device, context, ambient = process.
     engine, ...(context.acmProfile && { env: context.acmProfile }), workspace, verifiedVersions,
     ...guidance, skills: skills.map(({ source, manualBody, filter, claudeOverride, indexBytes, ...row }) => row),
     ...(size && { assemblySize: size }),
-    mcp: bindings.mcp, hooks: bindings.hooks, nativeHooksRequired: assembly.hooks.require_native,
+    mcp: bindings.mcp, hooks: bindings.hooks, ...(piRoles && { subagents: piRoles }), nativeHooksRequired: assembly.hooks.require_native,
     ...(assembly.hooks.require_native && { nativeHookDiscovery: 'preserved' }),
     issues, unsupported,
   };
@@ -279,6 +284,9 @@ function stageSkill(directory, { id, source, manualBody }) {
 
 function assemblePi(stage, plan, servers, argv) {
   const args = [], skillPaths = [];
+  const separator = argv.indexOf('--');
+  const options = separator === -1 ? argv : argv.slice(0, separator);
+  if (options.includes('--no-mcp')) servers = [];
   for (const [index, entry] of (plan.managedHooks?.extensions ?? []).entries()) {
     const loader = path.join(stage, `hook-${index}.mjs`);
     const id = plan.managedHooks.view.rows[index].id;
@@ -296,7 +304,7 @@ export default async function (pi) {
     args.push('--extension', loader);
   }
   for (const row of plan.additions) {
-    if (argv.includes('--no-skills') || argv.includes('-ns')) continue;
+    if (options.includes('--no-skills') || options.includes('-ns')) continue;
     const file = row.manualBody === undefined ? row.source : stageSkill(stage, row);
     if (row.discoverAfterNative) skillPaths.push(file);
     else args.push('--skill', file);
