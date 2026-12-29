@@ -39,13 +39,15 @@ function fixture(t) {
   return { root, cwd, env, put, profile, device, invoke };
 }
 
-test('Pi reports unsupported role permissions without touching native agents or other selections', { skip: !supported }, t => {
+test('Pi stages read-only roles and reports the unsupported writer contract', { skip: !supported }, t => {
   const { cwd, put, profile, device, invoke } = fixture(t);
   const stub = put('fixture-pi.mjs', 'console.log(JSON.stringify(process.argv.slice(2)));');
   const source = put('library/custom-review.toml', 'name="custom_review"\ndescription="Specimen"\n' +
     'developer_instructions="PRIVATE_FIXTURE_INSTRUCTIONS"\nsandbox_mode="read-only"\n');
+  put('library/custom-writer.toml', 'name="custom_writer"\ndescription="Specimen"\n' +
+    'developer_instructions="Fixture work instructions."\nsandbox_mode="workspace-write"\n');
   const project = put('workspace/.pi/agents/custom-review.md', '---\nname: custom_review\ndescription: Project owner\n---\nProject instructions.\n');
-  profile('review', '[subagents]\nenabled=["custom_review","missing"]\n');
+  profile('review', '[subagents]\nenabled=["custom_review","custom_writer","missing"]\n');
   profile('off', '[subagents]\ndisabled=["custom_review"]\n');
   device({ subagents: 'library' }, `executable=${quote(process.execPath)}\nnodeEntry=${quote(stub)}`);
 
@@ -54,19 +56,31 @@ test('Pi reports unsupported role permissions without touching native agents or 
   assert.ok(!selected.stdout.includes('PRIVATE_FIXTURE_INSTRUCTIONS'));
   const view = JSON.parse(selected.stdout);
   assert.deepEqual(view.subagents.map(({ id, status, nativeDiscovery }) => [id, status, nativeDiscovery]), [
-    ['custom_review', 'projection-unavailable', 'preserved'], ['missing', 'unverified', 'preserved'],
+    ['custom_review', 'session-role-read-only', 'preserved'], ['custom_writer', 'projection-unavailable', 'preserved'],
+    ['missing', 'unverified', 'preserved'],
   ]);
   assert.equal(view.subagents[0].requestedSandbox, 'read-only');
-  assert.match(view.subagents[0].reason, /no read-only sandbox/);
-  assert.match(view.subagents[1].reason, /role file is missing/);
+  assert.deepEqual(view.subagents[0].invocation, { tool: 'acm_review', role: 'custom_review' });
+  assert.equal(view.subagents[0].enforcement, 'native-tool-allowlist');
+  assert.match(view.subagents[1].reason, /no workspace-write sandbox/);
+  assert.match(view.subagents[2].reason, /role file is missing/);
 
   const withoutRole = JSON.parse(invoke('preview', '--engine', 'pi', '--env', 'review,off', '--json').stdout);
   assert.equal(withoutRole.subagents[0].status, 'session-omitted');
-  assert.deepEqual(withoutRole.unsupported.subagents.map(({ id }) => id), ['missing']);
+  assert.deepEqual(withoutRole.unsupported.subagents.map(({ id }) => id), ['custom_writer', 'missing']);
   assert.equal(JSON.parse(invoke('preview', '--engine', 'pi', '--json').stdout).subagents, undefined);
   const unintercepted = invoke('--env', 'review', '--', 'pi', '--mode', 'rpc');
   assert.equal(unintercepted.status, 0, unintercepted.stderr);
-  assert.deepEqual(JSON.parse(unintercepted.stdout), ['--mode', 'rpc']);
+  const injected = JSON.parse(unintercepted.stdout);
+  assert.equal(injected[0], '--extension');
+  assert.equal(path.basename(injected[1]), 'pi-session-roles.mjs');
+  assert.deepEqual(injected.slice(2), ['--mode', 'rpc']);
+  assert.equal(fs.existsSync(injected[1]), false);
+  const optOut = invoke('--env', 'review', '--', 'pi', '--no-extensions', '--mode', 'rpc');
+  assert.deepEqual(JSON.parse(optOut.stdout), ['--no-extensions', '--mode', 'rpc']);
+  const optOutPreview = invoke('preview', '--engine', 'pi', '--env', 'review', '--json', '--', '--no-extensions');
+  assert.equal(optOutPreview.status, 0, optOutPreview.stderr);
+  assert.equal(JSON.parse(optOutPreview.stdout).subagents[0].status, 'native-option-preserved');
   assert.match(fs.readFileSync(project, 'utf8'), /Project instructions/);
   assert.match(fs.readFileSync(source, 'utf8'), /PRIVATE_FIXTURE_INSTRUCTIONS/);
   assert.equal(fs.existsSync(path.join(cwd, '.pi', 'agents', 'missing.md')), false);

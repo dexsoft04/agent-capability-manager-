@@ -7,7 +7,7 @@ import { checkPiSkillAddition } from './native-verify.mjs';
 import { assemblyAssets, hash, normalizedInstruction } from './plan.mjs';
 import { assemblySize, libraryOrigin, skillIndexBytes } from './assembly-size.mjs';
 import { sameSkillPackage } from './skill-identity.mjs';
-import { inspectPiSessionRoles } from './pi-session-roles.mjs';
+import { inspectPiSessionRoles, stagePiSessionRoles } from './pi-session-roles.mjs';
 import { claudeSessionPlugin, prepareClaudeAgents, stageClaudeAgents } from './claude-agents.mjs';
 import { claudeDiscovery, claudeHasOption, claudeMcpSources } from './claude-discovery.mjs';
 
@@ -213,9 +213,9 @@ export function prepareNativeSession(policy, device, context, ambient = process.
     unsupported.mcp = bindings.mcp.filter(row => ['unverified', 'native-unverified'].includes(row.status))
       .map(({ status, reason, ...row }) => row);
   }
-  const piRoles = engine === 'pi' && assembly.subagents.length ? inspectPiSessionRoles(assembly.subagents, assets) : undefined;
+  const piRoles = engine === 'pi' && assembly.subagents.length ? inspectPiSessionRoles(assembly.subagents, assets, argv) : undefined;
   const unmappedClaude = claudeAgents?.rows.filter(row => row.status === 'unverified');
-  const unavailableRoles = piRoles?.filter(row => row.status !== 'session-omitted') ?? unmappedClaude ?? assembly.subagents;
+  const unavailableRoles = piRoles?.filter(row => row.reason) ?? unmappedClaude ?? assembly.subagents;
   if (unavailableRoles.length) unsupported.subagents = unavailableRoles.map(({ id, mode }) => ({ id, mode }));
   if (assembly.workflows.length) unsupported.workflows = assembly.workflows;
   if (bindings.hooks.some(row => row.status === 'unverified')) unsupported.hooks = assembly.hooks;
@@ -234,14 +234,15 @@ export function prepareNativeSession(policy, device, context, ambient = process.
     ...guidance, skills: skills.map(({ source, manualBody, filter, claudeOverride, indexBytes, ...row }) => row),
     ...(size && { assemblySize: size }),
     ...(claudeAgents && { subagents: claudeAgents.rows }),
-    ...(piRoles && { subagents: piRoles }),
+    ...(piRoles && { subagents: piRoles.map(({ projection, ...row }) => row) }),
     mcp: bindings.mcp, hooks: bindings.hooks, nativeHooksRequired: assembly.hooks.require_native,
     ...(assembly.hooks.require_native && { nativeHookDiscovery: 'preserved' }),
     issues, unsupported,
   };
   return { view, additions: skills.filter(row => row.source), filters: skills.flatMap(row => row.filter ? [row.filter] : []),
     claudeOverrides: Object.fromEntries(skills.filter(row => row.claudeOverride).map(({ id, claudeOverride }) => [id, claudeOverride])),
-    documents, bindings, ...(claudeAgents && { claudeAgents: claudeAgents.definitions }) };
+    documents, bindings, ...(claudeAgents && { claudeAgents: claudeAgents.definitions }),
+    ...(piRoles && { piRoleProjections: piRoles.flatMap(row => row.projection ? [row.projection] : []) }) };
 }
 
 export function managedPiDevice(device, ambient) {
@@ -297,6 +298,9 @@ function assemblePi(stage, plan, servers, argv) {
   const separator = argv.indexOf('--');
   const options = separator === -1 ? argv : argv.slice(0, separator);
   if (options.includes('--no-mcp')) servers = [];
+  if (plan.piRoleProjections?.length) {
+    args.push('--extension', stagePiSessionRoles(stage, plan.piRoleProjections));
+  }
   for (const [index, entry] of (plan.managedHooks?.extensions ?? []).entries()) {
     const loader = path.join(stage, `hook-${index}.mjs`);
     const id = plan.managedHooks.view.rows[index].id;
@@ -418,7 +422,8 @@ export function probeNativeSession(target, engine, ambient) {
 export async function launchNativeSession(plan, engine, argv, ambient, launch) {
   const { servers } = plan.bindings;
   const staged = plan.additions.length || plan.filters.length || plan.bindings.manualSkills.length || Object.keys(plan.documents).length ||
-    Object.keys(plan.claudeOverrides ?? {}).length || servers.length || plan.managedHooks || Object.keys(plan.claudeAgents ?? {}).length;
+    Object.keys(plan.claudeOverrides ?? {}).length || servers.length || plan.managedHooks ||
+    Object.keys(plan.claudeAgents ?? {}).length || plan.piRoleProjections?.length;
   if (!staged) return launch(argv, ambient);
   let stage, invocation;
   const cleanup = () => {
