@@ -325,6 +325,7 @@ async function main() {
           stage = fs.mkdtempSync(path.join(releases, '.stage-'));
           fs.cpSync(path.join(bundle, 'program'), stage, { recursive: true, force: false, errorOnExist: true });
           checkRelease(stage, release);
+          if (!windows) for (const directory of ['bin', 'core']) fs.chmodSync(path.join(stage, directory), 0o700);
           fs.renameSync(stage, target);
           stage = undefined;
           writtenPaths.push(...programPaths(target, release.files));
