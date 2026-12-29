@@ -58,6 +58,18 @@ Windows 的 env 选择与其他平台一致。旧设备文件中的 `win32DailyE
 
 共享 TOML 声明 `version = 2`。用 `acm init` 生成公共模板，用 `acm init --env NAME` 生成命名模板。两层都可在文件顶部填写用于预览的 `description`。命名 TOML 继承公共层的版本，只写需要覆盖的能力。同类同 ID 由命名层覆盖，空列表不会清除公共项。同 ID 的重复声明按出现顺序由最后一项决定。配置中无效的名称格式会报告解析错误。公共层与名为 `default` 的文件需要分别选择。兄弟文件错误不会阻断按单个名称加载。必需 Hook 从公共层继承后不能取消。两层均未声明的能力可继续按原生机制发现。
 
+技能用途写在声明附近的 `[skills.descriptions]` 表中，键是 Skill ID，值是一行最多 160 个字符的短句。共享用途维护一份，后加载的 env 可按同一 ID 改写用途。仅覆盖调用方式时会沿用已继承的用途。空白、多行和其他无效说明会被忽略。
+
+```toml
+[skills]
+explicit = ["release-notes"]
+
+[skills.descriptions]
+release-notes = "从已核对的改动整理面向用户的发布说明。"
+```
+
+`acm preview` 默认列出所解析的全部 Skill、调用方式与用途，`acm desc NAME --skills` 采用相同的说明优先级。缺少配置用途时读取可核对的 `SKILL.md` 头部简介，仍无法取得则显示 `暂无用途说明`。用途仅进入人读列表，机器输出、会话装配与上下文体积仍沿用原有数据。
+
 | 意图 | 操作 |
 | --- | --- |
 | 查询或比较声明 | `acm preview`、`acm preview --env foo`。静态预览标记 `simulation: true`、`executionAllowed: false`。|

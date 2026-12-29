@@ -1,9 +1,10 @@
 import path from 'node:path';
 import { libraryOrigin, skillIndexBytes, skillOrigins } from './assembly-size.mjs';
+import { skillDescriptions, skillModes } from './assembly.mjs';
 import { assemblyAssets } from './plan.mjs';
+import { readSkillSummary, skillPurpose } from './skill-summary.mjs';
 
 const origins = [...skillOrigins, 'unknown'];
-const modes = ['visible', 'explicit', 'disabled'];
 const unavailable = '不可得';
 const byteLabel = value => Number.isFinite(value) ? `${value} B` : unavailable;
 const label = value => value.replace(/[\p{Cc}\u2028\u2029]+/gu, ' ').trim();
@@ -34,11 +35,29 @@ function staticMetadata(assembly, device) {
   return { skills, estimate };
 }
 
-function expand(rows, source) {
+function expand(rows, source, purpose) {
   return [...Map.groupBy(rows, source)].flatMap(([name, entries]) => [
     `  ${name}`,
-    ...entries.map(row => `    ${row.id} (${row.required ? 'required' : label(row.mode ?? 'selected')})`),
+    ...entries.map(row => `    ${row.id} (${row.required ? 'required' : label(row.mode ?? 'selected')})${purpose ? ` · ${purpose(row)}` : ''}`),
   ]);
+}
+
+function skillList(skills, layers, device, nativeRows, skillFiles) {
+  const configured = skillDescriptions(layers);
+  const verified = new Map(nativeRows.map(row => [row.id, row]));
+  const assets = device && assemblyAssets(device);
+  return expand(skills, row => libraryOrigin(row.origin), row => {
+    if (configured.has(row.id)) return configured.get(row.id);
+    const native = verified.get(row.id);
+    let file = skillFiles?.get(row.id);
+    if (!file && native?.status === 'native-skill-matched') file = native.nativePath;
+    if (!file && !['official', 'plugin'].includes(row.origin)) {
+      try { file = assets?.locateSkill(row.id, () => {})?.file; }
+      catch { /* An unverified asset has no display metadata. */ }
+    }
+    const description = file && readSkillSummary(file, row.id.split(':').at(-1))?.description;
+    return skillPurpose(description);
+  });
 }
 
 function bindingSource(kind, layers, row) {
@@ -49,7 +68,7 @@ function bindingSource(kind, layers, row) {
   return declaration ? (declaration[0] ?? 'common') : 'unknown';
 }
 
-export function printPreview(report, { flags, layers, assembly, device, description, action = 'preview', redact }) {
+export function printPreview(report, { flags, layers, assembly, device, description, action = 'preview', skillFiles, redact }) {
   const native = report.native?.selection;
   const metadata = !report.engine && !report.context?.engine && assembly && device ? staticMetadata(assembly, device) : undefined;
   const skills = report.assembly?.skills && native ? report.assembly.skills :
@@ -69,7 +88,7 @@ export function printPreview(report, { flags, layers, assembly, device, descript
     return (Array.isArray(rows) ? rows : [rows]).map(row => row?.file ?? row?.id).filter(Boolean)
       .map(file => path.basename(file)).join(', ') || 'none';
   };
-  const skillModeCounts = modes.map(mode => `${mode} ${skills.filter(row => row.mode === mode).length}`).join(' · ');
+  const skillModeCounts = skillModes.map(mode => `${mode} ${skills.filter(row => row.mode === mode).length}`).join(' · ');
   const skillOriginCounts = origins.map(origin =>
     `${origin} ${skills.filter(row => libraryOrigin(row.origin) === origin).length}`).join(' · ');
   const issues = [...new Set([...(report.issues ?? []), ...(report.native?.warnings ?? [])].filter(Boolean))];
@@ -97,7 +116,7 @@ export function printPreview(report, { flags, layers, assembly, device, descript
     lines.push(...shown.map(issue => `  ${label(issue)}`));
     if (shown.length < issues.length) lines.push(`  ${issues.length - shown.length} more. Run ${action} with --json.`);
   }
-  if (flags.skills) lines.push('Skill list', ...expand(skills, row => libraryOrigin(row.origin)));
+  if (flags.skills && skills.length) lines.push('Skill list', ...skillList(skills, layers, device, native?.skills ?? [], skillFiles));
   if (flags.mcp) lines.push('MCP list', ...expand(mcp, row => bindingSource('mcp', layers, row)));
   if (flags.hooks) lines.push('Hook list', ...expand([...hooks, ...registrations], row => bindingSource('hooks', layers, row)));
   console.log(lines.map(line => redact(line)).join('\n'));

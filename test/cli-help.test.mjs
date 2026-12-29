@@ -130,7 +130,7 @@ test('public help and read-only JSON modes work through the CLI with a zero-conf
   }
 });
 
-test('init templates, the current selection, and compact preview work together', t => {
+test('init templates, the current selection, and the default Skill list work together', t => {
   const home = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'acm-start-'));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const env = {
@@ -166,7 +166,7 @@ test('init templates, the current selection, and compact preview work together',
   assert.equal(named.path, path.join(named.profiles, 'demo.toml'));
   for (const file of [create.path, named.path]) {
     const original = fs.readFileSync(file, 'utf8');
-    for (const line of ['description', '[rules]', '[instructions]', '[skills]', '[hooks]', '[mcp]', '[subagents]', '[workflows]', '[launch.env]']) {
+    for (const line of ['description', '[rules]', '[instructions]', '[skills]', '[skills.descriptions]', '[hooks]', '[mcp]', '[subagents]', '[workflows]', '[launch.env]']) {
       assert.ok(original.includes('# ' + line));
     }
     const args = file === named.path ? ['--env', 'demo'] : [];
@@ -198,7 +198,10 @@ test('init templates, the current selection, and compact preview work together',
   assert.match(summary, /MCP 2 · docs_search, issue_tracker/);
   assert.match(summary, /Context 不可得/);
   assert.match(summary, /Issues\n  (?:无法读取 device TOML 文件|agent-key references require the Linux agent-key integration)/);
-  assert.doesNotMatch(summary, /repo-review|launch_review|ACM_DEMO_TOKEN/);
+  assert.doesNotMatch(summary, /launch_review|ACM_DEMO_TOKEN/);
+  assert.match(summary, /repo-review \(visible\) · Review repository changes for correctness and missing checks\./);
+  assert.match(summary, /release-check \(explicit\) · 暂无用途说明/);
+  assert.equal(ok('preview', '--skills'), summary);
   assert.ok(summary.trimEnd().split('\n').length <= 25);
   const expanded = ok('preview', '--skills', '--mcp', '--hooks');
   assert.match(expanded, /Skill list\n  unknown\n/);

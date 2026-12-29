@@ -8,6 +8,7 @@ import { codexDeviceBindings } from './codex-bindings.mjs';
 import { fileURLToPath } from 'node:url';
 import { defaultDevicePath, encodeToml, isLocalPath, loadPolicy, readUserConfig, requireThat, validateDevice } from './config.mjs';
 import { findSkills } from './native-discovery.mjs';
+import { skillModes } from './assembly.mjs';
 import { requireTrustedConfiguration } from './plan.mjs';
 import { installThirdPartySources, readThirdPartySources, skillSourcesFile } from './third-party-skills.mjs';
 
@@ -152,7 +153,7 @@ function verifyCandidate(root) {
   check(policy.version === 2, 'Expected assembly version 2');
   const referenced = new Set();
   for (const layer of [policy, ...Object.values(policy.acmProfiles ?? {})]) {
-    for (const ids of Object.values(layer.skills ?? {})) for (const id of ids) referenced.add(id);
+    for (const mode of skillModes) for (const id of layer.skills?.[mode] ?? []) referenced.add(id);
     for (const kind of ['rules', 'instructions']) {
       const name = layer[kind]?.file;
       if (name) check(stat(path.join(root, kind, name))?.isFile(), 'Missing rule or instruction reference');

@@ -22,7 +22,8 @@ function fixture(t) {
   };
   put('acm/config.toml', 'version=2\n[rules]\nfile="AGENTS.md"\n');
   put('rules/AGENTS.md', 'First edition.\n');
-  put('acm/profiles/demo.toml', '[instructions]\nfile="sample.md"\n[skills]\nvisible=["sample", "project-only"]\n');
+  put('acm/profiles/demo.toml', '[instructions]\nfile="sample.md"\n[skills]\nvisible=["sample", "project-only"]\n' +
+    '[skills.descriptions]\nsample="核对示例材料。"\n');
   put('instructions/sample.md', 'Sample.\n');
   put('skills/third-party/sample/SKILL.md', '---\nname: sample\ndescription: Demo.\n---\n');
   put('skills/references/gate.md', 'Example.\n');
@@ -80,6 +81,9 @@ test('one local directory installs on two devices without transferring authority
     for (const name of ['agentic-config', 'skills/active']) assert.equal(fs.existsSync(path.join(installed, name)), false);
     for (const name of ['.codex', '.agents/skills']) assert.equal(fs.existsSync(path.join(d.home, name)), false);
     assert.equal(d.run('preview', '--json', '--env', 'demo').assembly.instructions.file, 'sample.md');
+    const preview = d.invoke('preview', '--env', 'demo');
+    assert.equal(preview.status, 0, preview.stderr);
+    assert.match(preview.stdout, /sample \(visible\) · 核对示例材料。/);
     assert.equal(d.run('update', '--expect', sha256).status, 'unchanged');
     assert.doesNotMatch(fs.readFileSync(result.deviceFile, 'utf8'), /instructionApprovals|allowedWorkspaces|acmProfiles/);
   }

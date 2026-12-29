@@ -98,7 +98,7 @@ function implicitCodex(skill) {
 }
 export const explicitCodex = (skill) => implicitCodex(skill) === false;
 
-export function codexOriginSkills(root, rules = [], plugins = {}, list) {
+export function codexOriginSkills(root, rules = [], plugins = {}, list, skillFiles) {
   if (!root || !path.isAbsolute(root)) return [];
   if (!list) {
     const inventory = findSkills();
@@ -134,8 +134,10 @@ export function codexOriginSkills(root, rules = [], plugins = {}, list) {
     try {
       const mode = rules.some(row => row.path === skill.file && row.enabled === false) ? 'disabled' : explicitCodex(skill) ? 'explicit' : 'visible';
       const id = plugin ? `${plugin.name}:${skill.name}` : skill.name;
-      if (!rows.has(id)) rows.set(id, { id, mode, origin: plugin ? 'plugin' : 'official', status: 'native-skill-matched',
+      if (rows.has(id)) continue;
+      rows.set(id, { id, mode, origin: plugin ? 'plugin' : 'official', status: 'native-skill-matched',
         ...(mode === 'visible' && { indexBytes: skillIndexBytes(skill.file, skill.name) }) });
+      skillFiles?.set(id, skill.file);
     } catch { /* An opaque invocation policy cannot establish visibility. */ }
   }
   return [...rows.values()];

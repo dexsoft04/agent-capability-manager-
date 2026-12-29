@@ -1,21 +1,12 @@
-import fs from 'node:fs';
-import { skillSummary } from './skill-summary.mjs';
+import { readSkillSummary } from './skill-summary.mjs';
 
 export const skillOrigins = ['self', 'third-party', 'plugin', 'official'];
 export const libraryOrigin = value => value === 'personal' || value === 'self-developed' ? 'self' :
   skillOrigins.includes(value) ? value : 'unknown';
 
 export function skillIndexBytes(file, id) {
-  try {
-    const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
-    try {
-      if (!fs.fstatSync(fd).isFile()) return;
-      const buffer = Buffer.alloc(8192);
-      const text = buffer.subarray(0, fs.readSync(fd, buffer)).toString('utf8');
-      const description = skillSummary(text, id)?.description;
-      if (description) return Buffer.byteLength(`${id}\n${description}`);
-    } finally { fs.closeSync(fd); }
-  } catch { /* Metadata is an estimate and does not gate launch. */ }
+  const description = readSkillSummary(file, id)?.description;
+  if (description) return Buffer.byteLength(`${id}\n${description}`);
 }
 
 const installedModes = new Set(['native-skill-matched', 'native-candidate', 'session-addition', 'prompt-filtered',

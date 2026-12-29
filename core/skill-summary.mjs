@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+
 // The browser displays only the public name and description fields from a
 // bounded SKILL.md header. Complex YAML values are intentionally ignored.
 function field(front, key) {
@@ -31,4 +33,21 @@ export function skillSummary(text, id) {
     return metadata;
   }
   return { ...metadata, description };
+}
+
+export function readSkillSummary(file, id) {
+  try {
+    const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+    try {
+      if (!fs.fstatSync(fd).isFile()) return;
+      const buffer = Buffer.alloc(8192);
+      return skillSummary(buffer.subarray(0, fs.readSync(fd, buffer)).toString('utf8'), id);
+    } finally { fs.closeSync(fd); }
+  } catch { /* An unreadable header provides no display metadata. */ }
+}
+
+export function skillPurpose(description) {
+  if (!description) return '暂无用途说明';
+  const characters = [...description];
+  return characters.length <= 160 ? description : characters.slice(0, 159).join('') + '…';
 }

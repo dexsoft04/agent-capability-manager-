@@ -39,11 +39,13 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
   const layers = selectedEnvLayers(policy, names);
   const resolvedEnvs = layers.slice(1).map(([name]) => name);
   const assembly = mergeAssemblyLayers(layers, conflicts);
+  const skillFiles = action === 'preview' && !opts.json ? new Map() : undefined;
   const output = opts.json ? data => outputJson(data, io.redact) : (report, device) => {
     if (action === 'registry') return printRegistry(report, launchVariables, io.redact);
     if (!['preview', 'doctor', 'resolve'].includes(action)) return printOperation(action, report, io.redact);
     const description = names.length ? names.map(name => profileDescriptions?.[name]).filter(Boolean).join(' · ') : commonDescription;
-    printPreview(report, { flags: { skills, mcp, hooks }, layers, assembly, device, description, action, redact: io.redact });
+    printPreview(report, { flags: { skills: action === 'preview' || skills, mcp, hooks },
+      layers, assembly, device, description, action, skillFiles, redact: io.redact });
   };
   const variables = launchDeclarations(policy, names, dotenv, conflicts);
   const ambient = overlayLaunchVariables(overlayLaunchVariables(process.env, variables), dotenv);
@@ -126,7 +128,7 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
   const target = nativeAdapter && !entry && opts.engine === 'pi' ? managedPiDevice(device, ambient) : { device };
   const callerEnv = target.installRoot ? { ...ambient, PI_MANAGED_INSTALL_ROOT: target.installRoot } : ambient;
   const mcpIssues = [];
-  const planOptions = { ambient: nativeAmbient, ...(inspecting && { checkNativeMcp: (id, command) => {
+  const planOptions = { ambient: nativeAmbient, skillFiles, ...(inspecting && { checkNativeMcp: (id, command) => {
     if (!hasExecutable(command, ambient, context.workspace)) mcpIssues.push(`MCP ${id}: command is unavailable.`);
   } }) };
   const plan = nativeAdapter ? prepareNativeSession(policy, device, context, target.installRoot ? callerEnv : nativeAmbient)
@@ -143,7 +145,7 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
         view.issues.push(error.message);
       }
     }
-    output({ ...view, pollution: contamination(opts.engine, context.workspace, nativeAmbient), ...variableView });
+    output({ ...view, pollution: contamination(opts.engine, context.workspace, nativeAmbient), ...variableView }, device);
     return action === 'doctor' && view.issues.length ? 2 : undefined;
   }
   if (action === 'run') {
@@ -153,7 +155,7 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
   }
   if (action === 'doctor') {
     const info = engineView(doctor(policy, device, context, { ...planOptions, ambient, plan, entry }), opts.engine, variableView);
-    output(info);
+    output(info, device);
     return info.issues.length ? 2 : undefined;
   }
   const store = ['apply', 'diff'].includes(action) ? new SessionStore() : null;
@@ -161,7 +163,7 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
   if (action === 'diff') output(compare(opts.against ? store.verify(opts.against) : null, plan.view));
   else {
     const info = engineView(plan.view, opts.engine, variableView);
-    output(info);
+    output(info, device);
     return action !== 'preview' && info.issues.length ? 2 : undefined;
   }
 }
