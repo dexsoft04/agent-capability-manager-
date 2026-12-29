@@ -55,7 +55,7 @@ Windows 候选对 `codex`、`pi` 和 `claude` 裸名复用各引擎入口解析�
 
 ## Orca 结构化启动
 
-Orca 1.4.321 的 Codex Chat 启动 stdio `app-server`，用 RPC 选择线程 cwd 和审批。Pi Chat 传递 `--mode rpc`，可附带模型、指令、工具、Skill、扩展与恢复选项。ACM 原样传递 Orca 提供的参数，包含 Codex 的 `-c 'hooks.state={…}'`、传输选项和 Pi 扩展路径。DeepSeek Harness 的 `dsh --profile acp` 通过普通程序路由透传，Orca 的 DeepSeek Chat 使用该固定命令。接口见 [Codex App Server](https://learn.chatgpt.com/docs/app-server)、[Pi RPC](https://github.com/lhdrc/pi/blob/main/packages/coding-agent/docs/rpc.md) 和 [Orca 原生 Chat](https://github.com/stablyai/orca/blob/v1.4.321/docs/site/content/docs/agents/native-chat.mdx)。
+Orca 1.4.321 的 Codex Chat 启动 stdio `app-server`，用 RPC 选择线程 cwd 和审批。Pi Chat 传递 `--mode rpc`，可附带模型、指令、工具、Skill、扩展与恢复选项。ACM 原样传递 Orca 提供的参数，包含 Codex 的 `-c 'hooks.state={…}'`、传输选项和 Pi 扩展路径。接口见 [Codex App Server](https://learn.chatgpt.com/docs/app-server)、[Pi RPC](https://github.com/lhdrc/pi/blob/main/packages/coding-agent/docs/rpc.md) 和 [Orca 原生 Chat](https://github.com/stablyai/orca/blob/v1.4.321/docs/site/content/docs/agents/native-chat.mdx)。
 
 Linux 上可在 Orca Settings → Agents 的 **Command** 栏使用 `acm -- codex`、`acm -- pi` 或 `acm -- claude`。原生选项继续放在 **Arguments** 栏。ACM 保留协议流，识别结构化模式只用于静默提示。
 

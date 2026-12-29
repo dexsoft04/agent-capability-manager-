@@ -226,7 +226,7 @@ acm preview --env demogame
 
 ## 独立终端
 
-标准入口是 `acm [--env NAME] -- AGENT [原生参数...]`。例如 `acm -- codex`、`acm --env foo -- codex -p dev`。Codex 与 Pi 使用各自的原生状态根。
+标准入口是 `acm [--env NAME] -- PROGRAM [原生参数...]`。Codex、Pi、Claude Code 可使用 ACM 会话装配。其他程序经同一入口透传原生参数。例如 `acm -- codex`、`acm --env foo -- codex -p dev`。独立 Notebook 账号用 `acm -- codex-notebook`。
 
 1. 安装资产并核对默认入口。已有命令或目录冲突时安装失败，保留原入口。
 2. 按[配置查找顺序](configuration.md#查找与设备信任)准备共享 TOML 和外置设备授权。共享启动使用 `allowedWorkspaces`，v2 命名启动还需以设备 `[acmProfiles]` 为该名称明确授权真实目录。先审看 `preview --engine codex`，可用 `acm --expect <digest> -- codex` 或 `apply --engine codex --expect <digest>` 在装配时复核。
@@ -240,7 +240,7 @@ acm preview --env demogame
 
 1. 在 Orca Settings → Plugins 设置 `policyPath`、`devicePath`（本机绝对路径）。先不打开 `launchEnabled`。侧栏 **Agent 能力管理** 可查注册表、当前可验证的本机 Workspace ID、按 Profile 和引擎做预览、诊断和对比空会话。面板不写生成物；与某个实际会话对比、组装和回滚走 CLI。
 2. Orca 适配器在本机设备 TOML `[orca]` 读取 `Workspace ID → {workspace, acmProfile?, engines}`；省略名称用共享基线，旧映射可用 `project`、`role`。Bot 路由在调用端决定，并非核心授权。真实目录必须与 Orca 返回精确匹配且单独通过设备授权。设定受信任的 `nodePath` 后才考虑 `launchEnabled`；`inheritAuth` 默认关闭。
-3. 自动接入只考虑明确 `hostId: "local"` 的受支持终端新启动，并核对已登记工作区真实路径。Codex 只识别精确普通命令或带一个简单显式引擎配置名的命令；其他参数、恢复和已有事件环境留给原生入口，不声称已接入。隔离 Pi 只允许无参数、无环境事件；Pi 保留式试点只从面板生成显式命令。这是旧 Orca 插件的自动匹配范围。显式调用 `acm -- PROGRAM` 透传原生参数。Claude/dsh 不接入。
+3. 自动接入仅考虑明确 `hostId: "local"` 的终端新启动。插件匹配以 `codex`、`pi` 或 `claude` 开头且与事件引擎相同的命令，保留原生参数和事件环境。可通过 `acm -- PROGRAM` 显式启动其他程序。
 4. 对 `SSH`、`runtime:*`、WSL、未知/空/截断的工作区映射不注入。Windows 桌面整体不接入：Orca 文档说明普通 Windows 盘符可能实际在 WSL runtime，当前事件无法证明。未绑定、平台不可判定、Orca 超时/worker 故障等可原样通过，这是非全局安全门禁；一旦替换成 ACM，核心失败不会回退到原命令。恢复会话、直接键入命令、未证明触发终端 Hook 的 Bot / structured worker 不纳入保证。
 
 关闭面板中的 **关闭接管** 或将 `launchEnabled` 设为 false 即停止新接入；也可以在 Orca 禁用插件。不会停止已启动的会话，也不改 Agent 工作区。清理已结束的应用会话使用下面的回滚。

@@ -57,7 +57,7 @@ try {
   const policy = readUserConfig(fixture.policyPath, 'policy');
   const cwd = fixture.workspaces.demogame[0];
   // Codex always uses its ordinary preserving entry; see native-probe.mjs for its offline contract.
-  for (const engine of ['pi', 'claude', 'dsh']) {
+  for (const engine of ['pi', 'claude']) {
     let session;
     try {
       const spec = probeVersion(device, engine, { ambient, temp: root });
@@ -99,7 +99,7 @@ try {
             } finally { fs.rmSync(path.join(cwd, 'AGENTS.md')); }
           }
         } finally { fs.rmSync(unmanaged, { recursive: true }); }
-      } else if (engine === 'claude') {
+      } else {
         // Bun can use socket-backed stdout under Node's spawnSync pipe. A regular private
         // file preserves help output while the network fault-injection fence is active.
         const log = path.join(root, 'claude-help.txt');
@@ -111,25 +111,6 @@ try {
         assert.ok(help.includes('--bare') && help.includes('--setting-sources'), 'Claude help flags not observed');
         assert.equal(plan.view.instructions.activation, 'preview-only');
         evidence = ['native version and managed flags accepted for --help only', 'skill directory/model visibility not runtime-verified; no native instruction injection'];
-      } else {
-        const config = command(spec.file, [...spec.prefix, ...args, '--dump-config'], options);
-        assert.match(config, /id: upstream-skills\n[^\n]*\n\s+disabled: true/);
-        assert.match(config, /id: skill-filesystem\n[^\n]*\n\s+config:\n\s+includeDefaultRoots: false/);
-        assert.match(config, /id: agent-instructions/);
-        const dist = path.resolve(path.dirname(spec.file), '../node_modules/@deepseek-ai/dsh-skill-filesystem/lib/index.js');
-        const unmanaged = repoSkill(cwd);
-        try {
-          const details = command(process.execPath, ['--input-type=module', '-e', `
-            const { FileSystemSkillProvider } = await import(process.argv[1]);
-            const ctx={inject(){}, get(){}, logger(){return {warn(){},debug(){}};}};
-            const p=new FileSystemSkillProvider(ctx,{invalidate(){},signal:new AbortController().signal},
-              {includeDefaultRoots:false,watch:false,customSkillDirs:[process.env.DSH_HOME+'/skills']});
-            try {const r=await p.list({cwd:process.cwd()});
-              console.log(JSON.stringify((r.candidates??r).map(x=>[x.name,x.invocation.modelInvocable,x.invocation.userInvocable])));
-            } finally {await p.dispose();}`, pathToFileURL(dist).href], options);
-          assert.deepEqual(JSON.parse(details).sort(), [['fixture-game-check', false, true], ['fixture-repo-review', true, true]]);
-        } finally { fs.rmSync(unmanaged, { recursive: true }); }
-        evidence = ['headless launcher --dump-config: isolated filesystem provider, upstream provider disabled', 'installed filesystem provider: exact names, explicit-only user visibility, unmanaged project omitted', 'native AGENTS.md target and profile row present, no model'];
       }
       store.rollback(session.id);
       session = undefined;

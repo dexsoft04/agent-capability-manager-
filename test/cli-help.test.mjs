@@ -99,6 +99,7 @@ test('public help and read-only JSON modes work through the CLI with a zero-conf
   const quickStart = invoke('--help').stdout;
   assert.match(quickStart, /Agent Capability Manager/);
   assert.match(quickStart, /acm init \[--env NAME\].*\n  acm\s+See the current project selection.*\n  acm -- codex/);
+  assert.match(quickStart, /Start Codex, Pi, or Claude/);
   assert.match(quickStart, /set ACM_ENVS=NAME in \.env/);
   assert.doesNotMatch(quickStart, /\b(?:apply|export|import|check|desc|remove|doctor|registry|preview|rollback)\b/);
   const advanced = invoke('--help', '--advanced').stdout;
@@ -133,7 +134,9 @@ test('public help and read-only JSON modes work through the CLI with a zero-conf
   assert.match(previewHelp.usage[0], /\[ENGINE \| --engine ENGINE \| --entry PROGRAM\]/);
   assert.ok(previewHelp.examples.includes('acm preview --env demo codex'));
   assert.ok(previewHelp.examples.includes('acm preview --env demo codex --verbose'));
-  assert.match(invoke('preview', '--help').stdout, /ENGINE +Select codex, pi, claude, or dsh/);
+  assert.match(invoke('preview', '--help').stdout, /ENGINE +Select codex, pi, or claude/);
+  assert.doesNotMatch(JSON.stringify(root), /--allow-limited|\bdsh\b/);
+  assert.doesNotMatch(invoke('run', '--help').stdout, /--allow-limited|\bdsh\b/);
   const [dotenv] = root.features;
   assert.equal(dotenv.status, 'supported');
   assert.equal(dotenv.task, '251');
@@ -150,7 +153,7 @@ test('public help and read-only JSON modes work through the CLI with a zero-conf
   assert.deepEqual(readJson(['list', '--json']), { profiles: [], envs: [] });
   assert.equal(readJson(['preview', '--json']).executionAllowed, false);
   assert.match(invoke('preview').stdout, /^Engine +Unspecified$/m);
-  for (const engine of ['codex', 'pi', 'claude', 'dsh']) {
+  for (const engine of ['codex', 'pi', 'claude']) {
     const legacy = readJson(['preview', '--engine', engine, '--json']);
     assert.deepEqual(readJson(['preview', engine, '--porcelain=v1']), legacy);
     assert.deepEqual(readJson(['preview', '--json', engine]), legacy);

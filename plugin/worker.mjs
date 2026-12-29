@@ -35,8 +35,10 @@ async function configuration(orca, { profile, allProfiles = false, workspaceId, 
   }
   const mapped = useMapping ? selectionFor(device, workspaceId, engine) : undefined;
   const loaded = readLaunchPolicy(profile ?? mapped, policyPath, { explicitPolicy: Boolean(policyInput), allProfiles, listInvalid: allProfiles });
+  const binding = own(device.orca, workspaceId) ? device.orca[workspaceId] : null;
   return { ...loaded, policyPath, devicePath, device: validateDevice(device, loaded.policy), mapped,
-    binding: own(device.orca, workspaceId) ? device.orca[workspaceId] : null, policyInput, deviceInput };
+    binding: binding && { ...binding, engines: Array.isArray(binding.engines) ? binding.engines.filter(engine => engines.includes(engine)) : [] },
+    policyInput, deviceInput };
 }
 
 export function launchCommand(event, node, paths, selection) {
@@ -48,7 +50,7 @@ export function launchCommand(event, node, paths, selection) {
 
 export default function activate(orca) {
   orca.hooks.on('agent.launch.before', async (event, next) => {
-    if (process.platform === 'win32' || !['codex', 'pi', 'claude'].includes(event.agent) || typeof event.command !== 'string' ||
+    if (process.platform === 'win32' || !engines.includes(event.agent) || typeof event.command !== 'string' ||
       !event.command.startsWith(event.agent) || !/^(?:\s|$)/.test(event.command.slice(event.agent.length))) return;
     const deadline = performance.now() + budgetMs;
     try {
@@ -67,6 +69,7 @@ export default function activate(orca) {
     const launchEnabled = await orca.settings.get('launchEnabled') === true;
     try {
       const registry = !input?.action || input.action === 'registry';
+      if (!registry && !engines.includes(input.engine)) throw new AcmError('ENGINE_REQUIRED', '请选择 codex、pi 或 claude。');
       const current = await orca.host.call('workspace.readContext');
       const row = current?.workspaceId ? localRow(await orca.host.call('workspace.list'), current.workspaceId) : null;
       const intent = input?.selection ?? (input?.acmProfile ? 'profile' : 'mapping');

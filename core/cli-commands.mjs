@@ -15,12 +15,11 @@ const projectEnv = { ...env, repeatable: true,
 const launchQuiet = toggle('quiet', 'Suppress the ACM launch banner. ACM_QUIET=1 also suppresses it. ACM_BANNER=1 opts into it without a TTY.');
 const policy = option('policy', 'Select a local common TOML file.', { defaultValue: 'ACM_CONFIG_DIR/config.toml or ~/.agents/acm/config.toml' });
 const device = option('device', 'Select a local device TOML file.', { defaultValue: 'ACM_DEVICE_FILE or the resolved local device.toml' });
-const engine = option('engine', 'Select codex, pi, claude, or dsh.');
+const engine = option('engine', 'Select codex, pi, or claude.');
 const workspace = option('workspace', 'Select a workspace.', { defaultValue: 'current working directory' });
 const expect = option('expect', 'Require the previously reported 64-character SHA-256 digest.');
 const auth = toggle('auth', 'Opt into native authentication for a supported isolated engine mode.');
 const native = toggle('native', 'Opt into the bound native mode where supported.');
-const limited = toggle('allow-limited', 'Accept the adapter limitations reported by doctor.');
 const dryRun = toggle('dry-run', 'Report the proposed change without writing it.');
 const source = option('source', 'Browse a local asset directory.', { defaultValue: 'the installed ACM config root' });
 const requiredSource = description => option('source', description, { required: true });
@@ -95,7 +94,7 @@ export const commands = Object.freeze({
     [name, option('engine', 'Check a specific engine: codex, pi, or claude.'), locations], ['acm check demodev'],
     { requiresConfig: 'required', requiresKeyAuthorization: 'conditional', run: runPortable('check'), syntax: { portable: true } }),
   preview: command('preview', 'Show resolved envs, capability tables, and assembly issues.', ['[--env NAME[,NAME...]]... [ENGINE | --engine ENGINE | --entry PROGRAM] [--verbose] [--json] [-- NATIVE_ARGS...]'],
-    [positional('ENGINE', 'Select codex, pi, claude, or dsh for the preview.', false),
+    [positional('ENGINE', 'Select codex, pi, or claude for the preview.', false),
       ...context.map(item => item === env ? projectEnv : item === engine
         ? { ...engine, description: 'Compatibility option for the positional ENGINE.' } : item),
       option('entry', 'Preview a verified native engine wrapper from PATH.'),
@@ -165,8 +164,8 @@ export const commands = Object.freeze({
     [option('session', 'Select the ACM session ID.', { required: true })],
     ['acm rollback --session 8bf70f02-63ff-4c52-809a-a39d8a260c26'], { readOnly: false, run: rollback }),
   run: command('run', 'Run an engine through the legacy managed command.',
-    ['--engine ENGINE [--env NAME] [--expect DIGEST] [--auth] [--native] [--allow-limited] [-- PROMPT]'],
-    [...withEngine, expect, auth, native, limited, positional('PROMPT', 'A single prompt after -- in headless mode.', false)],
+    ['--engine ENGINE [--env NAME] [--expect DIGEST] [--auth] [--native] [-- PROMPT]'],
+    [...withEngine, expect, auth, native, positional('PROMPT', 'A single prompt after --.', false)],
     ['acm run --engine codex --env demodev'], { readOnly: false, requiresConfig: 'conditional', requiresKeyAuthorization: 'conditional',
       json: false, run: runPlan('run'), syntax: { hidden: [launchQuiet] } }),
 });
@@ -185,7 +184,7 @@ export const root = {
   parameters: [helpOption, toggle('advanced', 'Show every command in the top-level text help.', [alias('--all')]),
     toggle('version', 'Show the ACM version.'), jsonOption, projectEnv, launchQuiet, positional('PROGRAM', 'Executable or shell after --.'),
     parameter('ARGUMENTS', 'variadic', 'Original program arguments, including the program’s own --help and --json.'),
-    ...[policy, device, workspace, expect, auth, native, limited].map(item => ({
+    ...[policy, device, workspace, expect, auth, native].map(item => ({
       ...item, description: 'For a named agent only. ' + item.description,
     }))],
   readOnly: false,
@@ -213,7 +212,7 @@ export const quickStart = [
   '',
   '  acm init [--env NAME]    Create the configuration and optionally an env.',
   '  acm                      See the current project selection and local envs.',
-  '  acm -- codex             Start Codex, or pass another program after --.',
+  '  acm -- codex             Start Codex, Pi, or Claude, or pass any other program after --.',
   '',
   'In the project directory, set ACM_ENVS=NAME in .env to select an env.',
   'See acm --help --advanced for more commands.',

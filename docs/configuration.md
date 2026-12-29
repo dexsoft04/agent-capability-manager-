@@ -36,6 +36,8 @@ hooks = "/existing/native-hook-source"
 
 普通 v2 env 以显式名称选择，无需为每个名称登记工作区。设备 `version = 1` 独立于装配版本。仅使用规则或独立指令时才需要对应 `[roots]` 条目。只需要本机默认路径时可省略 `policyRoot`。操作者在设备配置中维护现有引擎直接入口、工作区和内容批准。Orca 的 Workspace ID 映射仅负责选择。
 
+`[engines]` 只接受 `codex`、`pi` 和 `claude`。从旧版升级时，从 ACM 设备 TOML 的 `[engines]` 表和 Orca 映射的 `engines` 列表清理过时条目。独立 Notebook 账号仍通过 `codex-notebook` 入口选择。
+
 Windows 的 env 选择与其他平台一致。旧设备文件中的 `win32DailyEnv` 仅为兼容读取保留，由命令行、项目 `.env` 或调用进程选择实际 env。标准启动和选择 env 均可省略设备文件。读取受信链接根、引用本机资产或批准独立指令时，仍使用相应设备数据。
 
 ## 知识库目录映射
@@ -96,8 +98,6 @@ docs_search = "搜索项目文档与操作手册。"
 调用方用既有原生入口选择账号和状态根。Codex 的 `-p NAME` 选择该状态根内的命名配置。ACM 的 `--env NAME` 选择本次工作的能力，这三种选择各自生效。同名入口、env 或命名配置仍须分别核对。
 
 独立状态根保留各自的登录、会话、记忆与 Hook 信任。原生入口与参数决定实际使用的账号、状态根、有效配置与审批。
-
-现有 Pi、Claude 和 dsh 适配器在标准入口接受一个经过核对的纯位置提示。dsh 仍需要明确接受 headless 限制，例如 `acm --allow-limited -- dsh 'Synthetic prompt'`。
 
 共享和命名 TOML 可以在没有 Codex 的设备上用 `acm preview` 检查。共享入口只读取 `config.toml`，命名入口另外读取指定的一个文件。只有安装校验和注册表列表会枚举所有 Profile。用 `acm diff --engine codex --against SESSION` 可对照已保存的规则、独立指令、技能、MCP、角色、工作流和 Hook 选择。旧会话缺少选择快照时显示 `previous: "unrecorded"`。
 

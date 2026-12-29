@@ -726,6 +726,16 @@ test('asset placement refuses libraries reached through an existing native direc
   assert.ok(!fs.existsSync(path.join(library, 'new-skill')));
 });
 
+test('asset placement protects an external program’s state from library writes', unix, t => {
+  const f = fixture(t);
+  f.env.DSH_HOME = f.abs('external-state');
+  const library = path.dirname(f.put('external-state/skills/inventory.txt', 'Synthetic.\n'));
+  f.device.roots['skills-third-party'] = library;
+  f.saveDevice();
+  denied(f.invoke('asset-path', '--kind', 'third-party', '--id', 'new-skill'), /ASSET_ROOT/);
+  assert.deepEqual(fs.readdirSync(library), ['inventory.txt']);
+});
+
 test('session sources preserve native approval, required tools and registered Hooks', unix, t => {
   const f = fixture(t);
   f.device.roots.mcp = f.abs('library/mcp');

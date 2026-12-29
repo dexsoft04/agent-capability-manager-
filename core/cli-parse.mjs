@@ -52,8 +52,8 @@ function parse(command, args, launch = false) {
       else opts[key] = args.shift();
     }
   }
-  if (preview && opts.engine !== undefined) requireThat(engines.includes(opts.engine),
-    `Unknown preview engine ${JSON.stringify(opts.engine)}. Choose ${engines.join(', ')}.`, 'USAGE');
+  if (opts.engine !== undefined) requireThat(engines.includes(opts.engine),
+    `Unknown ${preview ? 'preview ' : ''}engine ${JSON.stringify(opts.engine)}. Choose ${engines.join(', ')}.`, 'USAGE');
   const required = [...options.values()].filter(item => item.required).map(item => item.name.slice(2));
   for (const key of [...required, ...(syntax?.required ?? [])]) requireThat(opts[key], `${action} requires --${key}`, 'USAGE');
   return { run: command.run, opts, prompt, previewArgv };
@@ -86,7 +86,7 @@ function parsePortable({ name, parameters, run }, args) {
   requireThat(['json', 'names', 'long'].filter(key => opts[key]).length <= 1, '--names, --long and --json cannot be used together', 'USAGE');
   requireThat(opts.origin === undefined || [...skillOrigins, 'self-developed'].includes(opts.origin),
     '--origin must be self, third-party, plugin, or official', 'USAGE');
-  requireThat(opts.engine === undefined || ['codex', 'pi', 'claude'].includes(opts.engine),
+  requireThat(opts.engine === undefined || engines.includes(opts.engine),
     'Check accepts codex, pi, or claude.', 'USAGE');
   requireThat(!opts.yes || !opts['dry-run'], '--yes and --dry-run cannot be used together', 'USAGE');
   for (const option of options.values()) {
@@ -114,7 +114,7 @@ export function parseEntry(args) {
   const entry = engineEntry(program);
   const prefix = args.slice(0, boundary);
   const agentArgv = args.slice(boundary + 2);
-  if ((!engines.includes(program) || program === 'dsh') && !entry) {
+  if (!engines.includes(program) && !entry) {
     const env = [];
     let quiet = false;
     while (prefix.length) {

@@ -145,6 +145,7 @@ export function skillDestination(device, kind, id, ambient = process.env) {
   requireTrustedPath(true, [root]);
   fs.accessSync(root, fs.constants.W_OK | fs.constants.X_OK);
   if (opposite) requireThat(!overlaps(root, canonicalDirectory(opposite, '另一技能库')), '自研与第三方技能库不能重叠', 'ASSET_ROOT');
+  // Library writes must stay out of discovery directories, including those of external tools.
   const discovered = [ambient.CODEX_HOME, ambient.PI_CODING_AGENT_DIR, ambient.CLAUDE_CONFIG_DIR, ambient.DSH_HOME]
     .filter(value => path.isAbsolute(value ?? '')).map(value => path.join(value, 'skills'));
   if (path.isAbsolute(ambient.HOME ?? '')) {
@@ -283,7 +284,6 @@ export function prepare(policy, device, context, { ambient, home, inspectNativeS
     names: codexBundled, namesEvidence: 'synthetic-offline-stock-not-current-catalog' } : {
     pi: { bundled: 'not-verified', extensionSkills: 'extension-discovery-off', installed: 'not-migrated' },
     claude: { bundled: 'not-verified', officialPlugins: 'managed-policy-may-apply', installed: 'not-migrated' },
-    dsh: { bundled: 'not-verified', upstream: 'disabled-in-island-profile', installed: 'not-migrated' },
   }[context.engine];
   const snapshot = { ...selection, hooks, instructions, workspace, files, issues: blocks, pollution, official, ...(native ? { native: native.view } : {}),
     limitations, version, explicit };

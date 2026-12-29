@@ -12,7 +12,6 @@ Hooks 是一类独立能力，不和技能注册目录、任务角色 Instructio
 | Codex | 版本相关 `SessionStart`、`PreToolUse`、`PostToolUse`、`Stop` 等原生 Hook | 声明名称校验，不生成 `hooks.json` 或恢复真实 home Hook。 |
 | Pi | 扩展事件 `session_start`、`before_agent_start`、`tool_call`、`tool_result` 等 | 声明名称校验，不装载声明中的扩展；不禁用已有门禁来强行运行 profile。 |
 | Claude Code | 原生 `SessionStart`、`PreToolUse`、`PostToolUse`、`Stop` 等，与策略/managed settings 一起工作 | 声明名称校验，不写 `.claude/settings.json`，不以用户 Hook 覆盖管理员门禁。 |
-| DeepSeek dsh | Cordis 事件如 `tool/call`、`tool/result`，监听不证明可以阻断 | 只描述事件，不把通知当作安全拒绝。 |
 | Git | `pre-commit`、`commit-msg`、`pre-push` 等仓库生命周期 | 只读；不写 `.git/hooks`、`core.hooksPath` 或 Git 配置。 |
 
 面向后续的执行边界：按原生面逐一验证事件、阻断能力、事件数据最小化和权限；为每个受信任版本固定来源摘要，人工审批后才可注册；定义单面顺序、超时/失败测试、并发锁和审计。任何适配器不能实现要求时先拒绝，不把 `deny` 转成 `pass`。审计应只记录版本/摘要、作用域、时序、决策、失败代码，不记录 prompt、凭据或完整工具输入；原生管控应保留，回滚只移除 ACM 自己注册的实体。**这些注册、运行时审计与回滚均未实现**；本期会话清单只记录声明快照和产物摘要，`rollback` 仅清会话目录，没有 Hook 副作用需要撤销。

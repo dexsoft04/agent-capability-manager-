@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { mergeAssembly, mergeAssemblyLayers, mergeLaunchVariables, orderedEnvNames, selectedEnvLayers, validateAssemblyLayer, validateLaunchVariables } from './assembly.mjs';
 
-export const engines = ['codex', 'pi', 'claude', 'dsh'];
+export const engines = ['codex', 'pi', 'claude'];
 export const platforms = ['linux', 'darwin', 'win32'];
 export const own = (object, key) => Object.hasOwn(object ?? {}, key);
 export const values = (object) => object ?? {};

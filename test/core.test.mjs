@@ -60,7 +60,7 @@ test('Windows 不是 UNC / WSL / 相对盘符 / 重解析语法的本地路径',
 
 
 test('preview reports native global and project sources without blocking', (t) => {
-  for (const engine of ['pi', 'claude', 'dsh']) {
+  for (const engine of ['codex', 'pi', 'claude']) {
     const { plan, context, home } = fixture(t, engine);
     for (const dir of [context.workspace, path.dirname(context.workspace)]) {
       const skills = path.join(dir, '.agents/skills');
@@ -74,6 +74,16 @@ test('preview reports native global and project sources without blocking', (t) =
       fs.writeFileSync(path.join(context.workspace, '.pi/settings.json'), '{}');
       assert.ok(plan().view.pollution.some((p) => p.path.endsWith('settings.json') && !p.blocked));
     }
+  }
+});
+
+test('device executable bindings accept only the three managed engines', t => {
+  const { device, policy } = fixture(t);
+  device.engines = { codex: {}, pi: {}, claude: {} };
+  assert.equal(validateDevice(device, policy), device);
+  for (const engine of ['dsh', 'opencode', 'hermes', 'external-fixture']) {
+    assert.throws(() => validateDevice({ ...device, engines: { ...device.engines, [engine]: {} } }, policy),
+      /engines 标识符/);
   }
 });
 

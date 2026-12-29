@@ -415,6 +415,10 @@ test('rejects private and active targets, path-escaping document dependencies an
   f.put(path.join(sources.rules, 'reference.md'), 'Unexpected [private](../../.codex/auth.json).\n');
   assert.equal(seed.incomplete('apply', '--source', f.alpha, '--common', common, '--assets', f.assets, ...from.args)
     .find(row => row.kind === 'rules').reason, 'nonportable-dependency');
+  f.put(path.join(sources.rules, '.dsh', 'state.md'), 'External native state fixture.\n');
+  f.put(path.join(sources.rules, 'reference.md'), 'Unexpected [private](.dsh/state.md).\n');
+  assert.equal(seed.incomplete('apply', '--source', f.alpha, '--common', common, '--assets', f.assets, ...from.args)
+    .find(row => row.kind === 'rules').reason, 'nonportable-dependency');
   f.put(path.join(sources.rules, 'reference.md'), 'Legitimate reference.\n');
   const mcp = path.join(sources.mcp, 'catalog.mcp.toml');
   fs.writeFileSync(mcp, '[mcp_servers.catalog]\ncommand="true"\n[mcp_servers.catalog.env]\nOPENAI_API_KEY="synthetic-test-only"\n');

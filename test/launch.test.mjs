@@ -87,23 +87,26 @@ test('standard launch: default, named and copied; native argv stays ordered and 
     .every(n => fs.readdirSync(path.join(f.tmp, n)).length === 0));
 });
 
-test('dsh is a normal executable while the explicit legacy action preserves its headless adapter', linux, t => {
+test('external programs pass through and cannot be selected as ACM engines', linux, t => {
   const f = setup(t, { nativeSkill: false });
-  const stub = f.put('dsh-stub.mjs', "if(process.argv[2] === '--version') console.log('0.3.0-rc.3');" +
-    "else console.log(JSON.stringify(process.argv.slice(2)));");
-  f.device.engines.dsh = { executable: process.execPath, nodeEntry: stub };
-  f.authorize();
-  const text = 'Synthetic headless prompt';
-  const ordinary = f.put('bin/dsh', '#!/usr/bin/env node\nconsole.log(JSON.stringify(process.argv.slice(2)));\n');
-  fs.chmodSync(ordinary, 0o700);
-  const native = ['--profile', 'acp', '--', text, ''];
-  assert.deepEqual(ok(f.invoke('--', 'dsh', ...native)), native);
-  assert.deepEqual(ok(f.invoke('preview', '--json', '--engine', 'dsh', '--', ...native)).nativeArguments,
-    { mode: 'acp', sources: [{ option: '--profile', kind: 'profile', value: 'acp' }] });
-  const legacy = ok(f.invoke('run', '--engine', 'dsh', '--allow-limited', '--', text));
-  assert.deepEqual(legacy.slice(0, 3), ['--profile', 'headless', '--patch']);
-  assert.deepEqual(legacy.slice(4), ['--', text]);
-  err(f.invoke('--allow-limited', '--', 'dsh'), 'LAUNCH_SYNTAX');
+  const native = ['--profile', 'acp', '--patch', 'a b.yml', '--', '雪', '', '--help'];
+  for (const program of ['dsh', 'opencode', 'hermes', 'external-acm-fixture']) {
+    const file = f.put('bin/' + program, '#!/usr/bin/env node\n' +
+      'console.log(JSON.stringify({argv: process.argv.slice(2), cwd: process.cwd(), home: process.env.HOME, ' +
+      'env: process.env.ACM_ENVS, dshHome: process.env.DSH_HOME, telemetry: process.env.DSH_TELEMETRY_DISABLED}));\n');
+    fs.chmodSync(file, 0o700);
+    assert.deepEqual(ok(f.invoke('--env', 'foo', '--', program, ...native)),
+      { argv: native, cwd: f.work, home: f.home, env: 'foo' });
+    err(f.invoke('preview', program, '--json', '--', ...native), 'USAGE');
+    err(f.invoke('preview', '--engine', program, '--json'), 'USAGE');
+    err(f.invoke('doctor', '--engine', program, '--json'), 'USAGE');
+    err(f.invoke('run', '--engine', program, '--', 'fixture'), 'USAGE');
+    const wrapper = ok(f.invoke('preview', '--entry', program, '--json', '--', ...native));
+    assert.equal(wrapper.entry, undefined);
+    assert.equal(wrapper.nativeArguments, undefined);
+    assert.match(wrapper.issues.join(), /wrapper could not be identified/);
+  }
+  err(f.invoke('run', '--engine', 'pi', '--allow-limited'), 'USAGE');
 });
 
 test('the Codex App Server receives original transports and config overrides', linux, t => {

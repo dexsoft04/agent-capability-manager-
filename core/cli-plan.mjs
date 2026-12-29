@@ -69,7 +69,7 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
   const variableView = {
     ...(entry && { entry: { program: entry.program, engine: entry.engine } }),
     ...(launchVariables.length && { launchVariables }),
-    ...(previewArgv !== undefined && { nativeArguments: describeNativeArgs(opts.engine, previewArgv) }),
+    ...(previewArgv !== undefined && opts.engine && { nativeArguments: describeNativeArgs(opts.engine, previewArgv) }),
     ...(conflicts && { selection: { envs: names.map(name => ({ name, source: projectEnv?.source ?? 'cli' })),
       ...((resolvedEnvs.length !== names.length || resolvedEnvs.some((name, index) => name !== names[index])) && { resolvedEnvs }),
       dotenvPath: projectEnv?.dotenvPath ?? null, conflicts } }),
@@ -79,15 +79,14 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
   const nativeAdapter = sessionEngine && !opts.simulate &&
     (inspecting || nativeLaunch);
   const explicitPlan = opts.policy || opts.device || opts.workspace;
-  const directEngine = opts.engine && opts.engine !== 'dsh' &&
+  const directEngine = opts.engine &&
     !hasAssemblyRequests(assembly, opts.engine) && !explicitPlan && (nativeLaunch || action === 'preview');
   const readDevice = () => hasDevice ? readLaunchDevice(devicePath) : undefined;
   const declaredDevice = directEngine && (commonPresent || profile !== undefined || ['codex', 'claude'].includes(opts.engine)) ? readDevice() : undefined;
   const configured = declaredDevice?.engines?.[opts.engine]?.executable;
   const direct = !opts.engine && nativeLaunch || directEngine && !declaredDevice?.managedHookAccounts?.[opts.engine] &&
     (entry || !configured || sessionEngine && process.platform !== 'linux');
-  const dshPreview = opts.engine === 'dsh' && previewArgv !== undefined && !opts.simulate;
-  if (direct || dshPreview) {
+  if (direct) {
     if (nativeLaunch) {
       if (configured) validateDevice(declaredDevice, policy, { platform: process.platform });
       const spec = entry ?? (opts.engine && (process.platform === 'win32' || configured)
@@ -96,7 +95,7 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
         direct: { program: opts.engine ?? program, spec, variables, helper, dotenv, env: ambient } }];
     } else {
       output({ issues: entryIssues, engine: opts.engine, ...(profile && { env: profile }), mode: 'native-launch',
-        ...(opts.engine !== 'dsh' && { pollution: contamination(opts.engine, process.cwd(), nativeAmbient) }),
+        pollution: contamination(opts.engine, process.cwd(), nativeAmbient),
         launchVariables, ...variableView, executionAllowed: false });
     }
     return;

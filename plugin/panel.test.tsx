@@ -17,9 +17,12 @@ void test('panel previews the chosen env and offers a working stop control', asy
   const view = await mount(panel, { host })
   try {
     assert.ok(view.find({ text: 'Agent 能力管理' }))
-    await view.select({ label: '引擎' }, 'codex')
     await view.select({ label: 'ACM Profile（仅新启动）' }, 'review-env')
-    await view.press({ text: '预览' })
+    for (const engine of ['pi', 'claude', 'codex']) {
+      await view.select({ label: '引擎' }, engine)
+      await view.press({ text: '预览' })
+      assert.equal(requests.at(-1)?.engine, engine)
+    }
     assert.equal(requests.at(-1)?.acmProfile, 'review-env')
     assert.equal(requests.at(-1)?.project, undefined)
     assert.equal(requests.at(-1)?.role, undefined)

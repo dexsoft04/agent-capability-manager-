@@ -27,7 +27,7 @@ async function scenario(fn: (f: any) => Promise<void>, { enabled = true, hostId 
       if (process.argv[2] === '--version') console.log('codex-cli 0.178.0');
       else console.log(JSON.stringify({ argv: process.argv.slice(2), home: process.env.HOME, cwd: process.cwd() }));`)
     const config = { version: 1, platform: process.platform, engines: { codex: { executable: process.execPath, nodeEntry: stub } },
-      orca: { example: { workspace: work, acmProfile: 'review', engines: ['pi', 'dsh', 'codex'] } } }
+      orca: { example: { workspace: work, acmProfile: 'review', engines: ['pi', 'codex', 'claude'] } } }
     const devicePath = put(path.join(temp, 'acm/device.toml'), encodeToml(config))
     const f = { policyPath, devicePath, work, other, codex, config,
       ambient: () => ({ HOME: home, PATH: process.env.PATH, TMPDIR: temp }) }
@@ -52,6 +52,20 @@ void test('disabled is a no-op; no workspace or file lookup', () => scenario(asy
   assert.deepEqual(await fire(), { kind: 'continue', event })
   assert.equal(host.callsOf('workspace.list').length, 0)
 }, { enabled: false }))
+
+void test('stale workspace mappings expose only the managed engines', () => scenario(async ({ child, fire, event, config, devicePath }) => {
+  config.orca.example.engines.unshift('dsh', 'opencode', 'hermes')
+  fs.writeFileSync(devicePath, encodeToml(config))
+  const registry = await child.request('acm.inspect', { action: 'registry' }) as any
+  assert.deepEqual(registry.binding.engines, ['pi', 'codex', 'claude'])
+  for (const agent of ['dsh', 'opencode', 'hermes']) {
+    const external = { ...event, agent, command: agent + ' --version' }
+    assert.deepEqual(await fire(external), { kind: 'continue', event: external })
+    const result = await child.request('acm.inspect', { action: 'preview', engine: agent }) as any
+    assert.match(result.error, /codex、pi 或 claude/)
+    assert.equal(result.view, undefined)
+  }
+}))
 
 void test('SSH and runtime paths are not injected, even with matching workspace IDs', async () => {
   for (const hostId of ['ssh:example', 'runtime:wsl', null as any]) await scenario(async ({ fire, event }) => {
