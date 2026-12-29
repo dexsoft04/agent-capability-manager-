@@ -72,3 +72,60 @@ test('private Codex exec follows the native ancestor check and leaves caller rem
   assert.equal(stderr.mock.callCount(), 6);
   assert.ok(!fs.readdirSync(root).some(name => name.startsWith('acm-cdx-')));
 });
+
+test('private Codex exec only sends a single fresh disabled search option to the verified server', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'acm-codex-search-test-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  t.mock.method(os, 'tmpdir', () => root);
+  fs.mkdirSync(path.join(root, '.git'));
+  fs.writeFileSync(path.join(root, '.git', 'HEAD'), '');
+  const skill = path.join(root, 'SKILL.md');
+  const entry = path.join(root, 'entry.mjs');
+  const recorded = path.join(root, 'server.json');
+  fs.writeFileSync(skill, 'Fixture Skill.');
+  fs.writeFileSync(entry, `
+    import fs from 'node:fs';
+    const [version, ...args] = process.argv.slice(2);
+    if (args[0] === '--version') console.log('codex-cli ' + version);
+    else fs.writeFileSync(${JSON.stringify(recorded)}, JSON.stringify(args));
+  `);
+  const native = { args: ['-c', 'developer_instructions="Keep this setting"'],
+    skillAdditions: [{ id: 'fixture', file: skill, mode: 'visible' }] };
+  const processExit = t.mock.fn((_spec, _args, _options, beforeLaunch) => { beforeLaunch(); return 22; });
+  const options = { cwd: root, env: process.env };
+  const launch = (argv, version = '0.180.0') =>
+    launchCodexSessionSkills({ file: process.execPath, prefix: [entry, version] }, native,
+      [...native.args, ...argv], argv, options, processExit, () => {});
+  const serverArgs = async (argv, version) => {
+    fs.rmSync(recorded, { force: true });
+    await assert.rejects(launch(argv, version), /did not start its private skill socket/);
+    return JSON.parse(fs.readFileSync(recorded, 'utf8')).slice(0, -2);
+  };
+  const base = [...native.args, 'app-server'];
+  const disabled = [...native.args, '-c', 'web_search="disabled"', 'app-server'];
+
+  for (const argv of [
+    ['exec', '--web-search', 'disabled', 'prompt'],
+    ['e', 'prompt', '--web-search=disabled'],
+    ['exec', '--web-search=disabled', '--', 'resume'],
+    ['-cmodel=gpt-5', 'exec', '--output-last-message=--web-search=live', '--web-search=disabled'],
+  ]) assert.deepEqual(await serverArgs(argv), disabled);
+
+  for (const argv of [
+    ['--web-search=disabled', 'exec', 'prompt'],
+    ['exec', '--', '--web-search=disabled'],
+    ['exec', '-o', '--', '--web-search=disabled'],
+    ['exec', '--web-search=disabled', '--web-search=disabled'],
+    ['exec', '--web-search=disabled', '--web-search=live'],
+    ['exec', '--web-search=disabled', '-c=web_search=live'],
+    ['--config', 'web_search=disabled', 'exec', '--web-search=disabled'],
+    ['exec', '--web-search=disabled', 'resume', 'fixture'],
+    ['exec', 'fork', '--web-search=disabled', 'fixture'],
+    ['exec', '--web-search=live'],
+  ]) assert.deepEqual(await serverArgs(argv), base);
+  assert.deepEqual(await serverArgs(['exec', '--web-search=disabled'], '0.179.0'), base);
+
+  const remote = ['exec', '--remote=unix:///fixture.sock', '--web-search=disabled', 'prompt'];
+  assert.equal(await launch(remote), 22);
+  assert.deepEqual(processExit.mock.calls.at(-1).arguments[1], [...native.args, ...remote]);
+});

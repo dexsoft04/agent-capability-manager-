@@ -145,6 +145,13 @@ export function verifiedVersions(engine, platform = process.platform) {
 export function probeVersion(device, engine, { ambient = process.env, temp = os.tmpdir(), check, nativeCodex } = {}) {
   const spec = executable(device, engine, ambient, { nativeCodex });
   check?.(spec.file, ...spec.prefix);
+  const version = probeExecutableVersion(spec, engine, { ambient, temp });
+  requireThat(version, `${engine} --version 离线探测未返回可信版本`, 'ENGINE_PROBE');
+  const versions = verifiedVersions(engine);
+  return { ...spec, version, expected: versions.join(' / '), compatible: versions.includes(version) };
+}
+
+export function probeExecutableVersion(spec, engine, { ambient = process.env, temp = os.tmpdir() } = {}) {
   const session = fs.mkdtempSync(path.join(fs.realpathSync(temp), 'acm-version-'));
   try {
     makeRuntime(session, engine);
@@ -152,10 +159,7 @@ export function probeVersion(device, engine, { ambient = process.env, temp = os.
     const result = spawnSync(spec.file, [...spec.prefix, '--version'], {
       cwd: env.HOME, env, encoding: 'utf8', timeout: 3000, maxBuffer: 32 * 1024, windowsHide: true,
     });
-    const version = result.status === 0 ? parseVersion(engine, result.stdout ?? '') : null;
-    requireThat(version, `${engine} --version 离线探测未返回可信版本`, 'ENGINE_PROBE');
-    const versions = verifiedVersions(engine);
-    return { ...spec, version, expected: versions.join(' / '), compatible: versions.includes(version) };
+    return result.status === 0 ? parseVersion(engine, result.stdout ?? '') : null;
   } finally { fs.rmSync(session, { recursive: true, force: true }); }
 }
 

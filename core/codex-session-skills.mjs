@@ -8,6 +8,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
+import { probeExecutableVersion } from './adapters.mjs';
 import { AcmError, requireThat } from './config.mjs';
 import { parentDirs } from './native-discovery.mjs';
 
@@ -70,6 +71,20 @@ function nativeCommandTokens(command) {
   const { tokens } = parseArgs({ args: command, allowPositionals: true, strict: false, tokens: true, options: nativeValues });
   const end = tokens.findIndex(token => token.kind === 'option-terminator');
   return end < 0 ? tokens : tokens.slice(0, end);
+}
+
+function disabledWebSearchOption(tokens, flags, execIndex) {
+  const searches = flags.filter(token => token.name === 'web-search');
+  const [search] = searches;
+  if (searches.length !== 1 || search.index <= execIndex || search.value !== 'disabled') return;
+  // The startup setting has been verified for new threads. Leave nested commands,
+  // competing search options, and ambiguous option boundaries to native parsing.
+  if (tokens.some(token => token.kind === 'positional' && token.index > execIndex &&
+    ['resume', 'fork', 'review', 'help'].includes(token.value))) return;
+  if (flags.some(token => token.name === 'image' || token.name === 'search' ||
+      token.inlineValue === false && token.value?.startsWith('--') ||
+      token.name === 'config' && /^\s*=?\s*web_search\s*(?:=|$)/.test(token.value))) return;
+  return search;
 }
 
 function metadata(stat, file) {
@@ -268,11 +283,13 @@ export async function launchCodexSessionSkills(spec, native, args, command, opti
       banner();
     });
   }
-  const conflicts = exec ? [
-    has('ephemeral') && '--ephemeral',
-    option('web-search')?.value === 'disabled' && '--web-search disabled',
-  ].filter(Boolean) : [];
-  const explainConflict = () => {
+  const search = exec ? disabledWebSearchOption(tokens, flags, first.index) : undefined;
+  let forwarded = command;
+  const explainConflict = (explainSearch) => {
+    const conflicts = exec ? [
+      has('ephemeral') && '--ephemeral',
+      explainSearch && option('web-search')?.value === 'disabled' && '--web-search disabled',
+    ].filter(Boolean) : [];
     if (conflicts.length) process.stderr.write(
       `ACM: Cannot use ${conflicts.join(' and ')} with the selected session Skills in Codex exec. These options use local exec, and ACM delivers the selected Skills through a private app server.\n`);
   };
@@ -288,7 +305,7 @@ export async function launchCodexSessionSkills(spec, native, args, command, opti
     if (!checkGit) return false;
     const checkCwd = nativeGitCwd(options.cwd, requestedCwd);
     if (!checkCwd || nativeGitEntry(checkCwd)) return false;
-    explainConflict();
+    explainConflict(!search);
     process.stderr.write('Not inside a trusted directory and --skip-git-repo-check was not specified.\n');
     return true;
   };
@@ -309,7 +326,13 @@ export async function launchCodexSessionSkills(spec, native, args, command, opti
     }
     const socket = path.join(stage, 'control.sock');
     verifyHooks?.();
-    server = nativeChild(spec, [...native.args, 'app-server', '--listen', 'unix://' + socket],
+    const serverArgs = [...native.args];
+    if (search && probeExecutableVersion(spec, 'codex', { ambient: options.env, temp: stage }) === '0.180.0') {
+      serverArgs.push('-c', 'web_search="disabled"');
+      const end = search.index + (search.inlineValue ? 1 : 2);
+      forwarded = [...command.slice(0, search.index), ...command.slice(end)];
+    }
+    server = nativeChild(spec, [...serverArgs, 'app-server', '--listen', 'unix://' + socket],
       options, ['ignore', 'ignore', 'inherit']);
     serverDone = completed(server);
     for (let attempt = 0; attempt < 50 && !fs.existsSync(socket); attempt++) {
@@ -322,8 +345,8 @@ export async function launchCodexSessionSkills(spec, native, args, command, opti
     if (failsGitCheck()) return 1;
     const remote = ['--remote', 'unix://' + socket];
     const split = exec ? first.index + 1 : 0;
-    return await processExit(spec, [...command.slice(0, split), ...remote, ...command.slice(split)], options, () => {
-      explainConflict();
+    return await processExit(spec, [...forwarded.slice(0, split), ...remote, ...forwarded.slice(split)], options, () => {
+      explainConflict(forwarded === command);
       banner();
     });
   } finally {
