@@ -61,7 +61,7 @@ Linux 上可在 Orca Settings → Agents 的 **Command** 栏使用 `acm -- codex
 
 Linux Codex 可将可信库中尚未原生注册的选中 Skill 投递到本次 app-server 的技能目录。ACM 在协议初始化后调用原生 `skills/extraRoots/set`，保留宿主另行提交的额外目录。普通本机 TUI 和 `codex exec` 通过私有 Unix WebSocket 使用本次 app-server，仍由原生 Codex 客户端启动。仅显式调用的会话副本带有原生调用策略，原件不受写入。在 TUI 中可键入 `$技能名` 后按 Tab 接受原生候选。独立引擎管理、显式原生 profile、远端及云入口保持原生启动行为。
 
-ACM 为本机 `codex exec` 打开私有桥前，按 Codex 的原生规则检查有效工作目录的 Git 祖先标记，并保留显式 `--skip-git-repo-check` 的语义。`--ephemeral` 和 `--web-search disabled` 要求原生本地执行，与通过该桥投递会话 Skill 冲突。ACM 提示原因并保留失败状态。客户端主动使用 stdio app-server 时，可在其原生线程请求中设置临时会话、搜索模式并使用选中的会话 Skill。
+ACM 为本机 `codex exec` 打开私有桥前，按 Codex 的原生规则检查有效工作目录的 Git 祖先标记，并保留显式 `--skip-git-repo-check` 的语义。Codex 0.180.0 的新会话可以同时使用会话 Skill 和单个 `--web-search disabled`（也可写作 `--web-search=disabled`）。ACM 用该次私有服务的启动配置禁用搜索。重复参数、旧式 `-c web_search=...` 和外部远端继续使用原生校验。`--ephemeral`、`-C`／`--cd` 仍会被私有桥的远端执行路径拒绝。客户端主动使用 stdio app-server 时，可在其原生线程请求中设置临时会话、搜索模式并使用选中的会话 Skill。
 
 Git 检查以 `-C` 或 `--cd` 指定的有效路径为准。Codex 0.180 的远端 exec 仍会拒绝这两个工作目录参数，即使目标满足 Git 检查。
 
