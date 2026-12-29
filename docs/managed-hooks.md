@@ -13,6 +13,8 @@ pi = ["session-policy"]
 
 命名 env 可按引擎替换列表。未声明的引擎沿用前层选择。空列表表示当前 env 不投递该引擎的受管 Hook，原生配置仍由引擎加载。Codex Notebook 可用 `acm --env notebook -- codex-notebook` 选出专用列表，Notebook 的原生配置、账号、工作目录和审批保持各自归属。
 
+若同一台设备上的 Codex 账号需要独立启用 Hook，可在公共配置使用 `[hooks.codex_accounts]`，例如 `default = []` 与 `notebook = ["tool-policy"]`。设备的 `[hookCodexHomes]` 将每个账号名绑定到各自的绝对实体目录。ACM 按传给引擎的 `CODEX_HOME` 选择，识别的账号 wrapper 优先，无 `CODEX_HOME` 时使用 `$HOME/.codex`。命名 env 与账号选择独立，无绑定账号不会获得任何受管 Codex Hook。启用账号配置时，各 env 中省略 `hooks.managed.codex` 或将其清空。用 `acm preview --entry codex-notebook --hooks` 与 `acm preview --engine codex --hooks` 核对 `Codex account`。
+
 ## 来源与识别
 
 设备上的 `[roots].managed-hooks` 指向存放 `managed/codex.json`、`managed/claude.json`、`managed/pi.json` 的实体目录。省略时沿用 `[roots].hooks`。`[roots].hook-assets` 可指向独立的配套文件根。省略时使用清单根。清单和配套文件按 ACM 已有的本机资产来源规则检查。设备字段及批准均由操作者管理，受管 Hook 选择依赖设备来源，不能用可移植 ZIP 代替。

@@ -108,7 +108,7 @@ export function validateAssemblyLayer(data, label, shared = false) {
     requireThat(documentPath(data[kind].file, kind), `${label}.${kind}.file 需要有效的相对 Markdown 路径`, 'ASSEMBLY_CONFIG');
   }
   if (own(data, 'hooks')) {
-    keys(data.hooks, [...states.hooks, 'require_native', 'managed'], `${label}.hooks`);
+    keys(data.hooks, [...states.hooks, 'require_native', 'managed', 'codex_accounts'], `${label}.hooks`);
     requireThat(!own(data.hooks, 'require_native') || typeof data.hooks.require_native === 'boolean',
       `${label}.hooks.require_native 需要布尔值`, 'ASSEMBLY_CONFIG');
     if (own(data.hooks, 'managed')) {
@@ -118,12 +118,18 @@ export function validateAssemblyLayer(data, label, shared = false) {
           `${label}.hooks.managed.${engine} requires distinct Hook IDs.`, 'ASSEMBLY_CONFIG');
       }
     }
+    if (own(data.hooks, 'codex_accounts')) {
+      const scopes = data.hooks.codex_accounts;
+      requireThat(shared && scopes && typeof scopes === 'object' && !Array.isArray(scopes) && Object.keys(scopes).length <= 32 &&
+        Object.entries(scopes).every(([name, ids]) => isId(name) && Array.isArray(ids) && ids.length <= 64 &&
+          ids.every(isId) && new Set(ids).size === ids.length), `${label}.hooks.codex_accounts needs account IDs and distinct Hook IDs.`, 'ASSEMBLY_CONFIG');
+    }
   }
   for (const [kind, modes] of Object.entries(states)) {
     if (!own(data, kind)) continue;
     if (kind !== 'hooks') keys(data[kind], hasDescriptions(kind) ? [...modes, 'descriptions'] : modes, `${label}.${kind}`);
     for (const [mode, ids] of Object.entries(data[kind])) {
-      if (mode === 'require_native' || mode === 'managed' || hasDescriptions(kind) && mode === 'descriptions') continue;
+      if (['require_native', 'managed', 'codex_accounts'].includes(mode) || hasDescriptions(kind) && mode === 'descriptions') continue;
       requireThat(Array.isArray(ids) && ids.every(kind === 'skills' || kind === 'workflows' ? isId : nativeId),
         `${label}.${kind}.${mode} 需要有效的 ID 列表`, 'ASSEMBLY_CONFIG');
 
@@ -167,7 +173,7 @@ export function mergeAssemblyLayers(layers, conflicts) {
     const selected = new Map();
     for (const [source, layer] of layers) {
       for (const [mode, ids] of Object.entries(layer[kind] ?? {})) {
-        if (mode === 'require_native' || mode === 'managed' || hasDescriptions(kind) && mode === 'descriptions') continue;
+        if (['require_native', 'managed', 'codex_accounts'].includes(mode) || hasDescriptions(kind) && mode === 'descriptions') continue;
         for (const id of ids) {
           const previous = selected.get(id.toLowerCase());
           if (conflicts && previous && previous.mode !== mode) conflicts.push({ kind, name: id, from: previous.source, to: source });
@@ -182,12 +188,18 @@ export function mergeAssemblyLayers(layers, conflicts) {
   }
   const managed = Object.assign({}, ...layers.map(([, layer]) => layer.hooks?.managed));
   if (Object.keys(managed).length) result.hooks.managed = managed;
+  const codexAccounts = Object.assign({}, ...layers.map(([, layer]) => layer.hooks?.codex_accounts));
+  if (Object.keys(codexAccounts).length) {
+    requireThat(!managed.codex?.length, 'Choose Codex Hook IDs by account or engine in the effective env, never both.', 'ASSEMBLY_CONFIG');
+    result.hooks.codex_accounts = codexAccounts;
+  }
   return result;
 }
 
 export function hasAssemblyRequests(assembly, engine) {
   return assembly && (assembly.rules || assembly.instructions || assembly.hooks.require_native || assembly.hooks.selection?.length ||
     (engine ? assembly.hooks.managed?.[engine]?.length : Object.values(assembly.hooks.managed ?? {}).some(ids => ids.length)) ||
+    ((!engine || engine === 'codex') && assembly.hooks.codex_accounts) ||
     Object.keys(states).some(kind => kind !== 'hooks' && assembly[kind].length));
 }
 
@@ -216,5 +228,8 @@ export function compareAssembly(current, desired) {
     return JSON.stringify(from) === JSON.stringify(to) ? [] : [{ engine, from, to }];
   });
   if (managed.length) differences.managedHooks = managed;
+  if (JSON.stringify(current?.hooks?.codex_accounts ?? {}) !== JSON.stringify(desired?.hooks?.codex_accounts ?? {})) {
+    differences.codexHookAccounts = { from: current?.hooks?.codex_accounts ?? {}, to: desired?.hooks?.codex_accounts ?? {} };
+  }
   return differences;
 }

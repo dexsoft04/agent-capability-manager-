@@ -149,6 +149,21 @@ def test_codex(f):
         registration.write_text(json.dumps(baseline))
     print('Codex default and Notebook: independent approval, matchers, positive/negative events, one execution, and rollback')
 
+    f.policy.write_text('version=2\n[hooks.codex_accounts]\ndefault=[]\nnotebook=["session-policy"]\n')
+    (f.config / 'profiles/notebook.toml').write_text('# A named environment, independent of the account.\n')
+    f.device.write_text(f.device_source + '[hookCodexHomes]\n'
+                        f'default={json.dumps(str(f.codex_home))}\nnotebook={json.dumps(str(f.notebook))}\n')
+    default = f.preview('codex', '--env', 'notebook')
+    assert default['codexHookAccount'] == 'default' and 'managedHooks' not in default
+    assert turn(f.managed('codex', '--env', 'notebook'), 'DENY') == ['barrier'] and f.read_trace() == ['barrier']
+    notebook = f.preview('codex-notebook', '--env', 'without')
+    assert notebook['codexHookAccount'] == 'notebook' and notebook['managedHooks']['status'] == 'ready'
+    assert set(turn(f.managed('codex-notebook', '--env', 'without'), 'DENY')) == {'barrier', 'policy'}
+    assert Counter(f.read_trace()) == Counter(['startup', 'policy', 'barrier'])
+    f.policy.write_text('version=2\n[hooks.managed]\nclaude=["session-policy"]\npi=["session-policy"]\n')
+    f.device.write_text(f.device_source)
+    print('Codex HOME scope: the Notebook env did not select Hooks for the default HOME, and the Notebook wrapper selected independently')
+
 
 def test_claude(f):
     script = f.library / 'claude.py'

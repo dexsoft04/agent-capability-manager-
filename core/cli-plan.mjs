@@ -17,7 +17,7 @@ import { programEntry } from './native-discovery.mjs';
 import { applyLaunchKeys } from './native-launch.mjs';
 import { engineEntry } from './engine-entry.mjs';
 import { hasExecutable } from './portable-assets.mjs';
-import { prepareManagedHooks } from './managed-hooks.mjs';
+import { prepareManagedHooks, selectManagedHooks } from './managed-hooks.mjs';
 
 function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt, previewArgv, agentArgv,
   program, entry: parsedEntry }, io) {
@@ -127,6 +127,10 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
   }
   const localDevice = deviceInput ?? declaredDevice ?? readDevice();
   const device = validateDevice(localDevice ?? { version: 1, platform: process.platform }, policy);
+  const scopedCodex = opts.engine === 'codex' && assembly.hooks.codex_accounts;
+  if (scopedCodex) requireThat(!(entryName && !entry) && !variables.some(([name, value]) => typeof value !== 'string' &&
+    ['HOME', 'PATH', 'CODEX_HOME'].includes(name)), 'Cannot verify the effective Codex account HOME.', 'MANAGED_HOOKS');
+  const hookSelection = selectManagedHooks(assembly.hooks, opts.engine, device, nativeAmbient);
   const launchEnvironment = env => applyLaunchKeys(dotenv.length
     ? overlayLaunchVariables(Object.fromEntries(dotenv), Object.entries(env)) : env, variables, helper);
   const target = nativeAdapter && !entry && opts.engine === 'pi' ? managedPiDevice(device, ambient) : { device };
@@ -138,7 +142,7 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
   const plan = nativeAdapter ? prepareNativeSession(policy, device, context, target.installRoot ? callerEnv : nativeAmbient)
     : prepare(policy, device, context, { ...planOptions, inspectNativeSources: !nativeLaunch && action !== 'run' });
   plan.view.issues.push(...entryIssues, ...mcpIssues, ...[target.issue].filter(Boolean));
-  const managed = prepareManagedHooks(assembly.hooks.managed?.[opts.engine], {
+  const managed = prepareManagedHooks(hookSelection.ids, {
     context, device, ambient: nativeAmbient, assets: assemblyAssets(device), argv: agentArgv ?? previewArgv,
     version: () => {
       requireThat(!target.issue && !(entryName && !entry) && !entryIssues.length && !variables.some(([name, value]) => typeof value !== 'string' &&
@@ -147,6 +151,7 @@ function prepareCommand(action, { opts: { skills, mcp, hooks, ...opts }, prompt,
       return probeVersion(entry ? {} : target.device, opts.engine, { ambient: nativeAmbient }).version;
     },
   });
+  if (hookSelection.account) plan.view.codexHookAccount = hookSelection.account;
   if (managed) {
     if (!managed.error && plan.native?.args.some(token => token.startsWith('hooks.'))) {
       managed.error = 'Legacy and managed Codex Hook projection both claim native session arguments.';

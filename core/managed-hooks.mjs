@@ -12,6 +12,24 @@ const table = value => value && typeof value === 'object' && !Array.isArray(valu
 const fields = (value, allowed) => table(value) && Object.keys(value).every(key => allowed.includes(key));
 const check = (condition, reason) => requireThat(condition, reason, 'MANAGED_HOOKS');
 const text = (value, limit) => typeof value === 'string' && value.trim() && value.length <= limit && !value.includes('\0');
+
+export function selectManagedHooks(hooks, engine, device, ambient) {
+  const scopes = engine === 'codex' && hooks.codex_accounts;
+  if (!scopes) return { ids: hooks.managed?.[engine] };
+  const root = ambient.CODEX_HOME || (ambient.HOME && path.join(ambient.HOME, '.codex'));
+  check(root && path.isAbsolute(root), 'Cannot verify the effective Codex account HOME.');
+  const entries = Object.entries(scopes).map(([name, ids]) => {
+    const home = device.hookCodexHomes?.[name];
+    check(home && path.resolve(home) === home && fs.statSync(home, { throwIfNoEntry: false })?.isDirectory() && fs.realpathSync(home) === home,
+      `Codex Hook account ${name} needs a canonical device HOME binding.`);
+    return { name, home, ids };
+  });
+  check(new Set(entries.map(entry => entry.home)).size === entries.length, 'Codex Hook account HOME bindings overlap.');
+  const canonical = fs.existsSync(root) ? fs.realpathSync(root) : root;
+  const match = entries.find(entry => entry.home === canonical);
+  check(!match || root === canonical, 'Managed Codex Hooks need the canonical account HOME.');
+  return { ids: match?.ids ?? [], account: match?.name ?? 'unbound' };
+}
 const localFile = (file, absent = false) => {
   const stat = fs.lstatSync(file, { throwIfNoEntry: false });
   if (!stat && absent) return false;

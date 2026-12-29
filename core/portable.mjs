@@ -24,7 +24,7 @@ import { executable, probeVersion } from './adapters.mjs';
 import { assemblyAssets, prepare } from './plan.mjs';
 import { codexProjectionIssue } from './run.mjs';
 import { prepareNativeSession, managedPiDevice } from './session-assembly.mjs';
-import { prepareManagedHooks } from './managed-hooks.mjs';
+import { prepareManagedHooks, selectManagedHooks } from './managed-hooks.mjs';
 
 const minimalCommon = { '': { data: Buffer.from('version = 2\n').toString('base64'), executable: false } };
 const limitZip = maxBytes + 1024 * 1024;
@@ -57,7 +57,7 @@ function browseSource(source) {
 function commonLayer(files, forTransfer = true) {
   const { description, ...data } = parseUserToml(bytesOf(files['']), 'Common config');
   validateAssemblyLayer(data, 'Common config', true);
-  fail(!forTransfer || !Object.values(data.hooks?.managed ?? {}).some(ids => ids.length),
+  fail(!forTransfer || (!data.hooks?.codex_accounts && !Object.values(data.hooks?.managed ?? {}).some(ids => ids.length)),
     'Managed Hooks require device-bound assets and approvals.', 'PORTABLE_CONFIG');
   fail(!forTransfer || !data.rules || path.posix.basename(data.rules.file) === 'AGENTS.md',
     'Common rules must reference a complete AGENTS.md file.', 'PORTABLE_CONFIG');
@@ -182,7 +182,7 @@ function checkEngine(name, requestedEngine, policyPath, ambient) {
   const target = engine === 'pi' ? managedPiDevice(device, ambient) : { device };
   executable(target.device, engine, ambient, { nativeCodex: process.platform === 'win32' && engine === 'codex', probe: false });
   const assembly = resolveSelection(policy, device, context).assembly;
-  const managed = prepareManagedHooks(assembly.hooks.managed?.[engine], {
+  const managed = prepareManagedHooks(selectManagedHooks(assembly.hooks, engine, device, ambient).ids, {
     context, device, ambient, assets: assemblyAssets(device), version: () => probeVersion(target.device, engine, { ambient }).version,
   });
   const managedIssues = managed?.error ? [managed.error] : [];
