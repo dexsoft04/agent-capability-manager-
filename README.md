@@ -1,6 +1,6 @@
 # Agent Capability Manager（ACM）
 
-ACM 为新会话选择规则、Skill、MCP 等能力，并注入本次启动使用的环境变量。
+ACM 按场景为新会话装配规则、Skill、MCP 等能力并注入启动变量，既节省默认上下文和 Token，也减少模型发现和选择能力的成本。取舍见 [ACM env 设计](docs/env-design.md#目的)。
 
 ## 三步开始
 
