@@ -11,6 +11,7 @@ import { parseArgs } from 'node:util';
 import { probeExecutableVersion } from './adapters.mjs';
 import { AcmError, requireThat } from './config.mjs';
 import { parentDirs } from './native-discovery.mjs';
+import { nativeLaunchArgs } from './native-launch.mjs';
 
 function stageSkill(root, { id, file, mode, explicit }) {
   const source = path.dirname(file);
@@ -278,7 +279,9 @@ export async function launchCodexSessionSkills(spec, native, args, command, opti
   const localClient = (!subcommand || exec) && !externalSession && !profile;
   if (subcommand !== 'app-server' && !localClient || appUtility ||
       flags.some(token => ['--help', '--version', '-h', '-V'].includes(token.rawName))) {
-    return processExit(spec, args, options, () => {
+    // Keep independent filters, but not those whose replacement will not be registered.
+    const passthrough = native.unstagedArgs ? nativeLaunchArgs(native.unstagedArgs, undefined, command) : args;
+    return processExit(spec, passthrough, options, () => {
       verifyHooks?.();
       banner();
     });

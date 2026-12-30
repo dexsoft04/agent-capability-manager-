@@ -20,8 +20,8 @@ function entryInvocation(spec, argv, env) {
     env: { ...env, ACM_WRAPPER_ARGV: JSON.stringify({ script: spec.script, argv }) } };
 }
 
-export function nativeLaunchArgs(plan, prompt, agentArgv) {
-  const args = [...plan.native.args];
+export function nativeLaunchArgs(baseArgs, prompt, agentArgv) {
+  const args = [...baseArgs];
   if (args[0] === '--no-daemon' && agentArgv?.slice(0, agentArgv.includes('--') ? agentArgv.indexOf('--') : undefined).includes('--no-daemon')) args.shift();
   if (agentArgv !== undefined) args.push(...agentArgv);
   else if (prompt !== undefined) args.push('--', prompt);

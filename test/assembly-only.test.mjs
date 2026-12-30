@@ -584,6 +584,55 @@ test('Linux reuses matching already-discovered standard Skills independently of 
   assert.ok(ok(launch()).argv.every(arg => !arg.includes('enabled=true')));
 });
 
+test('Codex preserves ordered named and path rules without re-enabling blocked library Skills', { skip: process.platform !== 'linux' }, t => {
+  const f = fixture(t);
+  const beta = f.abs('home/.agents/skills/beta/SKILL.md');
+  const alpha = f.abs('home/.agents/skills/alpha/SKILL.md');
+  f.put('native/skills/.system/stock-fixture/SKILL.md', '---\nname: stock-fixture\ndescription: Stock fixture.\n---\n');
+  f.put('library/third-party/not-installed/SKILL.md', '---\nname: not-installed\ndescription: Library fixture.\n---\n');
+  f.device.roots['skills-third-party'] = f.abs('library/third-party');
+  f.saveDevice();
+  f.put('home/.agents/acm/config.toml', encodeToml({ version: 2,
+    skills: { visible: ['alpha', 'not-installed'], disabled: ['beta'] } }));
+  const rules = [{ name: 'alpha', enabled: false }, { path: alpha, enabled: true },
+    { name: 'not-installed', enabled: false }];
+  const metadata = () => ok(f.invoke('preview', '--json', '--engine', 'codex'));
+  const launch = () => ok(f.invoke('--', 'codex', '--help'));
+  f.native.skills = { bundled: { enabled: false }, config: rules };
+  const config = f.saveNative();
+  const before = fs.readFileSync(config);
+  assert.equal(metadata().native.selection.skills.find(row => row.id === 'alpha').status, 'native-skill-matched');
+  assert.equal(metadata().native.selection.skills.find(row => row.id === 'not-installed').status, 'skipped');
+  assert.equal(metadata().native.selection.assemblySize.skills.byOrigin.official, undefined);
+  assert.equal(launch().argv.find(a => a.startsWith('skills.config=')),
+    `skills.config=[{name="alpha",enabled=false},{path="${alpha}",enabled=true},{name="not-installed",enabled=false},{path="${beta}",enabled=false}]`);
+  assert.deepEqual(fs.readFileSync(config), before);
+  rules.push({ name: 'alpha', enabled: false });
+  f.saveNative();
+  assert.equal(metadata().native.selection.skills.find(row => row.id === 'alpha').status, 'skipped');
+  assert.match(launch().argv.find(a => a.startsWith('skills.config=')), /enabled=true.*name="alpha",enabled=false/);
+});
+
+test('Codex bypass never hides a native Skill whose staged replacement is skipped', { skip: process.platform !== 'linux' }, t => {
+  const f = fixture(t);
+  const alpha = f.abs('home/.agents/skills/alpha/SKILL.md');
+  const beta = f.abs('home/.agents/skills/beta/SKILL.md');
+  f.put('library/third-party/alpha/SKILL.md', fs.readFileSync(alpha));
+  f.device.roots['skills-third-party'] = f.abs('library/third-party');
+  f.saveDevice();
+  f.put('home/.agents/acm/config.toml', encodeToml({ version: 2, skills: { explicit: ['alpha'], disabled: ['beta'] } }));
+  const view = ok(f.invoke('preview', '--json', '--engine', 'codex'));
+  assert.equal(view.native.selection.skills.find(row => row.id === 'alpha').status, 'session-addition');
+  for (const argv of [['--version'], ['mcp', 'list'], ['--profile', 'other', '--help'], ['--remote', 'unix:///unused']]) {
+    // The fixture stub treats --version in the first argument as a version probe.
+    const launch = ok(f.invoke('--', 'codex', ...argv));
+    assert.equal(launch.argv.find(a => a.startsWith('skills.config=')), `skills.config=[{path="${beta}",enabled=false}]`);
+    assert.deepEqual(launch.argv.slice(-argv.length), argv);
+  }
+  f.put('home/.agents/acm/config.toml', encodeToml({ version: 2, skills: { explicit: ['alpha'] } }));
+  assert.deepEqual(ok(f.invoke('--', 'codex', 'mcp', 'list')).argv, ['mcp', 'list']);
+});
+
 test('symlinked ACM config is readable and CLI install/remove is scoped to the current HOME', unix, t => {
   const f = fixture(t);
   const logical = f.abs('home/.agents/acm'), truth = f.abs('library/acm');

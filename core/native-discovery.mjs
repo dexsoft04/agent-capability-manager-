@@ -98,7 +98,12 @@ function implicitCodex(skill) {
 }
 export const explicitCodex = (skill) => implicitCodex(skill) === false;
 
-export function codexOriginSkills(root, rules = [], plugins = {}, list, skillFiles) {
+export function codexSkillRule(rules, skill) {
+  return rules.findLast(row => row.name !== undefined ? row.name === skill.name :
+    skill.file && (row.path === skill.file || real(row.path) === skill.canonical));
+}
+
+export function codexOriginSkills(root, rules = [], plugins = {}, list, skillFiles, bundledEnabled = true) {
   if (!root || !path.isAbsolute(root)) return [];
   if (!list) {
     const inventory = findSkills();
@@ -130,9 +135,9 @@ export function codexOriginSkills(root, rules = [], plugins = {}, list, skillFil
   const rows = new Map();
   for (const skill of list.values()) {
     const plugin = skill.scope === 'plugin' && [...chosenPlugins].find(([dir]) => skill.file.startsWith(dir + path.sep))?.[1];
-    if (skill.scope !== 'system' && !plugin) continue;
+    if (!plugin && (skill.scope !== 'system' || bundledEnabled === false)) continue;
     try {
-      const mode = rules.some(row => row.path === skill.file && row.enabled === false) ? 'disabled' : explicitCodex(skill) ? 'explicit' : 'visible';
+      const mode = codexSkillRule(rules, skill)?.enabled === false ? 'disabled' : explicitCodex(skill) ? 'explicit' : 'visible';
       const id = plugin ? `${plugin.name}:${skill.name}` : skill.name;
       if (rows.has(id)) continue;
       rows.set(id, { id, mode, origin: plugin ? 'plugin' : 'official', status: 'native-skill-matched',

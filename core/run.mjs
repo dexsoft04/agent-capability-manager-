@@ -45,10 +45,12 @@ export async function run(policy, device, context, { expect, auth = false, promp
     const env = launchEnvironment({ ...ambient, ...plan.native?.envOverrides });
     let native = plan.native;
     if (plan.managedHooks) {
-      const args = native.args[0] === '--no-daemon' ? native.args.slice(1) : native.args;
-      native = { ...native, args: ['--no-daemon', ...plan.managedHooks.args, ...args] };
+      const withHooks = args => ['--no-daemon', ...plan.managedHooks.args,
+        ...(args[0] === '--no-daemon' ? args.slice(1) : args)];
+      native = { ...native, args: withHooks(native.args),
+        ...(native.unstagedArgs && { unstagedArgs: withHooks(native.unstagedArgs) }) };
     }
-    const args = native ? nativeLaunchArgs({ native }, prompt, agentArgv) : agentArgv;
+    const args = native ? nativeLaunchArgs(native.args, prompt, agentArgv) : agentArgv;
     const options = { cwd, env };
     const banner = () => beforeLaunch?.(plan.view.native?.selection?.assemblySize);
     const verifyHooks = plan.managedHooks?.verify;
