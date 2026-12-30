@@ -65,7 +65,11 @@ Linux 上可在 Orca Settings → Agents 的 **Command** 栏使用 `acm -- codex
 
 Linux Codex 可将可信库中尚未原生注册的选中 Skill 投递到本次 app-server 的技能目录。ACM 在协议初始化后调用原生 `skills/extraRoots/set`，保留宿主另行提交的额外目录。普通本机 TUI 和 `codex exec` 通过私有 Unix WebSocket 使用本次 app-server，仍由原生 Codex 客户端启动。仅显式调用的会话副本带有原生调用策略，原件不受写入。在 TUI 中可键入 `$技能名` 后按 Tab 接受原生候选。独立引擎管理、显式原生 profile、远端及云入口保持原生启动行为。
 
-**Codex 0.180.0 的显式 Skill 限制（本地回环已复现）。** 对已被 Codex 发现且启用的 Skill，`turn/start` 能将结构化 `skill{name,path}` 的正文和路径送入首个模型请求；运行中的 `turn/steer` 接受相同输入，但只将用户文本送入下一请求。这与 Skill 是否由 ACM 装配无关。需要直接使用正文时，可等当前回复结束，在同一会话发起新一轮；这不是运行中 steer 的修复，也不需要把显式 Skill 改为默认可见。保持 steer 语义的修复应由 Codex 在消费 steer 输入时复用原生 Skill 注入流程，ACM 不读取或拼接 Skill 正文来替代引擎。
+**Codex 0.180.0 的显式 Skill 限制（本地回环已复现）。** 对已被 Codex 发现且启用的 Skill，`turn/start` 能将结构化 `skill{name,path}` 的正文和路径送入首个模型请求；运行中的 `turn/steer` 接受相同输入，但只将用户文本送入下一请求。这与 Skill 是否由 ACM 装配无关。保持 steer 语义的修复应由 Codex 在消费 steer 输入时复用原生 Skill 注入流程，ACM 不读取或拼接 Skill 正文来替代引擎。
+
+- **Orca 1.4.327 桌面 Codex Chat：选中 `$` 菜单中的 Skill 后排队发送，不必盯着当前回复。** 普通聊天用 Settings → Chat UI → Behavior → **Queue follow-ups**（默认开启）；被 Orca 识别为 Bot 工作区的聊天用 Settings → Bots → **Queue follow-ups while a bot works**（默认关闭）。开启时用平常的发送键；若平时用 steer，可在有草稿时使用输入框提示的本次反转快捷键（默认 `Enter` 发送时，Linux 为 `Ctrl+Enter`、macOS 为 `Cmd+Enter`）；也可按住对应修饰键，点出现的 **Queue**。不要选 **Steer queued**；空输入框的反转快捷键可能立即发送队首。
+- 桌面队列保留 Skill 名称及路径，普通回复结束后以新一轮的 `turn/start` 发送，仍须通过 Codex 的可用性核对。设置影响对应聊天面的所有跟进；没有仅对显式 Skill 自动排队的设置。自主 `/goal` 推进时 Orca 也可能在步骤边界提前投递队列，不能用排队保证新开一轮。
+- **CLI 不等同于桌面选中 Skill。** `orca agent send <id> <text>` 默认排队，`--now` 才是 steer；CLI 接收的是文本，不携带桌面选中的结构化 `name/path`。
 
 交互式 TTY 启动在原生程序输出前向 stderr 打印选择和来源。提示以 `▶ ` 开头。已安装程序从同一发行目录的 `release.json` 读取版本和 UTC 构建日期，版本部分与 `acm --version` 一致，例如 `acm(0.1.0 2026-12-25)`。源码直接运行时只显示 `package.json` 中的版本。安装收据中的 `version` 仍为原始版本号。多个 env 用逗号连接。
 
