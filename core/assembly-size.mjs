@@ -1,21 +1,13 @@
-import fs from 'node:fs';
-import { skillSummary } from './skill-summary.mjs';
+import { readSkillSummary } from './skill-summary.mjs';
 
 export const skillOrigins = ['self', 'third-party', 'plugin', 'official'];
 export const libraryOrigin = value => value === 'personal' || value === 'self-developed' ? 'self' :
   skillOrigins.includes(value) ? value : 'unknown';
+export const contextSources = Symbol('ACM context sources');
 
 export function skillIndexBytes(file, id) {
-  try {
-    const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
-    try {
-      if (!fs.fstatSync(fd).isFile()) return;
-      const buffer = Buffer.alloc(8192);
-      const text = buffer.subarray(0, fs.readSync(fd, buffer)).toString('utf8');
-      const description = skillSummary(text, id)?.description;
-      if (description) return Buffer.byteLength(`${id}\n${description}`);
-    } finally { fs.closeSync(fd); }
-  } catch { /* Metadata is an estimate and does not gate launch. */ }
+  const description = readSkillSummary(file, id)?.description;
+  if (description) return Buffer.byteLength(`${id}\n${description}`);
 }
 
 const installedModes = new Set(['native-skill-matched', 'native-candidate', 'session-addition', 'prompt-filtered',
@@ -23,7 +15,7 @@ const installedModes = new Set(['native-skill-matched', 'native-candidate', 'ses
 const countModes = rows => ({ visible: rows.filter(row => row.mode === 'visible').length,
   explicit: rows.filter(row => row.mode === 'explicit').length, disabled: rows.filter(row => row.mode === 'disabled').length });
 
-export function assemblySize(skills = [], mcp = [], guidance = []) {
+export function assemblySize(skills = [], mcp = [], guidance = [], { inventoriesNativeSkills = false } = {}) {
   const active = skills.filter(row => installedModes.has(row.status));
   const unverified = skills.filter(row => !installedModes.has(row.status));
   const visible = active.filter(row => row.mode === 'visible');
@@ -45,9 +37,18 @@ export function assemblySize(skills = [], mcp = [], guidance = []) {
   }));
   const modes = countModes(active);
   if (!modes.visible && unverified.some(row => row.mode === 'visible')) delete modes.visible;
-  return {
+  const result = {
     ...(active.length > 0 && { skills: { ...modes, byOrigin, ...(unverified.length > 0 && { unverified: countModes(unverified) }) } }),
     ...(servers.length > 0 && { mcp: { servers: servers.length, ...(hasTools && { tools: tools.length }) } }),
     ...(Object.keys(estimate).length > 0 && { contextBytes: Object.values(estimate).reduce((sum, value) => sum + value, 0), ...estimate }),
   };
+  // The breakdown is advisory presentation data. Keep existing JSON, hashes and totals stable.
+  const sumOrigin = origin => indexed.filter(row => row.origin === origin).reduce((sum, row) => sum + row.indexBytes, 0);
+  const official = sumOrigin('official');
+  const plugin = sumOrigin('plugin');
+  Object.defineProperty(result, contextSources, { value: {
+    ...(inventoriesNativeSkills && { official, plugin }),
+    managed: result.contextBytes === undefined ? undefined : result.contextBytes - official - plugin,
+  } });
+  return result;
 }

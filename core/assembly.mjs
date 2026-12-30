@@ -1,14 +1,17 @@
 import path from 'node:path';
 import { isId, isRelative, own, requireThat } from './config.mjs';
 
+export const skillModes = ['visible', 'explicit', 'disabled'];
+export const managedHookEngines = ['codex', 'claude', 'pi'];
 const states = {
-  skills: ['visible', 'explicit', 'disabled'],
+  skills: skillModes,
   mcp: ['enabled', 'required', 'disabled'],
   subagents: ['enabled', 'disabled'],
   workflows: ['explicit', 'disabled'],
   hooks: ['enabled', 'required', 'disabled'],
 };
 const nativeId = id => typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(id);
+const hasDescriptions = kind => kind === 'skills' || kind === 'mcp';
 const documentPath = (file, kind) => isRelative(file) &&
   (kind === 'rules' ? /^AGENTS(?:\.[a-z0-9]+(?:-[a-z0-9]+)*)?\.md$/.test(path.posix.basename(file)) :
     file.endsWith('.md') && !/^agents(?:\.override)?\.md$/i.test(path.posix.basename(file)));
@@ -105,21 +108,49 @@ export function validateAssemblyLayer(data, label, shared = false) {
     requireThat(documentPath(data[kind].file, kind), `${label}.${kind}.file 需要有效的相对 Markdown 路径`, 'ASSEMBLY_CONFIG');
   }
   if (own(data, 'hooks')) {
-    keys(data.hooks, [...states.hooks, 'require_native'], `${label}.hooks`);
+    keys(data.hooks, [...states.hooks, 'require_native', 'managed', 'codex_accounts'], `${label}.hooks`);
     requireThat(!own(data.hooks, 'require_native') || typeof data.hooks.require_native === 'boolean',
       `${label}.hooks.require_native 需要布尔值`, 'ASSEMBLY_CONFIG');
+    if (own(data.hooks, 'managed')) {
+      keys(data.hooks.managed, managedHookEngines, `${label}.hooks.managed`);
+      for (const [engine, ids] of Object.entries(data.hooks.managed)) {
+        requireThat(Array.isArray(ids) && ids.length <= 64 && ids.every(isId) && new Set(ids).size === ids.length,
+          `${label}.hooks.managed.${engine} requires distinct Hook IDs.`, 'ASSEMBLY_CONFIG');
+      }
+    }
+    if (own(data.hooks, 'codex_accounts')) {
+      const scopes = data.hooks.codex_accounts;
+      requireThat(shared && scopes && typeof scopes === 'object' && !Array.isArray(scopes) && Object.keys(scopes).length <= 32 &&
+        Object.entries(scopes).every(([name, ids]) => isId(name) && Array.isArray(ids) && ids.length <= 64 &&
+          ids.every(isId) && new Set(ids).size === ids.length), `${label}.hooks.codex_accounts needs account IDs and distinct Hook IDs.`, 'ASSEMBLY_CONFIG');
+    }
   }
   for (const [kind, modes] of Object.entries(states)) {
     if (!own(data, kind)) continue;
-    if (kind !== 'hooks') keys(data[kind], modes, `${label}.${kind}`);
+    if (kind !== 'hooks') keys(data[kind], hasDescriptions(kind) ? [...modes, 'descriptions'] : modes, `${label}.${kind}`);
     for (const [mode, ids] of Object.entries(data[kind])) {
-      if (mode === 'require_native') continue;
+      if (['require_native', 'managed', 'codex_accounts'].includes(mode) || hasDescriptions(kind) && mode === 'descriptions') continue;
       requireThat(Array.isArray(ids) && ids.every(kind === 'skills' || kind === 'workflows' ? isId : nativeId),
         `${label}.${kind}.${mode} 需要有效的 ID 列表`, 'ASSEMBLY_CONFIG');
 
     }
   }
   return data;
+}
+
+export function capabilityDescriptions(layers, kind) {
+  const descriptions = new Map();
+  const validId = kind === 'mcp' ? nativeId : isId;
+  for (const [, layer] of layers) {
+    const table = layer[kind]?.descriptions;
+    if (!table || typeof table !== 'object' || Array.isArray(table)) continue;
+    for (const [id, value] of Object.entries(table)) {
+      if (!validId(id) || typeof value !== 'string' || /[\p{Cc}\p{Cf}\u2028\u2029]/u.test(value)) continue;
+      const purpose = value.trim();
+      if (purpose && [...purpose].length <= 160) descriptions.set(id.toLowerCase(), purpose);
+    }
+  }
+  return descriptions;
 }
 
 export function mergeAssembly(shared, profile = {}) {
@@ -142,7 +173,7 @@ export function mergeAssemblyLayers(layers, conflicts) {
     const selected = new Map();
     for (const [source, layer] of layers) {
       for (const [mode, ids] of Object.entries(layer[kind] ?? {})) {
-        if (mode === 'require_native') continue;
+        if (['require_native', 'managed', 'codex_accounts'].includes(mode) || hasDescriptions(kind) && mode === 'descriptions') continue;
         for (const id of ids) {
           const previous = selected.get(id.toLowerCase());
           if (conflicts && previous && previous.mode !== mode) conflicts.push({ kind, name: id, from: previous.source, to: source });
@@ -155,11 +186,20 @@ export function mergeAssemblyLayers(layers, conflicts) {
     result[kind] = kind === 'hooks' ? { require_native: layers.some(([, layer]) => layer.hooks?.require_native === true),
       ...(rows.length && { selection: rows }) } : rows;
   }
+  const managed = Object.assign({}, ...layers.map(([, layer]) => layer.hooks?.managed));
+  if (Object.keys(managed).length) result.hooks.managed = managed;
+  const codexAccounts = Object.assign({}, ...layers.map(([, layer]) => layer.hooks?.codex_accounts));
+  if (Object.keys(codexAccounts).length) {
+    requireThat(!managed.codex?.length, 'Choose Codex Hook IDs by account or engine in the effective env, never both.', 'ASSEMBLY_CONFIG');
+    result.hooks.codex_accounts = codexAccounts;
+  }
   return result;
 }
 
-export function hasAssemblyRequests(assembly) {
+export function hasAssemblyRequests(assembly, engine) {
   return assembly && (assembly.rules || assembly.instructions || assembly.hooks.require_native || assembly.hooks.selection?.length ||
+    (engine ? assembly.hooks.managed?.[engine]?.length : Object.values(assembly.hooks.managed ?? {}).some(ids => ids.length)) ||
+    ((!engine || engine === 'codex') && assembly.hooks.codex_accounts) ||
     Object.keys(states).some(kind => kind !== 'hooks' && assembly[kind].length));
 }
 
@@ -182,5 +222,14 @@ export function compareAssembly(current, desired) {
   const from = current?.hooks?.require_native === true;
   const to = desired?.hooks?.require_native === true;
   if (from !== to) differences.requireNativeHooks = { from, to };
+  const managed = managedHookEngines.flatMap(engine => {
+    const from = current?.hooks?.managed?.[engine] ?? [];
+    const to = desired?.hooks?.managed?.[engine] ?? [];
+    return JSON.stringify(from) === JSON.stringify(to) ? [] : [{ engine, from, to }];
+  });
+  if (managed.length) differences.managedHooks = managed;
+  if (JSON.stringify(current?.hooks?.codex_accounts ?? {}) !== JSON.stringify(desired?.hooks?.codex_accounts ?? {})) {
+    differences.codexHookAccounts = { from: current?.hooks?.codex_accounts ?? {}, to: desired?.hooks?.codex_accounts ?? {} };
+  }
   return differences;
 }

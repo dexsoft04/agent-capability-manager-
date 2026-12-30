@@ -8,6 +8,9 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { encodeToml, loadPolicy, resolveSelection } from '../core/config.mjs';
 import { prepareCodexNative } from '../core/native-verify.mjs';
+import { engines } from '../core/config.mjs';
+import { adapters } from '../core/adapters.mjs';
+import { compareEnginePlans } from '../core/engine-consistency.mjs';
 
 const cli = fileURLToPath(new URL('../bin/acm.mjs', import.meta.url));
 const installer = fileURLToPath(new URL('../scripts/install-acm.mjs', import.meta.url));
@@ -147,6 +150,161 @@ test('local readiness checks native MCP executables and doctor summarizes native
   assert.equal(missing.status, 2);
   assert.match(JSON.parse(missing.stdout).issues.join(), /MCP fixture-server.*unavailable/);
   assert.ok(!ok(f.invoke('--env', 'sample', '--', 'codex')).argv.includes('mcp_servers.fixture-server.required=true'));
+});
+
+test('doctor compares each registered adapter and distinguishes a planned native source from a gap', unix, t => {
+  const f = fixture(t);
+  assert.deepEqual([...engines].sort(), Object.keys(adapters).sort());
+  const result = f.invoke('doctor', '--all-engines', '--env', 'sample', '--json');
+  assert.equal(result.status, 2, result.stderr);
+  const report = JSON.parse(result.stdout);
+  assert.deepEqual(report.engines, engines);
+  assert.equal(report.evidence, 'planned-only');
+  const role = report.capabilities.find(row => row.id === 'fixture_agent');
+  assert.equal(role.engines.codex.status, 'native-definition-matched');
+  for (const engine of engines.filter(name => name !== 'codex')) {
+    assert.equal(role.engines[engine].result, 'gap');
+  }
+  assert.match(role.engines.pi.reason, /trusted ACM role library/);
+  const extra = compareEnginePlans({ subagents: [{ id: 'role', mode: 'enabled' }] }, {
+    source: { subagents: [{ id: 'role', status: 'native-project-role-preserved' }] },
+    added: { subagents: [{ id: 'role', status: 'native-project-role-preserved', nativeTrust: 'locally-untrusted' }] },
+  });
+  assert.equal(extra.capabilities[0].engines.source.result, 'native-evidence-needed');
+  assert.equal(extra.gaps[0].engine, 'added');
+  assert.equal(extra.gaps[0].result, 'gap');
+});
+
+test('preview lists inherited Skill purposes without changing plans or native launch', unix, t => {
+  const f = fixture(t);
+  const root = 'home/.agents/acm/';
+  const project = { include: ['sample'], skills: { disabled: ['alpha'] } };
+  f.put(root + 'profiles/project.toml', encodeToml(project));
+  f.put('native/skills/.system/sample-official/SKILL.md', '---\nname: sample-official\ndescription: >-\n  Built-in summary.\n---\nBody.\n');
+  f.native.plugins = { 'sample@fixtures': { enabled: true } };
+  f.saveNative();
+  f.put('native/plugins/cache/fixtures/sample/1/.codex-plugin/plugin.json', '{"name":"sample"}');
+  f.put('native/plugins/cache/fixtures/sample/1/skills/format/SKILL.md', '---\nname: format\ndescription: Format text.\n---\nHidden body.\n');
+  const native = ['--engine', 'codex', '--env', 'sample'];
+  const launch = ['--env', 'sample', '--', 'codex', 'Synthetic prompt'];
+  const before = ok(f.invoke('preview', ...native, '--json'));
+  const argv = ok(f.invoke(...launch)).argv;
+  const human = (...args) => {
+    const result = f.invoke(...args);
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    return result.stdout;
+  };
+  assert.match(human('preview', ...native), /alpha +Auto +Fixture skill\./);
+  assert.match(human('preview', ...native), /Hooks +Selected 0 +Managed 0\nNative Hooks +Required\nRegistrations +Verified 1/);
+  assert.match(human('preview', ...native), /^native +SessionStart 1\.1 +registered +No description available$/m);
+
+  f.policy.skills.descriptions = { alpha: '公共用途。', beta: '另一个用途。', 'doc-only': 'Unselected.' };
+  f.policy.mcp.descriptions = { 'fixture-server': 'Search fixture records.' };
+  f.profile.skills.descriptions = { alpha: '继承层用途。', beta: ' ' };
+  f.profile.mcp = { descriptions: { 'Fixture-server': '查询 fixture records 与事件。' } };
+  project.skills.descriptions = { beta: '项目用途。' };
+  f.put(root + 'config.toml', encodeToml(f.policy));
+  f.put(root + 'profiles/sample.toml', encodeToml(f.profile));
+  f.put(root + 'profiles/project.toml', encodeToml(project));
+  assert.deepEqual(ok(f.invoke('preview', ...native, '--skills', '--json')), before);
+  assert.deepEqual(ok(f.invoke(...launch)).argv, argv);
+  const nativePreview = human('preview', ...native);
+  assert.match(nativePreview, /alpha +Auto +继承层用途。/);
+  assert.match(nativePreview, /beta +- +另一个用途。/);
+  assert.match(nativePreview, /sample-official +Auto +Built-in summary\./);
+  assert.match(nativePreview, /sample:format +Auto +Format text\./);
+  assert.match(nativePreview, /^Type +Source +Scope +Path$/m);
+  assert.match(nativePreview, /^Rules +ACM +sample +\//m);
+  assert.match(nativePreview, /^Rules +Native +project +\//m);
+  assert.match(nativePreview, /^Instructions +ACM +sample +\//m);
+  assert.doesNotMatch(nativePreview, /Native path matched|Session delivery planned/);
+  const rules = f.abs('library/rules/dev/AGENTS.md');
+  const nativeRule = f.abs('native/AGENTS.md');
+  const projectRule = f.abs('work/AGENTS.override.md');
+  const instructions = f.abs('library/notes/sample.md');
+  for (const file of [rules, projectRule, instructions]) {
+    assert.equal(nativePreview.split(file).length, 2);
+  }
+  assert.ok(!nativePreview.includes(nativeRule));
+  assert.ok(nativePreview.indexOf(rules) < nativePreview.indexOf(projectRule));
+  assert.doesNotMatch(nativePreview, /^    .*\/work\/AGENTS\.md$/m);
+  assert.match(nativePreview, /^native +fixture-server +enabled +查询 fixture records 与事件。$/m);
+  assert.doesNotMatch(nativePreview, /Hidden body|doc-only|\/usr\/bin\/true|Fixture independent developer text/);
+  const verbose = human('preview', ...native, '--verbose');
+  assert.match(verbose, /^Rules\n  ACM \/ sample +Native path matched$/m);
+  assert.match(verbose, /^Instructions\n  ACM \/ sample +Session delivery planned$/m);
+  assert.ok(verbose.includes(nativeRule));
+  assert.deepEqual(ok(f.invoke('preview', ...native, '--json', '--verbose')), before);
+  const common = human('preview');
+  assert.match(common, /alpha +Auto +公共用途。/);
+  assert.match(common, /^common +fixture-server +enabled +Search fixture records\.$/m);
+  const named = human('preview', '--env', 'project');
+  assert.match(named, /alpha +- +继承层用途。/);
+  assert.match(named, /beta +- +项目用途。/);
+  assert.match(human('desc', 'project', '--skills'), /项目用途。/);
+
+  const ids = Array.from({ length: 40 }, (_, index) => `notebook-${String(index).padStart(2, '0')}`);
+  f.put(root + 'profiles/notebook.toml', encodeToml({ skills: { explicit: ids } }));
+  f.put('work/.env', 'ACM_ENVS=notebook\n');
+  const notebook = human('preview');
+  assert.match(notebook, /^Env +notebook\b/);
+  assert.equal(notebook.match(/notebook-\d+ +Manual +No description available/g)?.length, ids.length);
+  assert.equal(human('preview', '--skills'), notebook);
+});
+
+test('text preview resolves only effective guidance and distinguishes missing or rejected paths', unix, t => {
+  const f = fixture(t);
+  const rulesRoot = 'home/long directory with spaces/配置与工程约束';
+  const inherited = 'inherited/AGENTS.md';
+  const original = f.put(`${rulesRoot}/${inherited}`, 'Inherited project rules.\n');
+  f.device.roots.rules = f.abs(rulesRoot);
+  f.saveDevice();
+  const root = 'home/.agents/acm/';
+  f.put(root + 'config.toml', encodeToml({ ...f.policy, rules: { file: 'dev/AGENTS.md' } }));
+  f.put(root + 'profiles/base-guide.toml', encodeToml({ rules: { file: inherited } }));
+  f.put(root + 'profiles/guide.toml', encodeToml({ include: ['base-guide'], instructions: { file: 'missing.md' } }));
+  const result = f.invoke('preview', '--env', 'guide');
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^Rules +ACM +base-guide +~\//m);
+  assert.match(result.stdout, /Engine +Unspecified/);
+  assert.ok(result.stdout.includes(`~/${path.relative(f.home, original)}`));
+  assert.ok(!result.stdout.includes(original));
+  assert.ok(!result.stdout.includes(f.abs('library/rules/dev/AGENTS.md')));
+  assert.match(result.stdout, /^Issues +1\n  Instructions \(ACM guide\) +Source missing +\//m);
+  assert.ok(result.stdout.includes(f.abs('library/notes/missing.md')));
+  fs.symlinkSync(f.abs('library/notes/sample.md'), f.abs('library/notes/missing.md'));
+  const redirected = f.invoke('preview', '--env', 'guide');
+  assert.match(redirected.stdout, /^Issues +1\n  Instructions \(ACM guide\) +Source unverified +\//m);
+  assert.ok(!redirected.stdout.includes(f.abs('library/notes/sample.md')));
+  const outside = f.put(`home-other/${inherited}`, 'A rule outside HOME.\n');
+  f.device.roots.rules = f.abs('home-other');
+  f.saveDevice();
+  assert.ok(f.invoke('preview', '--env', 'guide').stdout.includes(outside));
+});
+
+test('preview reports conflicting rules and groups repeated native entries by their resolved path', unix, t => {
+  const f = fixture(t);
+  const args = ['preview', '--env', 'sample', 'codex'];
+  const rules = f.abs('library/rules/dev/AGENTS.md');
+  const override = f.abs('work/AGENTS.override.md');
+  fs.unlinkSync(override);
+  fs.symlinkSync(rules, override);
+  const repeated = f.invoke(...args);
+  assert.equal(repeated.status, 0, repeated.stderr);
+  assert.equal(repeated.stdout.split(rules).length, 2);
+  assert.ok(!repeated.stdout.includes(override));
+  assert.match(repeated.stdout, /同一整份规则在多个原生入口重复出现/);
+  const verbose = f.invoke(...args, '--verbose');
+  assert.equal(verbose.status, 0, verbose.stderr);
+  assert.ok(verbose.stdout.includes(override));
+  assert.match(verbose.stdout, /Native entries +2/);
+  fs.unlinkSync(override);
+  const mismatch = f.put('native/AGENTS.override.md', 'A different native rule.\n');
+  const conflict = f.invoke(...args);
+  assert.equal(conflict.status, 0, conflict.stderr);
+  assert.ok(conflict.stdout.includes(mismatch) && conflict.stdout.includes(rules));
+  assert.match(conflict.stdout, /^Rules +Native +user +\//m);
+  assert.match(conflict.stdout, /指向不同原件/);
 });
 
 test('a verified prefixed entry checks the wrapper’s Codex home and preserves native arguments', unix, t => {
@@ -426,6 +584,55 @@ test('Linux reuses matching already-discovered standard Skills independently of 
   assert.ok(ok(launch()).argv.every(arg => !arg.includes('enabled=true')));
 });
 
+test('Codex preserves ordered named and path rules without re-enabling blocked library Skills', { skip: process.platform !== 'linux' }, t => {
+  const f = fixture(t);
+  const beta = f.abs('home/.agents/skills/beta/SKILL.md');
+  const alpha = f.abs('home/.agents/skills/alpha/SKILL.md');
+  f.put('native/skills/.system/stock-fixture/SKILL.md', '---\nname: stock-fixture\ndescription: Stock fixture.\n---\n');
+  f.put('library/third-party/not-installed/SKILL.md', '---\nname: not-installed\ndescription: Library fixture.\n---\n');
+  f.device.roots['skills-third-party'] = f.abs('library/third-party');
+  f.saveDevice();
+  f.put('home/.agents/acm/config.toml', encodeToml({ version: 2,
+    skills: { visible: ['alpha', 'not-installed'], disabled: ['beta'] } }));
+  const rules = [{ name: 'alpha', enabled: false }, { path: alpha, enabled: true },
+    { name: 'not-installed', enabled: false }];
+  const metadata = () => ok(f.invoke('preview', '--json', '--engine', 'codex'));
+  const launch = () => ok(f.invoke('--', 'codex', '--help'));
+  f.native.skills = { bundled: { enabled: false }, config: rules };
+  const config = f.saveNative();
+  const before = fs.readFileSync(config);
+  assert.equal(metadata().native.selection.skills.find(row => row.id === 'alpha').status, 'native-skill-matched');
+  assert.equal(metadata().native.selection.skills.find(row => row.id === 'not-installed').status, 'skipped');
+  assert.equal(metadata().native.selection.assemblySize.skills.byOrigin.official, undefined);
+  assert.equal(launch().argv.find(a => a.startsWith('skills.config=')),
+    `skills.config=[{name="alpha",enabled=false},{path="${alpha}",enabled=true},{name="not-installed",enabled=false},{path="${beta}",enabled=false}]`);
+  assert.deepEqual(fs.readFileSync(config), before);
+  rules.push({ name: 'alpha', enabled: false });
+  f.saveNative();
+  assert.equal(metadata().native.selection.skills.find(row => row.id === 'alpha').status, 'skipped');
+  assert.match(launch().argv.find(a => a.startsWith('skills.config=')), /enabled=true.*name="alpha",enabled=false/);
+});
+
+test('Codex bypass never hides a native Skill whose staged replacement is skipped', { skip: process.platform !== 'linux' }, t => {
+  const f = fixture(t);
+  const alpha = f.abs('home/.agents/skills/alpha/SKILL.md');
+  const beta = f.abs('home/.agents/skills/beta/SKILL.md');
+  f.put('library/third-party/alpha/SKILL.md', fs.readFileSync(alpha));
+  f.device.roots['skills-third-party'] = f.abs('library/third-party');
+  f.saveDevice();
+  f.put('home/.agents/acm/config.toml', encodeToml({ version: 2, skills: { explicit: ['alpha'], disabled: ['beta'] } }));
+  const view = ok(f.invoke('preview', '--json', '--engine', 'codex'));
+  assert.equal(view.native.selection.skills.find(row => row.id === 'alpha').status, 'session-addition');
+  for (const argv of [['--version'], ['mcp', 'list'], ['--profile', 'other', '--help'], ['--remote', 'unix:///unused']]) {
+    // The fixture stub treats --version in the first argument as a version probe.
+    const launch = ok(f.invoke('--', 'codex', ...argv));
+    assert.equal(launch.argv.find(a => a.startsWith('skills.config=')), `skills.config=[{path="${beta}",enabled=false}]`);
+    assert.deepEqual(launch.argv.slice(-argv.length), argv);
+  }
+  f.put('home/.agents/acm/config.toml', encodeToml({ version: 2, skills: { explicit: ['alpha'] } }));
+  assert.deepEqual(ok(f.invoke('--', 'codex', 'mcp', 'list')).argv, ['mcp', 'list']);
+});
+
 test('symlinked ACM config is readable and CLI install/remove is scoped to the current HOME', unix, t => {
   const f = fixture(t);
   const logical = f.abs('home/.agents/acm'), truth = f.abs('library/acm');
@@ -594,6 +801,16 @@ test('asset placement refuses libraries reached through an existing native direc
   assert.ok(!fs.existsSync(path.join(library, 'new-skill')));
 });
 
+test('asset placement protects an external program’s state from library writes', unix, t => {
+  const f = fixture(t);
+  f.env.DSH_HOME = f.abs('external-state');
+  const library = path.dirname(f.put('external-state/skills/inventory.txt', 'Synthetic.\n'));
+  f.device.roots['skills-third-party'] = library;
+  f.saveDevice();
+  denied(f.invoke('asset-path', '--kind', 'third-party', '--id', 'new-skill'), /ASSET_ROOT/);
+  assert.deepEqual(fs.readdirSync(library), ['inventory.txt']);
+});
+
 test('session sources preserve native approval, required tools and registered Hooks', unix, t => {
   const f = fixture(t);
   f.device.roots.mcp = f.abs('library/mcp');
@@ -622,6 +839,42 @@ test('session sources preserve native approval, required tools and registered Ho
   assert.match(ok(f.invoke('preview', '--json', '--env', 'sample', '--engine', 'codex')).issues.join(), /Hook example_guard.*唯一/);
   fs.rmSync(f.abs('library/hooks/hooks.json'));
   assert.match(ok(f.invoke('preview', '--json', '--env', 'sample', '--engine', 'codex')).issues.join(), /已注册.*不禁用/);
+});
+
+test('identical legacy and managed Codex slots are delivered once across environment switches', { skip: process.platform !== 'linux' }, t => {
+  const f = fixture(t);
+  f.put('stub.mjs', `if (process.argv[2] === '--version') console.log('codex-cli 0.180.0');
+    else console.log(JSON.stringify(process.argv.slice(2)));`);
+  const file = f.put('library/hooks/session_gate.py', '# Fixture.\n');
+  const other = f.put('library/hooks/other_gate.py', '# Fixture.\n');
+  const handler = script => ({ type: 'command', command: `/usr/bin/python3 -I ${script}` });
+  const state = f.native.hooks.state;
+  const identity = { event_name: 'user_prompt_submit', hooks: [{ async: false, command: handler(file).command, timeout: 600, type: 'command' }] };
+  state['/<session-flags>/config.toml:user_prompt_submit:0:0'] = { trusted_hash: 'sha256:' + hash(JSON.stringify(identity)) };
+  f.saveNative();
+  f.device.roots.hooks = f.abs('library/hooks');
+  f.saveDevice();
+  f.put('library/hooks/hooks.json', JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [handler(file)] }] } }));
+  f.put('library/hooks/managed/codex.json', JSON.stringify({ version: 1, files: { 'session_gate.py': hash('# Fixture.\n') },
+    groups: { UserPromptSubmit: [{ id: 'session-policy', hooks: [handler(file)] }] } }));
+  f.put('home/.agents/acm/config.toml', 'version=2\n[hooks]\nrequired=["session_gate"]\n[hooks.managed]\ncodex=["session-policy"]\n');
+  f.put('home/.agents/acm/profiles/off.toml', '[hooks]\ndisabled=["session_gate"]\n[hooks.managed]\ncodex=[]\n');
+  const launch = (...flags) => f.invoke(...flags, '--', 'codex');
+  const hookArgs = argv => argv.filter(arg => arg.startsWith('hooks.UserPromptSubmit='));
+  const first = ok(launch());
+  assert.equal(hookArgs(first).length, 1);
+  assert.ok(hookArgs(first)[0].includes(file));
+  assert.deepEqual(hookArgs(ok(launch('--env', 'off'))), []);
+  assert.deepEqual(ok(launch()), first);
+
+  // Keep the other legacy claim independently trusted in a different event slot.
+  const otherCommand = handler(other);
+  const otherIdentity = { event_name: 'session_start', hooks: [{ async: false, command: otherCommand.command, timeout: 600, type: 'command' }] };
+  state['/<session-flags>/config.toml:session_start:0:0'] = { trusted_hash: 'sha256:' + hash(JSON.stringify(otherIdentity)) };
+  f.saveNative();
+  f.put('library/hooks/hooks.json', JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [handler(file)] }], SessionStart: [{ hooks: [otherCommand] }] } }));
+  f.put('home/.agents/acm/config.toml', 'version=2\n[hooks]\nrequired=["session_gate","other_gate"]\n[hooks.managed]\ncodex=["session-policy"]\n');
+  denied(launch(), /Legacy and managed Codex Hook projection/);
 });
 
 test('explicit skill installation links one trusted package and survives later profile changes', unix, t => {
@@ -692,8 +945,13 @@ test('project-native roles stay native and cannot be overwritten by ACM', { skip
 
   const native = f.abs('native/agents/fixture.toml');
   const local = f.put('work/roles/local.toml', fs.readFileSync(native));
-  fs.symlinkSync('../../roles/local.toml', f.abs('work/.codex/agents/different-filename.toml'));
+  const projectEntry = f.abs('work/.codex/agents/different-filename.toml');
+  fs.symlinkSync('../../roles/local.toml', projectEntry);
   assert.equal(ok(f.invoke(...args)).native.selection.subagents[0].status, 'native-project-role-preserved');
+  const preserved = f.invoke('doctor', ...args.slice(1));
+  assert.deepEqual(JSON.parse(preserved.stdout).nativeSources, [{
+    kind: 'subagent', id: 'fixture_agent', sources: [{ scope: 'user', file: native }, { scope: 'project', file: projectEntry }],
+  }]);
 
   fs.writeFileSync(local, fs.readFileSync(native, 'utf8').replace('Fixture.', 'Project instruction.'));
   const conflict = f.invoke(...args);
@@ -701,13 +959,97 @@ test('project-native roles stay native and cannot be overwritten by ACM', { skip
   assert.match(JSON.parse(conflict.stdout).issues.join(' '), /Codex 项目原生角色同名/);
 
   fs.writeFileSync(local, fs.readFileSync(native));
-  f.put('library/agents/fixture.toml', fs.readFileSync(native));
+  const source = f.put('library/agents/fixture.toml', fs.readFileSync(native));
   f.device.roots.subagents = f.abs('library/agents');
   f.saveDevice();
   fs.unlinkSync(native);
-  const projection = f.invoke(...args);
-  assert.equal(projection.status, 0);
-  assert.match(JSON.parse(projection.stdout).issues.join(' '), /Codex 项目原生角色同名/);
+  assert.equal(ok(f.invoke(...args)).native.selection.subagents[0].status, 'native-project-role-preserved');
+  fs.writeFileSync(local, fs.readFileSync(source, 'utf8').replace('Fixture.', 'Other instructions.'));
+  assert.match(ok(f.invoke(...args)).issues.join(' '), /Codex 项目原生角色同名/);
+});
+
+test('selected Linux roles reference the full reviewed file only for that session', { skip: process.platform !== 'linux' }, t => {
+  const f = fixture(t);
+  const role = f.abs('native/agents/fixture.toml');
+  const original = fs.readFileSync(role, 'utf8');
+  fs.unlinkSync(role);
+  const source = f.put('library/agents/fixture.toml', original + 'sandbox_mode = "read-only"\n');
+  f.device.roots.subagents = path.dirname(source);
+  f.saveDevice();
+  const inspect = (...selection) => ok(f.invoke('preview', '--json', '--engine', 'codex', ...selection));
+  const start = (...selection) => ok(f.invoke(...selection, '--', 'codex', 'Probe'));
+  const ref = 'agents.fixture_agent.config_file=' + JSON.stringify(source);
+  for (const mode of ['read-only', 'workspace-write']) {
+    const reviewed = original + 'sandbox_mode = ' + JSON.stringify(mode) + '\n';
+    fs.writeFileSync(source, reviewed);
+    assert.equal(inspect('--env', 'sample').native.selection.subagents[0].status, 'session-agent-configured');
+    assert.ok(start('--env', 'sample').argv.includes(ref));
+    assert.ok(!start().argv.includes(ref));
+    assert.equal(fs.readFileSync(source, 'utf8'), reviewed);
+    assert.equal(fs.existsSync(role), false);
+  }
+  fs.writeFileSync(source, original + 'sandbox_mode = "danger-full-access"\n');
+  const unverified = inspect('--env', 'sample');
+  assert.equal(unverified.native.selection.subagents[0].status, 'skipped');
+  assert.match(unverified.issues.join(' '), /未验证的运行或权限覆盖/);
+  assert.ok(!start('--env', 'sample').argv.includes(ref));
+});
+
+test('role discovery stops at the project boundary for both Codex account homes', { skip: process.platform !== 'linux' }, t => {
+  const f = fixture(t);
+  const name = 'fixture.toml';
+  const project = f.abs('home/workspace');
+  const nested = f.abs('home/workspace/nested');
+  const notebook = f.abs('home/.codex-profiles/notebook');
+  const primary = f.abs('home/.codex');
+  const definition = { name: 'fixture_agent', description: 'Fixture role.', developer_instructions: 'Fixture.',
+    sandbox_mode: 'read-only' };
+  const shared = f.put('library/agents/' + name, encodeToml(definition));
+  f.device.roots.subagents = path.dirname(shared);
+  f.saveDevice();
+
+  for (const root of [primary, notebook]) {
+    fs.mkdirSync(path.join(root, 'agents'), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(root, 'config.toml'), '', { mode: 0o600 });
+    fs.symlinkSync(shared, path.join(root, 'agents', name));
+  }
+  f.put('home/workspace/.git/HEAD', 'ref: refs/heads/main\n');
+  fs.mkdirSync(nested);
+
+  function preview(root, cwd) {
+    const result = ok(spawnSync(process.execPath, [cli, 'preview', '--json', '--engine', 'codex', '--env', 'sample'],
+      { env: { ...f.env, CODEX_HOME: root }, cwd, encoding: 'utf8', timeout: 8000 }));
+    assert.equal(result.native.root, root);
+    return result;
+  }
+  const roleStatus = view => view.native.selection.subagents[0].status;
+  const projectRole = f.put('home/workspace/.codex/agents/project-file.toml', encodeToml(definition));
+  for (const root of [primary, notebook]) {
+    assert.equal(roleStatus(preview(root, f.work)), 'native-definition-matched');
+    assert.equal(roleStatus(preview(root, nested)), 'native-project-role-preserved');
+    for (const changed of [{ developer_instructions: 'Other project role.' }, { sandbox_mode: 'workspace-write' }]) {
+      fs.writeFileSync(projectRole, encodeToml({ ...definition, ...changed }));
+      const conflict = preview(root, nested);
+      assert.equal(roleStatus(conflict), 'skipped');
+      assert.match(conflict.issues.join(' '), /Codex 项目原生角色同名/);
+    }
+    fs.writeFileSync(projectRole, encodeToml(definition));
+  }
+
+  fs.unlinkSync(projectRole);
+  for (const root of [primary, notebook]) {
+    assert.equal(roleStatus(preview(root, nested)), 'native-definition-matched');
+  }
+  // A non-project cwd ignores parent sources. A user marker explicitly selects that parent.
+  const fragment = f.abs('home/fragment/nested');
+  fs.mkdirSync(fragment, { recursive: true });
+  f.put('home/fragment/.codex/agents/custom.toml', encodeToml(definition));
+  f.put('home/fragment/.custom-root', '');
+  for (const root of [primary, notebook]) {
+    assert.equal(roleStatus(preview(root, fragment)), 'native-definition-matched');
+    fs.writeFileSync(path.join(root, 'config.toml'), 'project_root_markers = [".custom-root"]\n');
+    assert.equal(roleStatus(preview(root, fragment)), 'native-project-role-preserved');
+  }
 });
 
 test('native nested roles conflict even when two entries point to the same installed file', unix, t => {

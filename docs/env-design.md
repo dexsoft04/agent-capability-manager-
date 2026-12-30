@@ -59,11 +59,19 @@ Windows 候选对 `codex`、`pi` 和 `claude` 裸名复用各引擎入口解析�
 
 ## Orca 结构化启动
 
-Orca 1.4.321 的 Codex Chat 启动 stdio `app-server`，用 RPC 选择线程 cwd 和审批。Pi Chat 传递 `--mode rpc`，可附带模型、指令、工具、Skill、扩展与恢复选项。ACM 原样传递 Orca 提供的参数，包含 Codex 的 `-c 'hooks.state={…}'`、传输选项和 Pi 扩展路径。DeepSeek Harness 的 `dsh --profile acp` 通过普通程序路由透传，Orca 的 DeepSeek Chat 使用该固定命令。接口见 [Codex App Server](https://learn.chatgpt.com/docs/app-server)、[Pi RPC](https://github.com/lhdrc/pi/blob/main/packages/coding-agent/docs/rpc.md) 和 [Orca 原生 Chat](https://github.com/stablyai/orca/blob/v1.4.321/docs/site/content/docs/agents/native-chat.mdx)。
+Orca 1.4.321 的 Codex Chat 启动 stdio `app-server`，用 RPC 选择线程 cwd 和审批。Pi Chat 传递 `--mode rpc`，可附带模型、指令、工具、Skill、扩展与恢复选项。ACM 原样传递 Orca 提供的参数，包含 Codex 的 `-c 'hooks.state={…}'`、传输选项和 Pi 扩展路径。接口见 [Codex App Server](https://learn.chatgpt.com/docs/app-server)、[Pi RPC](https://github.com/lhdrc/pi/blob/main/packages/coding-agent/docs/rpc.md) 和 [Orca 原生 Chat](https://github.com/stablyai/orca/blob/v1.4.321/docs/site/content/docs/agents/native-chat.mdx)。
 
 Linux 上可在 Orca Settings → Agents 的 **Command** 栏使用 `acm -- codex`、`acm -- pi` 或 `acm -- claude`。原生选项继续放在 **Arguments** 栏。ACM 保留协议流，识别结构化模式只用于静默提示。
 
 Linux Codex 可将可信库中尚未原生注册的选中 Skill 投递到本次 app-server 的技能目录。ACM 在协议初始化后调用原生 `skills/extraRoots/set`，保留宿主另行提交的额外目录。普通本机 TUI 和 `codex exec` 通过私有 Unix WebSocket 使用本次 app-server，仍由原生 Codex 客户端启动。仅显式调用的会话副本带有原生调用策略，原件不受写入。在 TUI 中可键入 `$技能名` 后按 Tab 接受原生候选。独立引擎管理、显式原生 profile、远端及云入口保持原生启动行为。
+
+ACM 为本机 `codex exec` 打开私有桥前，按 Codex 的原生规则检查有效工作目录的 Git 祖先标记，并保留显式 `--skip-git-repo-check` 的语义。Codex 0.180.0 的新会话可以同时使用会话 Skill 和单个 `--web-search disabled`（也可写作 `--web-search=disabled`）。ACM 用该次私有服务的启动配置禁用搜索。重复参数、旧式 `-c web_search=...` 和外部远端继续使用原生校验。`--ephemeral`、`-C`／`--cd` 仍会被私有桥的远端执行路径拒绝。客户端主动使用 stdio app-server 时，可在其原生线程请求中设置临时会话、搜索模式并使用选中的会话 Skill。
+
+Git 检查以 `-C` 或 `--cd` 指定的有效路径为准。Codex 0.180 的远端 exec 仍会拒绝这两个工作目录参数，即使目标满足 Git 检查。
+
+Codex 的 Manual 在 `agents/openai.yaml` 将 `policy.allow_implicit_invocation` 设为 `false`。缺省允许隐式调用。`SKILL.md` 提供名称、说明和正文。Codex 0.176 起默认只在模型初始清单中列出 Auto 技能的名称与位置，仍可由设备通过原生 `omit_skill_descriptions` 偏好选择展示说明。Manual 可从原生技能目录显式选入并传送正文，默认清单不出现该名称。ACM 的上下文估算按计入的名称及说明计算，实际模型输入受原生版本与偏好影响。 [Codex Skill 文档](https://learn.chatgpt.com/docs/build-skills)
+
+`acm doctor --all-engines --env NAME` 使用已注册的适配器对同一份声明核对投递计划。它列出各引擎缺失或需要独立发现证据的条目。插件、项目和登录入口的原生发现仍由引擎处理。新进程的模型可选清单、手动触发、实际工具、Hook 与变量由各自验证入口确认。
 
 **Codex 0.180.0 的显式 Skill 限制（本地回环已复现）。** 对已被 Codex 发现且启用的 Skill，`turn/start` 能将结构化 `skill{name,path}` 的正文和路径送入首个模型请求；运行中的 `turn/steer` 接受相同输入，但只将用户文本送入下一请求。这与 Skill 是否由 ACM 装配无关。保持 steer 语义的修复应由 Codex 在消费 steer 输入时复用原生 Skill 注入流程，ACM 不读取或拼接 Skill 正文来替代引擎。
 
@@ -170,7 +178,7 @@ Linux 从 `~/.local/bin/agent-key` 解析已安装的取值程序，并核验真
 
 Pi 的原生认证或模型配置也可按需调用 `!agent-key`。同一入口的同名变量选用一种取值方式。用户可在原生引擎中分别维护 `SessionStart` 事件、匹配器及 Hook 信任，事件发生在目标进程启动后。
 
-`list` 与 `desc` 查看配置及合并后的选择。`desc`、`check` 和 `preview` 只显示启动变量名与声明类型。`desc` 默认按节显示计数，可用 `--skills`、`--mcp` 和 `--hooks` 查看清单。`check` 核对本机原件、程序和取钥审批，JSON 的 `verdict` 标明按本机判定。`preview --engine` 报告 ACM 装配结果及错误，并可标注 `--` 后的原生参数来源。`doctor` 增加原生版本探测与可核对的 Hook 注册数。实际加载由原生引擎决定。诊断过程不会向取钥程序索值。缺失公共文件时，`preview` 可展示空公共层。具备受信来源的 v2 能力装配不要求登记当前目录，旧的项目审计接口仍使用其独立的目录授权。
+`list` 与 `desc` 查看配置及合并后的选择。`desc`、`check` 和 `preview` 只显示启动变量名与声明类型。`desc` 默认按节显示计数，可用 `--skills`、`--mcp` 和 `--hooks` 查看清单。`check` 核对本机原件、程序和取钥审批，JSON 的 `verdict` 标明按本机判定。人读 `preview` 默认列出规则与独立指令的来源和状态，以及技能、MCP 和 Hook 的清单。`preview --engine` 还报告 ACM 装配结果及错误，并可标注 `--` 后的原生参数来源。`doctor` 增加原生版本探测与可核对的 Hook 注册数。实际加载由原生引擎决定。诊断过程不会向取钥程序索值。缺失公共文件时，`preview` 可展示空公共层。具备受信来源的 v2 能力装配不要求登记当前目录，旧的项目审计接口仍使用其独立的目录授权。
 
 ## 帮助、输出与退出码
 

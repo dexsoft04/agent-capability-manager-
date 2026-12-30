@@ -68,7 +68,7 @@ export default function Panel() {
       <Select label="ACM Profile（仅新启动）" value={read(acmProfile)}
         options={[{ value: '@mapping', label: '使用工作区映射' }, { value: '@shared', label: '使用共享配置' },
           ...choices(profiles.map(({ id }) => id))]} onChange={(value) => set(acmProfile, value)} />
-      <Select label="引擎" value={read(engine)} options={choices(['codex', 'pi', 'claude', 'dsh'])} onChange={(value) => set(engine, value)} />
+      <Select label="引擎" value={read(engine)} options={choices(['codex', 'pi', 'claude'])} onChange={(value) => set(engine, value)} />
       {read(engine) === 'codex' ? <Input label="Codex 引擎配置（可选）" placeholder="默认留空，与业务选择独立" value={read(codexProfile)} maxLength={64} onChange={(value) => set(codexProfile, value)} /> : null}
       <Row gap="xs">
         <Button disabled={busy} onPress={() => inspect('preview')}>预览</Button>

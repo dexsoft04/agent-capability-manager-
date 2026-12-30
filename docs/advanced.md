@@ -71,7 +71,7 @@ Orca 可为每个引擎固定使用裸名启动命令。项目 `.env` 中的 `AC
 
 Linux 上的 Pi 和 Claude Code 沿用原生配置，并报告 ACM 无法落实的选择。见 [Linux 原生入口](linux-native-launch.md)。
 
-首个 `--` 后的程序接收原样的原生参数。ACM 选择 env、装配所选能力并注入本次进程环境。原生工作区、配置、审批、沙箱、信任及权限由用户和引擎决定。用 `acm preview --engine codex -- -p dev` 查看加载来源标注。见[会话配置](configuration.md)。
+首个 `--` 后的程序接收原样的原生参数。ACM 选择 env、装配所选能力并注入本次进程环境。原生工作区、配置、审批、沙箱、信任及权限由用户和引擎决定。用 `acm preview codex -- -p dev` 查看加载来源标注。见[会话配置](configuration.md)。
 
 共享资产以本机 `07_AI-Assets` 的固定目录为真源。可以把仓库中的最小示例复制到私有临时目录，再比较公共层与命名差异。
 
@@ -94,7 +94,7 @@ acm desc demonotes
 
 `list` 显示环境名称与英文简介，`--names` 每行只输出名称。`desc NAME` 按类别显示能力计数，`--skills`、`--mcp` 和 `--hooks` 展开所选清单。用 `--origin self-developed` 或 `--origin third-party` 筛选可核实的 Skill 来源。两个命令都可加相同的 `--source /path/to/07_AI-Assets` 浏览尚未部署的本地配置。脚本可显式使用 `--json`，`describe` 仍是 `desc` 的别名。
 
-`acm preview` 显示当前选择和装配摘要。`acm preview --env demo` 可预览指定 env，`--skills`、`--mcp` 和 `--hooks` 展开明细，`--porcelain=v1` 提供完整结果。
+`acm preview` 显示当前选择，以及规则、独立指令、技能、MCP 和 Hook 的无边框表格。默认规则与独立指令合用 `Type Source Scope Path` 表格，显示解析目标，并把用户主目录前缀缩写为 `~`。`--verbose` 展开绝对路径、原生入口和匹配状态。表格按终端列宽换行，重定向时采用 120 列。`acm preview --env demo codex` 核对指定 env 的 Codex 装配，`acm preview codex` 使用当前 env 选择。省略引擎时显示 `Engine Unspecified`。也可继续使用 `--engine codex`。`--skills`、`--mcp` 和 `--hooks` 保持兼容，`--porcelain=v1` 输出机器可读的装配结果。
 
 脚本可像使用 Git 一样固定机器输出版本。
 

@@ -36,11 +36,13 @@ hooks = "/existing/native-hook-source"
 
 普通 v2 env 以显式名称选择，无需为每个名称登记工作区。设备 `version = 1` 独立于装配版本。仅使用规则或独立指令时才需要对应 `[roots]` 条目。只需要本机默认路径时可省略 `policyRoot`。操作者在设备配置中维护现有引擎直接入口、工作区和内容批准。Orca 的 Workspace ID 映射仅负责选择。
 
+`[engines]` 只接受 `codex`、`pi` 和 `claude`。从旧版升级时，从 ACM 设备 TOML 的 `[engines]` 表和 Orca 映射的 `engines` 列表清理过时条目。独立 Notebook 账号仍通过 `codex-notebook` 入口选择。
+
 Windows 的 env 选择与其他平台一致。旧设备文件中的 `win32DailyEnv` 仅为兼容读取保留，由命令行、项目 `.env` 或调用进程选择实际 env。标准启动和选择 env 均可省略设备文件。读取受信链接根、引用本机资产或批准独立指令时，仍使用相应设备数据。
 
 ## 知识库目录映射
 
-使用 [ACM 多端安装与更新](deploy.md#多端安装与更新) 时，以本机安装副本中的 `07_AI-Assets/` 为参照，设备使用真实绝对路径。只有 `~/.agents/acm` 可以作为整根配置链接。以下名称是知识库的维护约定，解析器从外置设备文件读取路径，不依赖知识库名称、平台或目录推断。
+使用 [ACM 多端安装与更新](deploy.md#多端安装与更新) 时，以设备实际的安装副本为参照。新装为 `~/.local/share/acm/assets/`，旧装可仍在 `~/.local/share/acm/vault/07_AI-Assets/`。设备配置使用实际绝对路径，`~/.agents/acm` 指向相应的 `acm/`。以下名称是知识库的维护约定，解析器从外置设备文件读取路径。
 
 | 设备字段 | 维护位置或来源 |
 | --- | --- |
@@ -58,16 +60,38 @@ Windows 的 env 选择与其他平台一致。旧设备文件中的 `win32DailyE
 
 共享 TOML 声明 `version = 2`。用 `acm init` 生成公共模板，用 `acm init --env NAME` 生成命名模板。两层都可在文件顶部填写用于预览的 `description`。命名 TOML 继承公共层的版本，只写需要覆盖的能力。同类同 ID 由命名层覆盖，空列表不会清除公共项。同 ID 的重复声明按出现顺序由最后一项决定。配置中无效的名称格式会报告解析错误。公共层与名为 `default` 的文件需要分别选择。兄弟文件错误不会阻断按单个名称加载。必需 Hook 从公共层继承后不能取消。两层均未声明的能力可继续按原生机制发现。
 
+技能用途写在声明附近的 `[skills.descriptions]` 表中，键是 Skill ID，值是一行最多 160 个字符的短句。共享用途维护一份，后加载的 env 可按同一 ID 改写用途。仅覆盖调用方式时会沿用已继承的用途。空白、多行和其他无效说明会被忽略。
+
+```toml
+[skills]
+explicit = ["release-notes"]
+
+[skills.descriptions]
+release-notes = "从已核对的改动整理面向用户的发布说明。"
+```
+
+MCP 服务可以在同一文件的 `[mcp.descriptions]` 表中维护用途，键为服务 ID，值与技能用途采用相同的长度和继承规则。
+
+```toml
+[mcp]
+enabled = ["docs_search"]
+
+[mcp.descriptions]
+docs_search = "搜索项目文档与操作手册。"
+```
+
+`acm preview` 默认显示规则、独立指令及完整的 Skill、MCP 和 Hook 列表。`acm desc NAME --skills --mcp` 采用相同的用途优先级。未配置技能用途时可读取可核对的 `SKILL.md` 头部简介。预览使用已有说明，缺少说明时显示 `No description available`。用途仅进入人读列表，机器输出、会话装配与上下文体积仍沿用原有数据。
+
 | 意图 | 操作 |
 | --- | --- |
 | 查询或比较声明 | `acm preview`、`acm preview --env foo`。静态预览标记 `simulation: true`、`executionAllowed: false`。|
-| 核对来源及适配结果 | `acm preview --env foo --engine codex --json -- -p dev`。检查 `assembly`、`native.selection`、`issues` 和 `digest`。无问题的 `native.status: candidate` 表示静态装配候选。 `doctor` 额外调用隔离的 `--version`。|
+| 核对来源及适配结果 | `acm preview --env foo codex --json -- -p dev`。检查 `assembly`、`native.selection`、`issues` 和 `digest`。无问题的 `native.status: candidate` 表示静态装配候选。 `doctor` 额外调用隔离的 `--version`。|
 | 使用当前 env 开启会话 | `acm --env foo -- codex -p dev`。ACM 使用已核对的装配项，原生引擎处理 profile 与工作区。要用摘要保护显式会话写入，可运行 `acm apply --engine codex --env foo --expect DIGEST`。|
 | 采用、覆盖或禁用能力 | 编辑公共文件或选定命名文件的对应状态列表。更换规则或显式指令时分别编辑 `rules.file` 或 `instructions.file`。|
 | 更新同一资产 | 维护其既有原件。ID 和引用路径稳定时无需改 Profile。独立指令新增投影或内容变更需要按原始字节更新设备批准。原生 Hook 定义变化由原生信任机制处理。|
 | 查询技能安装目标 | `acm asset-path --kind third-party --id example-skill` 或 `--kind personal`。响应含 `kind`、`id`、`root`、`destination`、`exists`，查询自身不写文件。|
 
-首个 `--` 后的程序接收原样的原生参数，包含 `-p dev`、配置覆盖、工作区、审批和恢复选项。ACM 名称由 `--env` 选择。用 `acm preview --engine codex -- -p dev` 查看原生 profile 的来源标注。引擎和用户决定原生配置、信任、Hooks、沙箱和权限。
+首个 `--` 后的程序接收原样的原生参数，包含 `-p dev`、配置覆盖、工作区、审批和恢复选项。ACM 名称由 `--env` 选择。用 `acm preview codex -- -p dev` 查看原生 profile 的来源标注。引擎和用户决定原生配置、信任、Hooks、沙箱和权限。
 
 ### Codex 账号、原生配置与 ACM 能力
 
@@ -75,11 +99,11 @@ Windows 的 env 选择与其他平台一致。旧设备文件中的 `win32DailyE
 
 独立状态根保留各自的登录、会话、记忆与 Hook 信任。原生入口与参数决定实际使用的账号、状态根、有效配置与审批。
 
-现有 Pi、Claude 和 dsh 适配器在标准入口接受一个经过核对的纯位置提示。dsh 仍需要明确接受 headless 限制，例如 `acm --allow-limited -- dsh 'Synthetic prompt'`。
-
 共享和命名 TOML 可以在没有 Codex 的设备上用 `acm preview` 检查。共享入口只读取 `config.toml`，命名入口另外读取指定的一个文件。只有安装校验和注册表列表会枚举所有 Profile。用 `acm diff --engine codex --against SESSION` 可对照已保存的规则、独立指令、技能、MCP、角色、工作流和 Hook 选择。旧会话缺少选择快照时显示 `previous: "unrecorded"`。
 
 Codex 资产分发中的 Hook 模板可用 `command = 'python3 "__NATIVE_HOOK_SCRIPT__(guards/check.py)"'` 指定脚本。路径相对于同一资产包内的 `hooks/personal/`，只接受包里的实体 Python 文件。旧单脚本占位符仍可用于现有资产和备份。生成设备绑定后，Hook 仍需经过原生信任核对。
+
+在 Linux 上，可以用 [`hooks.managed`](managed-hooks.md) 让 ACM 按引擎、事件和匹配组投递必需 Hook。适配范围为 Codex 0.180.0、Claude Code 2.1.358 和 Pi 1.11.0。
 
 ## Codex 0.178.0 的适配范围
 
@@ -89,7 +113,7 @@ Codex 资产分发中的 Hook 模板可用 `command = 'python3 "__NATIVE_HOOK_SC
 | `instructions.file` | 独立 Markdown 以 `[roots].instructions` 为基准。原生 `developer_instructions` 和文件完全一致时复用；无冲突时，逐内容批准后用原生开发者指令通道传递原始文本。本地进程参数中可见该文本，应只引用指令。遇到已有指令冲突、缺文件或与 AGENTS 重复时，跳过该指令并报告。知识库提供三份独立原件，设备内容审批另行核对。|
 | `skills.visible/explicit/disabled` | 核对唯一、可信、原生已发现的个人入口与原生路径禁用、显式 sidecar 规则。禁用支持安全的会话级路径增量。原生禁用、明确启用冲突、官方或插件同名、来源歧义及调用模式不匹配均列入诊断，跳过对应 ACM 装配。|
 | `mcp.enabled/disabled` | 可复用有效原生定义，也可从设备 `[roots].mcp` 下既有原生 `config.toml` 的 `mcp_servers` 按 ID 装配会话级 stdio 服务。所选启用服务由 Codex 按 `required=true` 做会话启动核对。首次装配支持绝对命令、环境变量名称和工具限制，不接受内联凭据或未验证的传输/策略字段。未原生加载的可选服务可在命名层省略；已有原生启用服务不会被 ACM 压制。|
-| `subagents.enabled/disabled` | 可复用原生 `agents/*.toml` 或 `agents.<id>.config_file` 定义，也可从设备 `[roots].subagents` 的既有原生角色 TOML 按 `name` 投影单次会话引用。外置角色限于模型、描述和指令字段。未原生加载的外置角色可省略；已有原生角色不强制禁用。|
+| `subagents.enabled/disabled` | 可复用原生 `agents/*.toml` 或 `agents.<id>.config_file` 定义，也可从设备 `[roots].subagents` 按 `name` 为单次会话引用原件。Linux 允许已审核原件保留 `read-only` 或 `workspace-write` 的 `sandbox_mode` 字段，由 Codex 继承父会话的权限并解释角色文件。相同的原生项目定义优先，不重复投递。内容不同则报告冲突。只有移除旧的原生用户登记后，未选择项才会从该发现入口消失。 |
 | `workflows.explicit/disabled` | 当前只支持已有同 ID、由原生显式 Skill 提供入口的工作流。单独的 Markdown 工作流没有等价的 Codex CLI 按名加载入口，预览和 doctor 会标注该装配缺口。|
 | `hooks.require_native` | 核对本机原生用户层 hooks.json 和当前默认/命名 TOML 的现有命令 Hook 注册，以及按定义、事件、匹配器和位置验证的原生信任。无法核对的定义、变更、禁用或重复注册列入诊断。ACM 保留原生注册、审批和加载顺序。|
 | `hooks.enabled/disabled` | ID 对应既有原生命令中唯一绝对脚本路径的 basename 去扩展名。设备 `[roots].hooks` 指向既有原生 `config.toml` 或 `hooks.json` 的父目录。只有确认原生命令脚本身份、事件、分组及现有会话信任的可选项才投影，命名 `disabled` 省略尚未原生注册的可选项。原生已注册保护始终保留。|
@@ -114,6 +138,8 @@ disabled = ["example_gate"]
 
 ACM 装配计划按调用目录定位引用和同名资产，Linux Codex 适配支持标准 linked worktree。原生参数仍按原样传给 Codex，由 Codex 解析工作目录、配置层与目录信任。参见 [会话绑定](native-session-bindings.md)。插件、项目及其他独立发现的能力继续由引擎管理。原生入口参考 [Codex AGENTS.md](https://learn.chatgpt.com/docs/agent-configuration/agents-md)、[Codex 原生 Hook](https://learn.chatgpt.com/docs/hooks)、[Codex 配置参考](https://learn.chatgpt.com/docs/config-file/config-reference)。
 
+Codex 的 `acm doctor` 在同名选择遇到多个已核对来源时列出其作用域和文件。`--json` 中对应 `nativeSources`。同名来源可能是原生项目优先或可信库复用，启动问题仍以独立的 `issues` 为准。
+
 ## 第三方技能与隔离验证
 
 先审查上游来源、版本、许可、脚本与依赖。仅入库时不创建发现链接。已经审查并明确要在 Linux、macOS 或 Windows 设备安装使用时，先把原件放到查询返回的目录，再执行第二条命令。
@@ -133,7 +159,7 @@ Windows x64 使用登录账户的用户级技能目录与 Codex 状态根下的�
 
 1. **确认原生发现。** Codex 可通过 `~/.agents/skills/<id>/SKILL.md` 发现技能，包括指向可信原件的固定目录软链。安装时核对来源和重名，切换 Profile 时保持链接不变。直接运行 `codex` 也可能发现这些技能，其行为由 Codex 管理。
 2. **重新启动会话。** 新增 Skill 或修改装配选择后，退出需要更新的会话，用 `acm -- codex` 加载公共配置，或用 `acm --env foo -- codex` 叠加 `profiles/foo.toml`。ACM 每次启动重新计算选择，无需向运行中的会话热加载。原生目录刷新不会重新计算 ACM 的启动参数。
-3. **核对结果。** 配置可信设备文件后，用 `acm preview --engine codex --env foo` 核查来源和冲突，再在新会话核对技能是否按预期可见或可显式调用。公共层预览省略 `--env foo`。两层均未声明的技能可能沿用原生状态，需要禁用时明确列入 `skills.disabled`。
+3. **核对结果。** 配置可信设备文件后，用 `acm preview --env foo codex` 核查来源和冲突，再在新会话核对技能是否按预期可见或可显式调用。公共层预览省略 `--env foo`。两层均未声明的技能可能沿用原生状态，需要禁用时明确列入 `skills.disabled`。
 
 **当前版本限制。** ACM 只为已发现的 Codex Skill 设定会话选择。遇到 `nativeDiscovery: "missing"` 时，先检查原生入口及其指向的原件。仅重启或指定 `enabled=true` 无法让 Codex 扫描任意库目录。`asset-path` 只查询目标。扫描目录只接受指向可信库同名技能的已核实固定链接，整库链接、越界和指向库的异名链接仍会被拒绝。
 

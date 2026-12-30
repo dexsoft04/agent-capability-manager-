@@ -310,8 +310,6 @@
 | [76](https://github.com/dexsoft04/agent-capability-manager-/blob/11906571ef8f06a0b0083e100f7cb7634fed5aa7/core/run.mjs#L76) | Pi 已有环境必须显式传 --native；未登记原生绑定不允许使用 --native | ACM 自加 | **C 删除**。删除启动 opt-in、认证模式、摘要、工作区漂移与 prompt 前置条件。 |
 | [77](https://github.com/dexsoft04/agent-capability-manager-/blob/11906571ef8f06a0b0083e100f7cb7634fed5aa7/core/run.mjs#L77) | 保留式入口沿用调用者原生环境/认证；不要传隔离模式的 --auth | ACM 自加 | **C 删除**。删除启动 opt-in、认证模式、摘要、工作区漂移与 prompt 前置条件。 |
 | [78](https://github.com/dexsoft04/agent-capability-manager-/blob/11906571ef8f06a0b0083e100f7cb7634fed5aa7/core/run.mjs#L78) | 预览已漂移；请重新预览 | ACM 自加 | **C 删除**。删除启动 opt-in、认证模式、摘要、工作区漂移与 prompt 前置条件。 |
-| [79](https://github.com/dexsoft04/agent-capability-manager-/blob/11906571ef8f06a0b0083e100f7cb7634fed5aa7/core/run.mjs#L79) | &#96;请先阅读 doctor 中的限制，再显式使用 --allow-limited：${plan.view.limitations.join('；')}&#96; | ACM 自加 | **C 删除**。删除启动 opt-in、认证模式、摘要、工作区漂移与 prompt 前置条件。 |
-| [80](https://github.com/dexsoft04/agent-capability-manager-/blob/11906571ef8f06a0b0083e100f7cb7634fed5aa7/core/run.mjs#L80) | dsh 首期仅支持 headless，请在 -- 后提供单个 prompt | ACM 自加 | **C 删除**。删除启动 opt-in、认证模式、摘要、工作区漂移与 prompt 前置条件。 |
 | [93](https://github.com/dexsoft04/agent-capability-manager-/blob/11906571ef8f06a0b0083e100f7cb7634fed5aa7/core/run.mjs#L93) | 启动前工作区改变 | ACM 自加 | **C 删除**。删除启动 opt-in、认证模式、摘要、工作区漂移与 prompt 前置条件。 |
 | [96](https://github.com/dexsoft04/agent-capability-manager-/blob/11906571ef8f06a0b0083e100f7cb7634fed5aa7/core/run.mjs#L96) | 启动前原生计划或发现源已改变；未运行引擎 | ACM 自加 | **C 删除**。删除启动 opt-in、认证模式、摘要、工作区漂移与 prompt 前置条件。 |
 

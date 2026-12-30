@@ -15,24 +15,22 @@ export const adapters = Object.freeze({
   codex: { version: codexVersions(process.platform)[0], skills: 'runtime/home/.agents/skills', explicit: 'agents/openai.yaml', auth: ['OPENAI_API_KEY'], limitations: [] },
   pi: { version: '1.10.0', skills: 'bundle/skills', explicit: 'SKILL.md', auth: ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'DEEPSEEK_API_KEY'], limitations: [] },
   claude: { version: '2.1.351', skills: 'runtime/claude/skills', explicit: 'SKILL.md', auth: ['ANTHROPIC_API_KEY'], limitations: ['Claude --bare 仍允许企业策略/内置能力；未验证本版实际技能调用目录'] },
-  dsh: { version: '0.3.0-rc.3', skills: 'runtime/dsh/skills', explicit: 'SKILL.md', auth: ['DEEPSEEK_API_KEY'], limitations: ['仅验证 headless profile 的离线装配与解析；不会载入 upstream 官方插件提供者，不适合替换依赖它们的环境；不承诺 TUI 或端到端模型调用'] },
 });
 
+const piMinimum = { major: 1, minor: 11 };
+export const piNativeVersionRange = `>=${piMinimum.major}.${piMinimum.minor}.0 <${piMinimum.major + 1}.0.0`;
+export function isCompatiblePiVersion(version) {
+  const parts = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:\+[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*)?$/.exec(version);
+  return Boolean(parts && Number(parts[1]) === piMinimum.major && Number(parts[2]) >= piMinimum.minor);
+}
+
 export const instructionTargets = Object.freeze({ codex: 'runtime/codex/AGENTS.md', pi: 'runtime/pi/AGENTS.md',
-  dsh: 'runtime/dsh/AGENTS.md', claude: 'bundle/instructions.preview.md' });
+  claude: 'bundle/instructions.preview.md' });
 export const instructionPreview = 'bundle/instructions.preview.md';
 export const codexBundled = Object.freeze(['create-statusline', 'imagegen', 'openai-docs', 'review-agent', 'skill-creator', 'skill-installer']);
 
 export function generatedConfig(engine) {
   if (engine === 'codex') return { 'runtime/codex/config.toml': '[features]\nplugins = false\n' };
-  if (engine === 'dsh') return { 'bundle/dsh.patch.yml': `- id: upstream-skills
-  disabled: true
-- id: skill-filesystem
-  config:
-    includeDefaultRoots: false
-    watch: false
-    customSkillDirs: !!js "[process.env.DSH_HOME + '/skills']"
-` };
   return {};
 }
 
@@ -60,7 +58,6 @@ export function engineEnvironment(session, engine, { auth = false, ambient = pro
   if (engine === 'codex') env.CODEX_HOME = dir('codex');
   if (engine === 'pi') Object.assign(env, { PI_CODING_AGENT_DIR: dir('pi'), PI_CODING_AGENT_SESSION_DIR: dir('pi-sessions'), PI_OFFLINE: '1' });
   if (engine === 'claude') Object.assign(env, { CLAUDE_CONFIG_DIR: dir('claude'), CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1' });
-  if (engine === 'dsh') Object.assign(env, { DSH_HOME: dir('dsh'), DSH_TELEMETRY_DISABLED: '1' });
   return env;
 }
 
@@ -75,9 +72,8 @@ export function engineArgs(session, engine, items, prompt) {
     pi: ['--no-skills', '--no-extensions', '--no-mcp', '--no-prompt-templates', '--no-themes', '--offline',
       ...items.filter((x) => x.mode !== 'disabled').flatMap(({ id }) => ['--skill', path.join(session, adapters.pi.skills, id)])],
     claude: ['--bare', '--setting-sources', 'user', '--strict-mcp-config'],
-    dsh: ['--profile', 'headless', '--patch', path.join(session, 'bundle/dsh.patch.yml')],
   };
-  return [...flags[engine], ...(prompt === undefined ? [] : engine === 'dsh' ? ['--', prompt] : [prompt])];
+  return [...flags[engine], ...(prompt === undefined ? [] : [prompt])];
 }
 
 export const isCodexProfile = (value) => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(value);
@@ -149,6 +145,13 @@ export function verifiedVersions(engine, platform = process.platform) {
 export function probeVersion(device, engine, { ambient = process.env, temp = os.tmpdir(), check, nativeCodex } = {}) {
   const spec = executable(device, engine, ambient, { nativeCodex });
   check?.(spec.file, ...spec.prefix);
+  const version = probeExecutableVersion(spec, engine, { ambient, temp });
+  requireThat(version, `${engine} --version 离线探测未返回可信版本`, 'ENGINE_PROBE');
+  const versions = verifiedVersions(engine);
+  return { ...spec, version, expected: versions.join(' / '), compatible: versions.includes(version) };
+}
+
+export function probeExecutableVersion(spec, engine, { ambient = process.env, temp = os.tmpdir() } = {}) {
   const session = fs.mkdtempSync(path.join(fs.realpathSync(temp), 'acm-version-'));
   try {
     makeRuntime(session, engine);
@@ -156,10 +159,7 @@ export function probeVersion(device, engine, { ambient = process.env, temp = os.
     const result = spawnSync(spec.file, [...spec.prefix, '--version'], {
       cwd: env.HOME, env, encoding: 'utf8', timeout: 3000, maxBuffer: 32 * 1024, windowsHide: true,
     });
-    const version = result.status === 0 ? parseVersion(engine, result.stdout ?? '') : null;
-    requireThat(version, `${engine} --version 离线探测未返回可信版本`, 'ENGINE_PROBE');
-    const versions = verifiedVersions(engine);
-    return { ...spec, version, expected: versions.join(' / '), compatible: versions.includes(version) };
+    return result.status === 0 ? parseVersion(engine, result.stdout ?? '') : null;
   } finally { fs.rmSync(session, { recursive: true, force: true }); }
 }
 
@@ -173,13 +173,11 @@ export function detectionPaths(engine, workspace, ambient = process.env, home = 
     pi: [...ambientAbsolute(ambient.PI_CODING_AGENT_DIR).map((p) => path.join(p, 'skills')), path.join(home, '.pi/agent/skills'), path.join(home, '.agents/skills')],
     claude: [...ambientAbsolute(ambient.CLAUDE_CONFIG_DIR).flatMap((p) => [path.join(p, 'skills'), path.join(p, 'plugins'), path.join(p, 'commands')]),
       ...['skills', 'plugins', 'commands'].map((sub) => path.join(home, '.claude', sub))],
-    dsh: [...ambientAbsolute(ambient.DSH_HOME).map((p) => path.join(p, 'skills')), path.join(home, '.dsh/skills'), path.join(home, '.agents/skills')],
   };
   const names = {
     codex: ['.agents/skills', '.agents/plugins', '.codex', '.codex/config.toml'],
     pi: ['.pi/settings.json', '.pi/skills', '.agents/skills', '.pi/extensions'],
     claude: ['.agents/skills', '.claude', '.mcp.json', 'AGENTS.md', 'CLAUDE.md', 'CLAUDE.local.md'],
-    dsh: ['.dsh', '.agents/skills'],
   };
   const project = [];
   // Check every ancestor, conservatively including parents outside a Git root. No project files are read.
@@ -193,10 +191,9 @@ export function detectionPaths(engine, workspace, ambient = process.env, home = 
     codex: [path.join(home, '.codex'), ...ambientAbsolute(ambient.CODEX_HOME)],
     pi: [path.join(home, '.pi/agent'), ...ambientAbsolute(ambient.PI_CODING_AGENT_DIR)],
     claude: [path.join(home, '.claude'), ...ambientAbsolute(ambient.CLAUDE_CONFIG_DIR)],
-    dsh: [path.join(home, '.dsh'), ...ambientAbsolute(ambient.DSH_HOME)],
   };
   const gateNames = { codex: ['config.toml', 'hooks.json', 'rules', 'plugins', 'marketplaces'], pi: ['settings.json', 'extensions'],
-    claude: ['settings.json', 'settings.local.json', 'plugins'], dsh: ['cordis.patch.yml', 'profiles'] };
+    claude: ['settings.json', 'settings.local.json', 'plugins'] };
   const safety = [...new Set(gateRoots[engine].flatMap((base) => gateNames[engine].map((name) => path.join(base, name))))];
   return { global: [...new Set(global[engine])], project, system, safety };
 }

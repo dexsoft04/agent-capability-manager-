@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -22,7 +23,8 @@ function fixture(t) {
   };
   put('acm/config.toml', 'version=2\n[rules]\nfile="AGENTS.md"\n');
   put('rules/AGENTS.md', 'First edition.\n');
-  put('acm/profiles/demo.toml', '[instructions]\nfile="sample.md"\n[skills]\nvisible=["sample", "project-only"]\n');
+  put('acm/profiles/demo.toml', '[instructions]\nfile="sample.md"\n[skills]\nvisible=["sample", "project-only"]\n' +
+    '[skills.descriptions]\nsample="核对示例材料。"\n');
   put('instructions/sample.md', 'Sample.\n');
   put('skills/third-party/sample/SKILL.md', '---\nname: sample\ndescription: Demo.\n---\n');
   put('skills/references/gate.md', 'Example.\n');
@@ -66,6 +68,8 @@ test('one local directory installs on two devices without transferring authority
     assert.deepEqual(result.externalSkills, ['project-only']);
     assert.equal(result.status, 'installed');
     const installed = path.dirname(result.policyRoot);
+    assert.equal(installed, path.join(d.home, '.local/share/acm/assets'));
+    assert.equal(fs.existsSync(path.join(installed, '07_AI-Assets')), false);
     assert.equal(fs.realpathSync(path.join(d.home, '.agents/acm')), result.policyRoot);
     if (windows) {
       assert.ok(fs.readFileSync(path.join(d.home, '.local/bin/acm.cmd'), 'utf8').includes(cli));
@@ -80,6 +84,9 @@ test('one local directory installs on two devices without transferring authority
     for (const name of ['agentic-config', 'skills/active']) assert.equal(fs.existsSync(path.join(installed, name)), false);
     for (const name of ['.codex', '.agents/skills']) assert.equal(fs.existsSync(path.join(d.home, name)), false);
     assert.equal(d.run('preview', '--json', '--env', 'demo').assembly.instructions.file, 'sample.md');
+    const preview = d.invoke('preview', '--env', 'demo');
+    assert.equal(preview.status, 0, preview.stderr);
+    assert.match(preview.stdout, /sample +Auto +核对示例材料。/);
     assert.equal(d.run('update', '--expect', sha256).status, 'unchanged');
     assert.doesNotMatch(fs.readFileSync(result.deviceFile, 'utf8'), /instructionApprovals|allowedWorkspaces|acmProfiles/);
   }
@@ -126,13 +133,150 @@ test('update validates first, retains the old release, preserves approvals and r
   const second = d.run('update');
   assert.equal(second.previous, first.sha256);
   assert.equal(fs.readFileSync(doc, 'utf8'), 'Second edition.\n');
-  const restored = d.run('update', '--source', path.join(second.backup, '07_AI-Assets'), '--expect', first.sha256);
+  const restored = d.run('update', '--source', second.backupAssetRoot, '--expect', first.sha256);
   assert.equal(restored.sha256, first.sha256);
   assert.equal(fs.readFileSync(doc, 'utf8'), 'First edition.\n');
   assert.deepEqual(fs.readFileSync(first.deviceFile), pinned);
   fs.appendFileSync(doc, 'local');
   d.refuse('update', '--source', source);
   assert.ok(fs.readFileSync(doc, 'utf8').endsWith('local'));
+});
+
+test('asset updates preserve a verified prebuilt launcher and reject unknown replacements', { skip: windows || supported.skip }, t => {
+  const { tmp, source, put, device } = fixture(t);
+  const d = device('prebuilt');
+  d.run('install', '--source', source);
+  const parent = process.platform === 'darwin' ? 'Library/Application Support' : '.local/share';
+  const program = path.join(d.home, parent, 'acm-program');
+  const revision = '3'.repeat(40);
+  const release = path.join(program, 'releases', revision);
+  const launcher = path.join(program, 'bin/acm');
+  const alias = path.join(d.home, '.local/bin/acm');
+  const target = launcher.includes(' ') ? "'" + launcher + "'" : launcher;
+  const launcherContents = '#!/bin/sh\nexec ' + target + ' "$@"\n';
+  const repository = path.dirname(path.dirname(cli));
+  const installedCli = path.join(release, 'bin/acm.mjs');
+  fs.mkdirSync(path.dirname(launcher), { recursive: true, mode: 0o700 });
+  fs.copyFileSync(path.join(repository, 'packaging/prebuilt/acm'), launcher);
+  fs.chmodSync(launcher, 0o755);
+  fs.mkdirSync(release, { recursive: true, mode: 0o700 });
+  for (const folder of ['bin', 'core']) {
+    fs.cpSync(path.join(repository, folder), path.join(release, folder), { recursive: true });
+    fs.chmodSync(path.join(release, folder), 0o700);
+  }
+  fs.chmodSync(installedCli, 0o600);
+  fs.chmodSync(path.join(release, 'core/distribution.mjs'), 0o600);
+  const files = Object.fromEntries(['bin/acm.mjs', 'core/distribution.mjs'].map(name => [name,
+    createHash('sha256').update(fs.readFileSync(path.join(release, name))).digest('hex')]));
+  fs.writeFileSync(path.join(release, 'release.json'), JSON.stringify({ revision, platform: process.platform, arches: [process.arch], files }),
+    { mode: 0o600 });
+  fs.writeFileSync(path.join(program, 'format'), 'acm-program-v1\n', { mode: 0o600 });
+  fs.writeFileSync(path.join(program, 'current'), revision + '\n', { mode: 0o600 });
+  fs.unlinkSync(alias);
+  const invoke = (...args) => spawnSync(process.execPath, [installedCli, 'update', '--source', source, '--json', ...args],
+    { cwd: tmp, env: { HOME: d.home, PATH: process.env.PATH }, encoding: 'utf8', timeout: 16000 });
+  const update = (...args) => {
+    const actual = invoke(...args);
+    assert.equal(actual.status, 0, actual.stderr);
+    return JSON.parse(actual.stdout);
+  };
+  fs.writeFileSync(alias, launcherContents, { mode: 0o755 });
+  const preview = update('--dry-run');
+  put('rules/AGENTS.md', 'Replacement edition.\n');
+  assert.equal(invoke('--expect', preview.sha256).status, 2);
+  assert.equal(update('--expect', update('--dry-run').sha256).status, 'updated');
+  assert.equal(fs.readFileSync(alias, 'utf8'), launcherContents);
+  fs.writeFileSync(alias, launcherContents + '# Different wrapper.\n');
+  assert.equal(invoke('--dry-run').status, 2);
+  assert.match(fs.readFileSync(alias, 'utf8'), /Different wrapper/);
+  fs.unlinkSync(alias);
+  fs.symlinkSync(launcher, alias);
+  assert.equal(update('--dry-run').status, 'preview');
+  fs.unlinkSync(alias);
+  assert.equal(update().status, 'unchanged');
+  assert.equal(fs.existsSync(alias), false);
+  fs.writeFileSync(path.join(program, 'current'), '4'.repeat(40) + '\n');
+  assert.equal(invoke('--dry-run').status, 2);
+  assert.equal(fs.existsSync(alias), false);
+});
+
+test('a pinned reconciliation preserves unrelated drift and can restore the exact previous receipt', { skip: windows || supported.skip }, t => {
+  const { source, put, device, tmp } = fixture(t);
+  const skill = 'skills/personal/review/SKILL.md';
+  const sidecar = 'skills/personal/review/agents/openai.yaml';
+  const old = '---\nname: review\ndescription: Review.\n---\nDevice text.\n';
+  const updated = old.replace('---\nDevice', 'disable-model-invocation: true\n---\nDevice');
+  const sidecarBytes = 'policy:\n  allow_implicit_invocation: false\n';
+  put(skill, old);
+  const d = device('scoped');
+  const initial = d.run('install', '--source', source);
+  const installed = path.dirname(initial.policyRoot);
+  const receiptFile = path.join(installed, 'receipt.json');
+  const receipt = fs.readFileSync(receiptFile);
+  const other = path.join(installed, 'rules/AGENTS.md');
+  fs.appendFileSync(other, 'Local variation.\n');
+  const priorRules = fs.readFileSync(other);
+  const retainedDevice = fs.readFileSync(initial.deviceFile);
+  const digest = data => createHash('sha256').update(data).digest('hex');
+  function tree() {
+    const hash = createHash('sha256');
+    function walk(relative) {
+      const file = path.join(installed, relative);
+      const stat = fs.lstatSync(file);
+      hash.update(JSON.stringify([relative, stat.mode, stat.isDirectory() ? null :
+        stat.isSymbolicLink() ? fs.readlinkSync(file) : digest(fs.readFileSync(file))]));
+      if (stat.isDirectory()) for (const name of fs.readdirSync(file).sort()) {
+        if (!relative && name === 'receipt.json') continue;
+        walk(path.join(relative, name));
+      }
+    }
+    walk('');
+    return hash.digest('hex');
+  }
+  const baseline = tree();
+  const manifest = path.join(tmp, 'approved.json');
+  const plan = { version: 1, receiptSha256: digest(receipt), installedTreeSha256: baseline,
+    files: { [skill]: { before: digest(old), after: digest(updated) }, [sidecar]: { before: null, after: digest(sidecarBytes) } } };
+  const metadata = JSON.stringify(plan);
+  fs.writeFileSync(manifest, metadata, { mode: 0o600 });
+  const args = ['update', '--reconcile', manifest, '--source', source, '--expect', digest(metadata)];
+  put(skill, updated);
+  put(sidecar, sidecarBytes);
+  for (const dir of ['.', 'skills', 'skills/personal', 'skills/personal/review', 'skills/personal/review/agents'])
+    fs.chmodSync(path.join(source, dir), 0o700);
+  fs.chmodSync(path.join(source, skill), 0o600);
+  fs.chmodSync(path.join(source, sidecar), 0o600);
+  d.refuse('update', '--source', source);
+  d.refuse(...args, '--third-party-only');
+  d.refuse(...args.slice(0, -2));
+  assert.equal(d.run(...args, '--dry-run').status, 'preview');
+  fs.appendFileSync(other, 'Parallel edit.\n');
+  d.refuse(...args);
+  fs.writeFileSync(other, priorRules);
+  fs.appendFileSync(receiptFile, ' ');
+  d.refuse(...args);
+  fs.writeFileSync(receiptFile, receipt);
+  const result = d.run(...args);
+  assert.equal(result.status, 'reconciled');
+  assert.equal(result.tree, tree());
+  assert.equal(fs.readFileSync(path.join(installed, skill), 'utf8'), updated);
+  assert.equal(fs.readFileSync(path.join(installed, sidecar), 'utf8'), sidecarBytes);
+  assert.deepEqual(fs.readFileSync(other), priorRules);
+  assert.deepEqual(fs.readFileSync(initial.deviceFile), retainedDevice);
+  assert.deepEqual(fs.readFileSync(path.join(result.backup, 'receipt.json')), receipt);
+  assert.equal(d.run(...args).status, 'unchanged');
+  d.refuse('update');
+  const undo = ['update', '--rollback-reconciliation', '--expect', digest(metadata)];
+  assert.equal(d.run(...undo, '--dry-run').status, 'preview');
+  const backupRules = path.join(result.backup, 'rules/AGENTS.md');
+  fs.appendFileSync(backupRules, 'Changed backup.\n');
+  d.refuse(...undo);
+  fs.writeFileSync(backupRules, priorRules);
+  assert.equal(d.run(...undo).status, 'rolled-back');
+  assert.deepEqual(fs.readFileSync(receiptFile), receipt);
+  assert.equal(tree(), baseline);
+  assert.equal(fs.existsSync(path.join(installed, sidecar)), false);
+  d.refuse('update', '--source', source);
 });
 
 test('foreign links and out-of-tree entries fail before activation', supported, t => {
@@ -207,7 +351,7 @@ test('local directories only, including the remembered source', supported, t => 
   assert.deepEqual(fs.readdirSync(d.home), []);
   const initial = d.run('install', '--source', 'source');
   assert.equal(initial.source, source);
-  const receipt = path.join(initial.policyRoot, '../../receipt.json');
+  const receipt = path.join(initial.policyRoot, '../receipt.json');
   const record = JSON.parse(fs.readFileSync(receipt));
   for (const value of [url, file]) {
     d.refuse('update', '--source', value);

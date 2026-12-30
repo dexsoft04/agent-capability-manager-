@@ -4,11 +4,11 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { validateAssemblyLayer, mergeAssembly, mergeAssemblyLayers, mergeLaunchVariables, orderedEnvNames, selectedEnvLayers } from './assembly.mjs';
+import { validateAssemblyLayer, mergeAssembly, mergeAssemblyLayers, mergeLaunchVariables, orderedEnvNames, selectedEnvLayers, capabilityDescriptions } from './assembly.mjs';
 import { launchDeclarations, launchKeyHelper, launchVariableView, overlayLaunchVariables,
   readLaunchDevice, readLaunchPolicy } from './program-launch.mjs';
 import { AcmError, configDescription, defaultDevicePath, defaultPolicyPath, isId, isLocalPath, parseUserToml,
-  readUserConfig, validateDevice } from './config.mjs';
+  readUserConfig, resolveSelection, validateDevice } from './config.mjs';
 import { pythonCommand } from './host.mjs';
 import { publishImport, replace, undoImport, withDeviceLock } from './portable-batch.mjs';
 import { bytesOf, capture, fail, fingerprint, maxBytes, maxFiles, physicalDirectory,
@@ -16,14 +16,15 @@ import { bytesOf, capture, fail, fingerprint, maxBytes, maxFiles, physicalDirect
   validatePackage, validatePayload } from './portable-files.mjs';
 import { hookDefinition } from './portable-hook.mjs';
 import { assetKey, boundedReader, contains, entrypoint, hasExecutable, inspectBoundAsset, loadLocations, resolveAsset } from './portable-assets.mjs';
-import { skillSummary } from './skill-summary.mjs';
+import { readSkillSummary, skillSummary } from './skill-summary.mjs';
 import { libraryOrigin } from './assembly-size.mjs';
 import { codexOriginSkills } from './native-discovery.mjs';
 import { dotenvReferences, projectLaunchSelection } from './project-env.mjs';
-import { executable } from './adapters.mjs';
-import { prepare } from './plan.mjs';
+import { executable, probeVersion } from './adapters.mjs';
+import { assemblyAssets, prepare } from './plan.mjs';
 import { codexProjectionIssue } from './run.mjs';
 import { prepareNativeSession, managedPiDevice } from './session-assembly.mjs';
+import { prepareManagedHooks, selectManagedHooks } from './managed-hooks.mjs';
 
 const minimalCommon = { '': { data: Buffer.from('version = 2\n').toString('base64'), executable: false } };
 const limitZip = maxBytes + 1024 * 1024;
@@ -56,6 +57,8 @@ function browseSource(source) {
 function commonLayer(files, forTransfer = true) {
   const { description, ...data } = parseUserToml(bytesOf(files['']), 'Common config');
   validateAssemblyLayer(data, 'Common config', true);
+  fail(!forTransfer || (!data.hooks?.codex_accounts && !Object.values(data.hooks?.managed ?? {}).some(ids => ids.length)),
+    'Managed Hooks require device-bound assets and approvals.', 'PORTABLE_CONFIG');
   fail(!forTransfer || !data.rules || path.posix.basename(data.rules.file) === 'AGENTS.md',
     'Common rules must reference a complete AGENTS.md file.', 'PORTABLE_CONFIG');
   return data;
@@ -67,6 +70,8 @@ function profileLayer(files, name, forTransfer = true) {
   fail(!forTransfer || description === undefined || validDescription,
     'Profile description must be a short line of printable text.', 'PORTABLE_CONFIG');
   validateAssemblyLayer(layer, name);
+  fail(!forTransfer || !Object.values(layer.hooks?.managed ?? {}).some(ids => ids.length),
+    'Managed Hooks require device-bound assets and approvals.', 'PORTABLE_CONFIG');
   const rule = layer.rules?.file && path.posix.basename(layer.rules.file);
   fail(!forTransfer || !rule || rule === `AGENTS.${name}.md`, `Env rules must reference the complete AGENTS.${name}.md file for transfer.`, 'PORTABLE_CONFIG');
   return { layer, description: validDescription };
@@ -176,9 +181,15 @@ function checkEngine(name, requestedEngine, policyPath, ambient) {
   const device = validateDevice(configured ?? { version: 1, platform: process.platform }, policy);
   const target = engine === 'pi' ? managedPiDevice(device, ambient) : { device };
   executable(target.device, engine, ambient, { nativeCodex: process.platform === 'win32' && engine === 'codex', probe: false });
+  const assembly = resolveSelection(policy, device, context).assembly;
+  const managed = prepareManagedHooks(selectManagedHooks(assembly.hooks, engine, device, ambient).ids, {
+    context, device, ambient, assets: assemblyAssets(device), version: () => probeVersion(target.device, engine, { ambient }).version,
+  });
+  const managedIssues = managed?.error ? [managed.error] : [];
+  const managedVerified = managed?.view.status === 'ready';
   if (engine !== 'codex' && process.platform === 'linux') {
     const callerEnv = target.installRoot ? { ...ambient, PI_MANAGED_INSTALL_ROOT: target.installRoot } : ambient;
-    return { issues: prepareNativeSession(policy, device, context, callerEnv).view.issues };
+    return { issues: [...prepareNativeSession(policy, device, context, callerEnv).view.issues, ...managedIssues], hooksVerified: managedVerified };
   }
   const missingPrograms = [];
   const { view } = prepare(policy, device, context, { ambient,
@@ -188,8 +199,8 @@ function checkEngine(name, requestedEngine, policyPath, ambient) {
       }
     } });
   const projection = engine === 'codex' && codexProjectionIssue(view.assembly, view.native?.selection);
-  return { issues: [...view.issues, ...(!view.issues.length && projection ? [projection] : []), ...missingPrograms],
-    hooksVerified: Boolean(view.native?.selection?.hooks?.bindings?.length) };
+  return { issues: [...view.issues, ...(!view.issues.length && projection ? [projection] : []), ...missingPrograms, ...managedIssues],
+    hooksVerified: managedVerified || Boolean(view.native?.selection?.hooks?.bindings?.length) };
 }
 
 function checkProfile(dir, opts) {
@@ -245,12 +256,15 @@ function describe(dir, opts) {
   const variables = launchDeclarations(policy, opts.name);
   const selected = entries(merged);
   const origin = opts.origin && libraryOrigin(opts.origin);
+  const descriptions = opts.json ? {} : Object.fromEntries(['skills', 'mcp'].filter(kind => opts[kind])
+    .map(kind => [kind, capabilityDescriptions(layers, kind)]));
   for (const [kind, rows] of Object.entries(selected)) {
     selected[kind] = rows.flatMap(row => {
       const source = layers.findLast(([, layer]) => row.file ? layer[kind]?.file === row.file :
         layer[kind]?.[row.required ? 'required' : row.mode]?.includes(row.id))?.[0] ? 'profile' : 'common';
       const metadata = kind === 'skills' || !opts.json && opts[kind] ? describeAsset(dir, kind, row) : {};
       if (origin && (kind !== 'skills' || libraryOrigin(metadata.origin) !== origin)) return [];
+      if (descriptions[kind]) metadata.description = descriptions[kind].get(row.id.toLowerCase()) ?? metadata.description ?? 'No description available';
       return [{ ...row, source, ...(kind === 'skills' && { origin: libraryOrigin(metadata.origin) }), ...(!opts.json && { metadata }) }];
     });
     if (opts.origin && !selected[kind].length) delete selected[kind];
@@ -258,8 +272,12 @@ function describe(dir, opts) {
   if (!origin || ['plugin', 'official'].includes(origin)) {
     const existing = new Set((selected.skills ?? []).map(row => row.id));
     const native = (dir.nativeSkills ?? []).filter(row => !existing.has(row.id) && (!origin || row.origin === origin));
-    if (native.length) (selected.skills ??= []).push(...native.map(({ id, mode, origin }) => ({ id, mode, origin, source: 'native',
-      ...(!opts.json && { metadata: { origin } }) })));
+    if (native.length) (selected.skills ??= []).push(...native.map(({ id, mode, origin }) => {
+      const file = dir.nativeSkillFiles?.get(id);
+      const description = descriptions.skills?.get(id) ?? (file && readSkillSummary(file, id.split(':').at(-1))?.description);
+      return { id, mode, origin, source: 'native', ...(!opts.json && { metadata: { origin,
+        ...(descriptions.skills && { description: description || 'No description available' }) } }) };
+    }));
   }
   return { name: opts.name, ...(description && { description }),
     ...(!opts.origin && variables.length && { launchVariables: launchVariableView(variables) }),
@@ -582,7 +600,8 @@ export function portable(action, opts) {
     try {
       const conf = path.join(root, 'config.toml');
       const native = stat(conf)?.isFile() ? readUserConfig(conf, 'Codex config') : {};
-      dir.nativeSkills = codexOriginSkills(root, native.skills?.config, native.plugins);
+      if (action === 'describe' && !opts.json && opts.skills) dir.nativeSkillFiles = new Map();
+      dir.nativeSkills = codexOriginSkills(root, native.skills?.config, native.plugins, undefined, dir.nativeSkillFiles);
     } catch { /* Native inventory is optional for portable operations. */ }
   }
   if (opts.locations) Object.assign(dir, loadLocations(opts.locations, dir));

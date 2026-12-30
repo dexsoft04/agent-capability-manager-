@@ -1,17 +1,20 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { executable, probeVersion } from './adapters.mjs';
+import { executable, isCompatiblePiVersion, piNativeVersionRange, probeVersion } from './adapters.mjs';
 import { AcmError, own, parseConfigJson, parseUserToml, requireThat, resolveSelection } from './config.mjs';
 import { checkPiSkillAddition } from './native-verify.mjs';
 import { assemblyAssets, hash, normalizedInstruction } from './plan.mjs';
 import { assemblySize, libraryOrigin, skillIndexBytes } from './assembly-size.mjs';
 import { sameSkillPackage } from './skill-identity.mjs';
+import { inspectPiSessionRoles, stagePiSessionRoles } from './pi-session-roles.mjs';
+import { claudeSessionPlugin, prepareClaudeAgents, stageClaudeAgents } from './claude-agents.mjs';
+import { claudeDiscovery, claudeHasOption, claudeMcpSources } from './claude-discovery.mjs';
 
 const invocationField = /^(?:disable-model-invocation|"disable-model-invocation"|'disable-model-invocation')[ \t]*:.*$/m;
 
 const nativeEngines = {
-  pi: { versions: ['1.11.0'] },
+  pi: { versions: ['1.11.0', '1.12.0'] },
   claude: { versions: ['2.1.358', '2.1.357', '2.1.356'] },
 };
 
@@ -70,13 +73,14 @@ function skillMetadata(file) {
   } finally { fs.closeSync(fd); }
 }
 
-function skillEntries(engine, root, home, cwd, id) {
+function skillEntries(engine, root, home, cwd, id, linkedMain) {
   const pi = engine === 'pi';
   const userDirs = pi ? [path.join(root, 'skills'), path.join(home, '.agents/skills')] : [path.join(root, 'skills')];
   const projectDirs = [];
   for (let dir = cwd; dir !== path.dirname(dir); dir = path.dirname(dir)) {
     projectDirs.push(...(pi ? [path.join(dir, '.pi/skills'), path.join(dir, '.agents/skills')] : [path.join(dir, '.claude/skills')]));
   }
+  if (linkedMain) projectDirs.push(path.join(linkedMain, '.claude/skills'));
   const entries = dirs => [...new Set(dirs.flatMap(dir => [path.join(dir, id, 'SKILL.md'),
     ...(pi ? [path.join(dir, `${id}.md`)] : [])]))].filter(present);
   const user = entries(userDirs);
@@ -85,11 +89,11 @@ function skillEntries(engine, root, home, cwd, id) {
   return { user, project: entries(projectDirs).filter(file => !user.includes(file)) };
 }
 
-function selectedSkill(engine, root, home, cwd, locateSkill, { id, mode }) {
+function selectedSkill(engine, root, home, cwd, locateSkill, { id, mode }, claude) {
   const asset = locateSkill(id, () => {});
   const row = { id, mode, origin: libraryOrigin(asset?.kind),
     ...(asset && mode === 'visible' && { indexBytes: skillIndexBytes(asset.file, id) }) };
-  const { user, project } = skillEntries(engine, root, home, cwd, id);
+  const { user, project } = skillEntries(engine, root, home, cwd, id, claude?.main);
   const entries = [...new Set([...user, ...project])];
   const standardPaths = entries.length;
   // Scope prompt filtering to the exact registered ACM library Skill as loaded by Pi's user
@@ -97,7 +101,7 @@ function selectedSkill(engine, root, home, cwd, locateSkill, { id, mode }) {
   const piUserEntry = engine === 'pi' && asset && user.filter(file => sameSkillPackage(asset.file, real(file)));
   const filter = piUserEntry?.length ? { id, sources: piUserEntry.map(real), nativePaths: piUserEntry } : undefined;
   const claudeUserEntry = engine === 'claude' && asset && user.length === 1 && !project.length &&
-    sameSkillPackage(asset.file, real(user[0]));
+    sameSkillPackage(asset.file, real(user[0])) && claude?.overrideAllowed(id);
   if (mode === 'disabled') {
     if (filter) return { ...row, status: 'prompt-filtered', standardPaths, filter,
       reason: 'The exact Pi user copy is omitted from model discovery. Native commands and other sources remain.' };
@@ -109,11 +113,12 @@ function selectedSkill(engine, root, home, cwd, locateSkill, { id, mode }) {
   requireThat(asset, 'Skill is missing from the configured libraries.', 'ASSEMBLY_REFERENCE');
   const { name, explicit, userInvocable, claudeAdditive, manualBody } = skillMetadata(asset.file);
   requireThat(name === id, 'Skill name differs from its ACM ID.', 'SKILL_METADATA');
-  const command = engine === 'pi' ? `/skill:${id}` : `/acm-session:${id}`;
+  const command = engine === 'pi' ? `/skill:${id}` : `/${claudeSessionPlugin}:${id}`;
   const modeMatches = Boolean(explicit) === (mode === 'explicit');
   // Claude disables the native slash command when user-invocable is false.
   // https://code.claude.com/docs/en/skills#control-who-invokes-a-skill
-  requireThat(engine === 'pi' || userInvocable !== false, 'Native metadata disables user invocation.', 'SKILL_METADATA');
+  requireThat(engine !== 'claude' || mode !== 'explicit' || userInvocable !== false,
+    'Native metadata disables user invocation.', 'SKILL_METADATA');
   if (entries.length) {
     if (entries.some(file => !sameSkillPackage(asset.file, real(file)))) {
       return { ...row, status: 'unverified', reason: 'A standard native path points to a different Skill.', standardPaths };
@@ -143,7 +148,7 @@ function selectedSkill(engine, root, home, cwd, locateSkill, { id, mode }) {
       discoverAfterNative = true;
     }
   } else requireThat(claudeAdditive, 'New Claude Skills with unverified frontmatter or command expansion stay in the library.', 'SKILL_METADATA');
-  return { ...row, status: 'session-addition', command, source: asset.file,
+  return { ...row, status: 'session-addition', ...(userInvocable !== false || engine === 'pi' ? { command } : {}), source: asset.file,
     ...(discoverAfterNative && { discoverAfterNative }),
     ...(!modeMatches && { manualBody }) };
 }
@@ -157,11 +162,14 @@ function checkGuide(readReference, kind, file) {
   return ref;
 }
 
-function claudeHasNativeGuide(root, workspace, file) {
-  if (real(path.join(root, 'CLAUDE.md')) === file) return true;
+function claudeNativeGuide(root, workspace, file) {
+  const user = path.join(root, 'CLAUDE.md');
+  if (real(user) === file) return { scope: 'User', file: user };
   for (let dir = workspace; ; dir = path.dirname(dir)) {
-    if (['CLAUDE.md', '.claude/CLAUDE.md', 'CLAUDE.local.md'].some(name => real(path.join(dir, name)) === file)) return true;
-    if (dir === path.dirname(dir)) return false;
+    const entry = ['CLAUDE.md', '.claude/CLAUDE.md', 'CLAUDE.local.md'].map(name => path.join(dir, name))
+      .find(candidate => real(candidate) === file);
+    if (entry) return { scope: 'Project', file: entry };
+    if (dir === path.dirname(dir)) return;
   }
 }
 
@@ -171,39 +179,49 @@ const outcome = (fn, keys) => {
   }
 };
 
-export function prepareNativeSession(policy, device, context, ambient = process.env) {
+export function prepareNativeSession(policy, device, context, ambient = process.env, nativeGuidance, { argv, claudeVersion } = {}) {
   const { engine, workspace } = context;
   const verifiedVersions = nativeEngines[engine].versions;
   const { assembly } = resolveSelection(policy, device, context);
   const { root, home } = nativeRoot(engine, ambient);
   const assets = assemblyAssets(device);
   const { readReference, locateSkill } = assets;
-  const skills = assembly.skills.map(row => ({ origin: 'unknown', ...outcome(() => selectedSkill(engine, root, home, workspace, locateSkill, row), row) }));
+  const claudeSkills = engine === 'claude' && assembly.skills.length ? claudeSkillSources(root, workspace, ambient, argv) : undefined;
+  const skills = assembly.skills.map(row => ({ origin: 'unknown',
+    ...outcome(() => selectedSkill(engine, root, home, workspace, locateSkill, row, claudeSkills), row) }));
   const guidance = {}, documents = {};
   for (const kind of ['rules', 'instructions']) {
     const file = assembly[kind]?.file;
     if (!file) continue;
     guidance[kind] = outcome(() => {
       const ref = checkGuide(readReference, kind, file);
-      if (engine === 'claude' && claudeHasNativeGuide(root, workspace, ref.canonical)) {
+      const native = engine === 'claude' && claudeNativeGuide(root, workspace, ref.canonical);
+      if (native) {
+        nativeGuidance?.push({ kind, ...native });
         return { status: 'native-candidate', bytes: Buffer.byteLength(ref.body) };
       }
       documents[kind] = ref;
       return { status: 'session-append', bytes: Buffer.byteLength(ref.body) };
     }, { file });
   }
-  const bindings = sessionBindings(assembly, device, context, { root, home, ambient,
-    assets });
+  const bindings = sessionBindings(assembly, device, context, { root, home, ambient, argv, assets, claudeVersion });
+  const claudeAgents = engine === 'claude' && assembly.subagents.length ? prepareClaudeAgents(assembly.subagents, {
+    assets, snapshot: nativeSnapshot(), boundedFile, readShape, root, workspace, ambient, argv, version: claudeVersion?.(),
+  }) : undefined;
   const unsupported = {};
   if (bindings.mcp.some(row => ['unverified', 'native-unverified'].includes(row.status))) {
     unsupported.mcp = bindings.mcp.filter(row => ['unverified', 'native-unverified'].includes(row.status))
       .map(({ status, reason, ...row }) => row);
   }
-  for (const kind of ['subagents', 'workflows']) {
-    if (assembly[kind].length) unsupported[kind] = assembly[kind];
-  }
+  const piRoles = engine === 'pi' && assembly.subagents.length ? inspectPiSessionRoles(assembly.subagents, assets, argv) : undefined;
+  const unmappedClaude = claudeAgents?.rows.filter(row => row.status === 'unverified');
+  const unavailableRoles = piRoles?.filter(row => row.reason) ?? unmappedClaude ?? assembly.subagents;
+  if (unavailableRoles.length) unsupported.subagents = unavailableRoles.map(({ id, mode }) => ({ id, mode }));
+  if (assembly.workflows.length) unsupported.workflows = assembly.workflows;
   if (bindings.hooks.some(row => row.status === 'unverified')) unsupported.hooks = assembly.hooks;
   const issues = [...bindings.problems];
+  for (const row of piRoles ?? []) if (row.reason) issues.push(`Pi subagent ${row.id}: ${row.reason}`);
+  for (const { id, reason } of unmappedClaude ?? []) issues.push(`Subagent ${id}: ${reason}`);
   for (const row of skills) {
     if (row.status === 'unverified') issues.push(`Skill ${row.id}: ${row.reason}`);
   }
@@ -213,15 +231,19 @@ export function prepareNativeSession(policy, device, context, ambient = process.
   const size = assemblySize(skills, bindings.mcp, Object.values(guidance));
   const view = {
     engine, ...(context.acmProfile && { env: context.acmProfile }), workspace, verifiedVersions,
+    ...(engine === 'pi' && { compatibleVersionRange: piNativeVersionRange }),
     ...guidance, skills: skills.map(({ source, manualBody, filter, claudeOverride, indexBytes, ...row }) => row),
     ...(size && { assemblySize: size }),
+    ...(claudeAgents && { subagents: claudeAgents.rows }),
+    ...(piRoles && { subagents: piRoles.map(({ projection, ...row }) => row) }),
     mcp: bindings.mcp, hooks: bindings.hooks, nativeHooksRequired: assembly.hooks.require_native,
     ...(assembly.hooks.require_native && { nativeHookDiscovery: 'preserved' }),
     issues, unsupported,
   };
   return { view, additions: skills.filter(row => row.source), filters: skills.flatMap(row => row.filter ? [row.filter] : []),
     claudeOverrides: Object.fromEntries(skills.filter(row => row.claudeOverride).map(({ id, claudeOverride }) => [id, claudeOverride])),
-    documents, bindings };
+    documents, bindings, ...(claudeAgents && { claudeAgents: claudeAgents.definitions }),
+    ...(piRoles && { piRoleProjections: piRoles.flatMap(row => row.projection ? [row.projection] : []) }) };
 }
 
 export function managedPiDevice(device, ambient) {
@@ -274,8 +296,30 @@ function stageSkill(directory, { id, source, manualBody }) {
 
 function assemblePi(stage, plan, servers, argv) {
   const args = [], skillPaths = [];
+  const separator = argv.indexOf('--');
+  const options = separator === -1 ? argv : argv.slice(0, separator);
+  if (options.includes('--no-mcp')) servers = [];
+  if (plan.piRoleProjections?.length) {
+    args.push('--extension', stagePiSessionRoles(stage, plan.piRoleProjections));
+  }
+  for (const [index, entry] of (plan.managedHooks?.extensions ?? []).entries()) {
+    const loader = path.join(stage, `hook-${index}.mjs`);
+    const id = plan.managedHooks.view.rows[index].id;
+    fs.writeFileSync(loader, `import { writeSync } from 'node:fs';
+export default async function (pi) {
+  try {
+    const { default: register } = await import(${JSON.stringify(entry)});
+    await register(pi);
+  } catch {
+    writeSync(2, ${JSON.stringify(`Required Pi Hook extension failed to load: ${id}\n`)});
+    process.exit(2);
+  }
+}
+`, { mode: 0o600 });
+    args.push('--extension', loader);
+  }
   for (const row of plan.additions) {
-    if (argv.includes('--no-skills') || argv.includes('-ns')) continue;
+    if (options.includes('--no-skills') || options.includes('-ns')) continue;
     const file = row.manualBody === undefined ? row.source : stageSkill(stage, row);
     if (row.discoverAfterNative) skillPaths.push(file);
     else args.push('--skill', file);
@@ -334,19 +378,22 @@ export default function (pi) {
 
 function assembleClaude(stage, plan, ambient, servers, argv) {
   const env = { ...ambient };
-  if (plan.additions.length) {
-    const dir = path.join(stage, 'plugin');
-    fs.mkdirSync(path.join(dir, '.claude-plugin'), { recursive: true });
-    fs.writeFileSync(path.join(dir, '.claude-plugin/plugin.json'), JSON.stringify({ name: 'acm-session' }));
-    fs.mkdirSync(path.join(dir, 'skills'));
-    for (const row of plan.additions) stageSkill(path.join(dir, 'skills'), row);
+  const dir = path.join(stage, 'plugin');
+  const { args = [], pluginAgents } = stageClaudeAgents(stage, dir, plan.claudeAgents, argv);
+  if (plan.additions.length || pluginAgents) {
+    fs.mkdirSync(path.join(dir, '.claude-plugin'), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(dir, '.claude-plugin/plugin.json'), JSON.stringify({ name: claudeSessionPlugin }), { mode: 0o600 });
+    if (plan.additions.length) {
+      fs.mkdirSync(path.join(dir, 'skills'), { mode: 0o700 });
+      for (const row of plan.additions) stageSkill(path.join(dir, 'skills'), row);
+    }
     env.CLAUDE_CODE_PLUGIN_DIRS = [ambient.CLAUDE_CODE_PLUGIN_DIRS, dir].filter(Boolean).join(path.delimiter);
   }
   const guidance = Object.entries(plan.documents).map(([kind, ref]) => `<acm_${kind}>\n${ref.body}\n</acm_${kind}>`);
-  const args = [];
-  if (Object.keys(plan.claudeOverrides).length && !argv.some(arg => arg === '--settings' || arg.startsWith('--settings='))) {
+  if (plan.managedHooks?.settings || Object.keys(plan.claudeOverrides).length && !argv.some(arg => arg === '--settings' || arg.startsWith('--settings='))) {
     const settings = path.join(stage, 'skill-settings.json');
-    fs.writeFileSync(settings, JSON.stringify({ skillOverrides: plan.claudeOverrides }), { mode: 0o600 });
+    fs.writeFileSync(settings, JSON.stringify({ ...(Object.keys(plan.claudeOverrides).length && { skillOverrides: plan.claudeOverrides }),
+      ...(plan.managedHooks?.settings && { hooks: plan.managedHooks.settings }) }), { mode: 0o600 });
     args.push('--settings', settings);
   }
   if (guidance.length) {
@@ -354,27 +401,31 @@ function assembleClaude(stage, plan, ambient, servers, argv) {
     fs.writeFileSync(file, guidance.join('\n\n'), { mode: 0o600 });
     args.push('--append-system-prompt-file', file);
   }
-  if (!servers.length || argv.some(arg => arg === '--mcp-config' || arg.startsWith('--mcp-config=') || arg === '--strict-mcp-config')) {
+  const separator = argv.indexOf('--');
+  const boundary = separator < 0 ? argv.length : separator;
+  const suppliedOptions = argv.slice(0, boundary);
+  if (!servers.length || suppliedOptions.some(arg => arg === '--mcp-config' || arg.startsWith('--mcp-config=') ||
+    arg === '--strict-mcp-config' || arg === '-w' || arg === '--worktree' || arg.startsWith('--worktree='))) {
     return { args: [...args, ...argv], env };
   }
   const file = path.join(stage, 'mcp.json');
   const mcpServers = Object.fromEntries(servers.map(({ id, ...server }) => [id, server]));
   fs.writeFileSync(file, JSON.stringify({ mcpServers }), { mode: 0o600 });
   // The native option is variadic. Keep its value away from the caller's positional prompt.
-  const separator = argv.indexOf('--');
-  const boundary = separator < 0 ? argv.length : separator;
   return { args: [...args, ...argv.slice(0, boundary), '--mcp-config', file, ...argv.slice(boundary)], env };
 }
 
 export function probeNativeSession(target, engine, ambient) {
   const { version, file, prefix } = probeVersion(target.device, engine, { ambient });
-  return { version, file, prefix, compatible: nativeEngines[engine].versions.includes(version), installRoot: target.installRoot };
+  const compatible = engine === 'pi' ? isCompatiblePiVersion(version) : nativeEngines[engine].versions.includes(version);
+  return { version, file, prefix, compatible, installRoot: target.installRoot };
 }
 
 export async function launchNativeSession(plan, engine, argv, ambient, launch) {
   const { servers } = plan.bindings;
   const staged = plan.additions.length || plan.filters.length || plan.bindings.manualSkills.length || Object.keys(plan.documents).length ||
-    Object.keys(plan.claudeOverrides ?? {}).length || servers.length;
+    Object.keys(plan.claudeOverrides ?? {}).length || servers.length || plan.managedHooks ||
+    Object.keys(plan.claudeAgents ?? {}).length || plan.piRoleProjections?.length;
   if (!staged) return launch(argv, ambient);
   let stage, invocation;
   const cleanup = () => {
@@ -387,8 +438,9 @@ export async function launchNativeSession(plan, engine, argv, ambient, launch) {
     stage = fs.mkdtempSync(path.join(os.tmpdir(), 'acm-native-'));
     invocation = engine === 'pi' ? { args: [...assemblePi(stage, plan, servers, argv), ...argv], env: ambient }
       : assembleClaude(stage, plan, ambient, servers, argv);
-  } catch {
+  } catch (error) {
     cleanup();
+    if (plan.managedHooks) throw new AcmError('MANAGED_HOOKS', 'Unable to stage the required native Hook arguments.');
     return launch(argv, ambient);
   }
   try {
@@ -436,6 +488,21 @@ function readShape(snapshot, file) {
   return result;
 }
 
+function claudeSkillSources(root, workspace, ambient, argv = []) {
+  const snapshot = nativeSnapshot();
+  try {
+    const { main, settings } = claudeDiscovery(snapshot, boundedFile, root, workspace, ambient, argv);
+    let overrides;
+    return { main, overrideAllowed(id) {
+      if (claudeHasOption(argv, ['--settings', '--setting-sources'])) return false;
+      try {
+        overrides ??= settings.flatMap(file => Object.keys(readShape(snapshot, file).skillOverrides ?? {}));
+        return !overrides.some(name => name.toLowerCase() === id);
+      } catch { return false; }
+    } };
+  } catch { return undefined; }
+}
+
 function ancestorPaths(workspace, relative) {
   const paths = [];
   for (let dir = workspace; ; dir = path.dirname(dir)) {
@@ -461,32 +528,12 @@ function piSources(snapshot, root, workspace) {
   return { dynamic, names: { user, project } };
 }
 
-function claudeSettings(snapshot, root, workspace, ambient) {
-  check(!ambient.CLAUDE_CONFIG_DIR, 'Claude config-directory override has no verified discovery contract.');
-  snapshot.inspect(root);
-  check(!snapshot.inspect('/etc/claude-code'), 'Claude managed settings may change MCP or Hook discovery.');
-  check(!ancestorPaths(workspace, '.git').some(file => snapshot.inspect(file)?.isFile()),
-    'Claude linked worktree may introduce independent native sources.');
-  return [path.join(root, 'settings.json'), ...ancestorPaths(workspace, '.claude/settings.json'),
-    ...ancestorPaths(workspace, '.claude/settings.local.json')].map(file => readShape(snapshot, file));
-}
-
-function claudeSources(snapshot, root, home, workspace, ambient) {
-  claudeSettings(snapshot, root, workspace, ambient);
-  const localServers = ancestorPaths(workspace, '.mcp.json').flatMap(file => Object.keys(readShape(snapshot, file).mcpServers ?? {}));
-  // Plain MCP IDs can collide with the local, project, and user scopes.
-  // Plugin and claude.ai names are independently scoped by Claude Code.
-  const state = readShape(snapshot, path.join(home, '.claude.json'));
-  const projectServers = ancestorPaths(workspace, '.').flatMap(dir => Object.keys(state.projects?.[dir]?.mcpServers ?? {}));
-  return { names: { project: localServers, 'project-local': projectServers, user: Object.keys(state.mcpServers ?? {}) } };
-}
-
-function sessionBindings(assembly, device, { engine, workspace }, { root, home, ambient, assets }) {
+function sessionBindings(assembly, device, { engine, workspace }, { root, home, ambient, argv, assets, claudeVersion }) {
   const requested = { mcp: assembly.mcp, hooks: assembly.hooks.selection ?? [] };
   const snapshot = nativeSnapshot();
   const advisory = nativeSnapshot();
   const problems = [], servers = [];
-  let mapped, source, native, hookSettings;
+  let mapped, source, native;
   const contract = () => {
     if (mapped) return mapped;
     const base = assets.sourceRoot('session-bindings');
@@ -501,9 +548,8 @@ function sessionBindings(assembly, device, { engine, workspace }, { root, home, 
       'Invalid session binding schema.');
     return mapped = data;
   };
-  const hookSources = () => hookSettings ??= claudeSettings(advisory, root, workspace, ambient);
   const sources = () => native ??= engine === 'pi' ? piSources(advisory, root, workspace)
-    : claudeSources(advisory, root, home, workspace, ambient);
+    : claudeMcpSources(advisory, boundedFile, readShape, root, home, workspace, ambient, argv, claudeVersion);
   const definitions = () => {
     if (source) return source;
     const base = assets.sourceRoot('mcp');
@@ -548,6 +594,9 @@ function sessionBindings(assembly, device, { engine, workspace }, { root, home, 
     check(aliases.length === 1, 'MCP binding name is ambiguous.');
     check(object(target) && Object.keys(target).every(key => ['command_sha256', 'exposure'].includes(key)) && digest(target.command_sha256) &&
       (target.exposure === undefined || engine === 'pi' && ['deferred', 'direct', 'codemode'].includes(target.exposure)), 'Invalid native MCP target binding.');
+    if (engine === 'claude' && argv && claudeHasOption(argv, ['--mcp-config', '--strict-mcp-config'])) {
+      return { status: 'native-option-preserved', reason: 'Caller MCP options own native session registration.' };
+    }
     let actual;
     try { actual = sources(); } catch (error) {
       if (engine !== 'pi') return { status: 'native-unverified', reason: error instanceof AcmError ? error.message : 'Native discovery remains with the engine.' };
@@ -570,7 +619,8 @@ function sessionBindings(assembly, device, { engine, workspace }, { root, home, 
     check(hash(bytes) === target.command_sha256, 'MCP command content differs from the reviewed native target.');
     check(!servers.some(row => row.command === server.command), 'Another selected MCP binding uses the same command.');
     servers.push({ id, command: server.command, ...(engine === 'pi' && { exposure: target.exposure ?? 'deferred' }) });
-    return { status: 'session-mcp-configured' };
+    const inactiveMainDeclaration = actual.inactiveMainProject?.some(name => nameKey(name) === nameKey(id));
+    return { status: 'session-mcp-configured', ...(inactiveMainDeclaration && { nativeNote: 'Main checkout .mcp.json is outside this Claude worktree scope.' }) };
   }
   function resolveHook(target) {
     check(object(target) && digest(target.sha256), 'Hook binding needs the exact reviewed native source digest.');

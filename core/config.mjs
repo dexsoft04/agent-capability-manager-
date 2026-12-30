@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { mergeAssembly, mergeAssemblyLayers, mergeLaunchVariables, orderedEnvNames, selectedEnvLayers, validateAssemblyLayer, validateLaunchVariables } from './assembly.mjs';
 
-export const engines = ['codex', 'pi', 'claude', 'dsh'];
+export const engines = ['codex', 'pi', 'claude'];
 export const platforms = ['linux', 'darwin', 'win32'];
 export const own = (object, key) => Object.hasOwn(object ?? {}, key);
 export const values = (object) => object ?? {};
@@ -70,7 +70,7 @@ export function validatePolicy(policy) {
   return policy;
 }
 export function validateDevice(device, policy, { platform = device?.platform } = {}) {
-  object(device, 'device', ['version', 'id', 'platform', 'roots', 'workspaces', 'aliases', 'engines', 'overrides', 'orca', 'hookDependencies', 'instructionApprovals', 'native', 'acmProfiles', 'allowedWorkspaces', 'policyRoot', 'launchAgentKeys', 'win32DailyEnv']);
+  object(device, 'device', ['version', 'id', 'platform', 'roots', 'workspaces', 'aliases', 'engines', 'overrides', 'orca', 'hookDependencies', 'instructionApprovals', 'hookApprovals', 'hookCodexHomes', 'managedHookAccounts', 'native', 'acmProfiles', 'allowedWorkspaces', 'policyRoot', 'launchAgentKeys', 'win32DailyEnv']);
   schema(device.version === 1 && platforms.includes(device.platform), 'Invalid device.version or device.platform');
   const localPath = (p) => isLocalPath(p, device.platform);
   if (own(device, 'policyRoot')) schema(localPath(device.policyRoot), 'policyRoot 需要预先核对的本机实体目录');
@@ -78,6 +78,17 @@ export function validateDevice(device, policy, { platform = device?.platform } =
   if (own(device, 'id')) schema(isId(device.id), 'device.id');
   indexed(values(device.instructionApprovals), 'instructionApprovals', (id) => isRelative(id) && id.endsWith('.md'),
     (digest) => schema(typeof digest === 'string' && /^[a-f0-9]{64}$/.test(digest), 'instructionApprovals 内容 SHA-256'));
+  indexed(values(device.hookApprovals), 'hookApprovals', (id) => ['claude', 'pi'].includes(id),
+    (digest) => schema(typeof digest === 'string' && /^[a-f0-9]{64}$/.test(digest), 'hookApprovals manifest SHA-256'));
+  indexed(values(device.hookCodexHomes), 'hookCodexHomes', isId, (value) => schema(localPath(value), 'hookCodexHomes requires absolute local paths'));
+  indexed(values(device.managedHookAccounts), 'managedHookAccounts', id => ['codex', 'claude'].includes(id), (accounts, engine) => {
+    indexed(accounts, `managedHookAccounts.${engine}`, isId, account => {
+      object(account, 'managed Hook account', ['home', 'ids']);
+      schema(localPath(account.home), 'Managed Hook accounts require an absolute local home');
+      schema(Array.isArray(account.ids) && account.ids.length > 0 && account.ids.length <= 64 &&
+        account.ids.every(isId) && new Set(account.ids).size === account.ids.length, 'Managed Hook accounts require distinct Hook IDs');
+    });
+  });
   indexed(values(device.roots), 'roots', isId, (p) => schema(localPath(p), 'roots 需要本机绝对路径'));
   indexed(values(device.hookDependencies), 'hookDependencies', isId, (p) => schema(localPath(p), 'hookDependencies 需要本机绝对路径'));
   indexed(values(device.engines), 'engines', (e) => engines.includes(e), (entry) => {

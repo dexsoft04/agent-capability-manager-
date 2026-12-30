@@ -7,7 +7,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
+import { parseArgs } from 'node:util';
+import { probeExecutableVersion } from './adapters.mjs';
 import { AcmError, requireThat } from './config.mjs';
+import { parentDirs } from './native-discovery.mjs';
+import { nativeLaunchArgs } from './native-launch.mjs';
 
 function stageSkill(root, { id, file, mode, explicit }) {
   const source = path.dirname(file);
@@ -54,6 +58,65 @@ function completed(child) {
 const instructions = 'Codex could not register the selected ACM Skill directory.';
 const rootMethod = 'skills/extraRoots/set';
 const rpcLine = (row) => JSON.stringify(row) + '\n';
+
+// Only the option arity is needed here. Codex still validates the native argv.
+const nativeValues = Object.fromEntries([
+  ['profile', 'p'], ['cd', 'C'], ['config', 'c'], ['model', 'm'], ['image', 'i'],
+  ['output-last-message', 'o'], ['sandbox', 's'],
+  ...['add-dir', 'approvals-reviewer', 'color', 'cyber-access-program', 'disable', 'effort',
+    'enable', 'env', 'listen', 'local-provider', 'output-schema', 'reasoning-summary',
+    'remote', 'remote-auth-token-env', 'service-tier', 'thread-source', 'verbosity', 'web-search'].map(name => [name]),
+].map(([name, short]) => [name, short ? { type: 'string', short } : { type: 'string' }]));
+
+function nativeCommandTokens(command) {
+  const { tokens } = parseArgs({ args: command, allowPositionals: true, strict: false, tokens: true, options: nativeValues });
+  const end = tokens.findIndex(token => token.kind === 'option-terminator');
+  return end < 0 ? tokens : tokens.slice(0, end);
+}
+
+function disabledWebSearchOption(tokens, flags, execIndex) {
+  const searches = flags.filter(token => token.name === 'web-search');
+  const [search] = searches;
+  if (searches.length !== 1 || search.index <= execIndex || search.value !== 'disabled') return;
+  // The startup setting has been verified for new threads. Leave nested commands,
+  // competing search options, and ambiguous option boundaries to native parsing.
+  if (tokens.some(token => token.kind === 'positional' && token.index > execIndex &&
+    ['resume', 'fork', 'review', 'help'].includes(token.value))) return;
+  if (flags.some(token => token.name === 'image' || token.name === 'search' ||
+      token.inlineValue === false && token.value?.startsWith('--') ||
+      token.name === 'config' && /^\s*=?\s*web_search\s*(?:=|$)/.test(token.value))) return;
+  return search;
+}
+
+function metadata(stat, file) {
+  try { return stat(file, { throwIfNoEntry: false }); } catch { return undefined; }
+}
+
+function nativeGitCwd(cwd, requested) {
+  try {
+    const base = fs.realpathSync.native(cwd);
+    if (requested === undefined) return base;
+    const logical = path.resolve(base, requested);
+    const physical = fs.realpathSync.native(path.isAbsolute(requested) ? requested : base + '/' + requested);
+    if (!metadata(fs.statSync, physical)?.isDirectory()) return;
+    // Codex keeps a logical path when it crosses a symlink below the root.
+    return parentDirs(logical).some(dir => path.dirname(path.dirname(dir)) !== path.dirname(dir) &&
+      metadata(fs.lstatSync, dir)?.isSymbolicLink()) ? logical : physical;
+  } catch {
+    // Leave invalid working-directory arguments to native Codex.
+    return undefined;
+  }
+}
+
+function nativeGitEntry(cwd) {
+  // Codex 0.180 walks ancestors and accepts a non-directory .git or a
+  // directory with HEAD. git rev-parse implements a different contract.
+  return parentDirs(cwd).some(dir => {
+    const entry = path.join(dir, '.git');
+    const found = metadata(fs.statSync, entry);
+    return found && (!found.isDirectory() || metadata(fs.statSync, path.join(entry, 'HEAD')));
+  });
+}
 
 async function proxyStdio(spec, args, options, root) {
   const child = nativeChild(spec, args, options, ['pipe', 'pipe', 'inherit']);
@@ -199,22 +262,57 @@ async function registerSocket(socketPath, root) {
   }
 }
 
-export async function launchCodexSessionSkills(spec, native, args, command, options, processExit, banner) {
+export async function launchCodexSessionSkills(spec, native, args, command, options, processExit, banner, verifyHooks) {
   const recognized = ['exec', 'e', 'review', 'app-server', 'login', 'logout', 'mcp', 'plugin', 'doctor',
     'sandbox', 'debug', 'completion', 'features', 'update', 'agents', 'remote-control'];
-  const words = command.slice(0, command.includes('--') ? command.indexOf('--') : command.length);
-  const subcommand = words.find((arg) => recognized.includes(arg));
+  const tokens = nativeCommandTokens(command);
+  const first = tokens.find(token => token.kind === 'positional');
+  const subcommand = recognized.includes(first?.value) ? first.value : undefined;
+  const flags = tokens.filter(token => token.kind === 'option');
+  const option = name => flags.find(token => token.name === name);
+  const has = name => flags.some(token => token.name === name && token.value === undefined);
   const appUtility = subcommand === 'app-server' &&
-    ['daemon', 'proxy', 'generate-ts', 'generate-json-schema', 'help'].includes(words[words.indexOf('app-server') + 1]);
+    ['daemon', 'proxy', 'generate-ts', 'generate-json-schema', 'help'].includes(command[first.index + 1]);
   const exec = subcommand === 'exec' || subcommand === 'e';
-  const externalSession = words.some(arg => arg === '--remote' || arg.startsWith('--remote=') || arg === '--cloud');
-  const profile = native.args.includes('--profile') || words.some(arg =>
-    arg === '-p' || arg === '--profile' || arg.startsWith('--profile='));
+  const externalSession = option('remote') || option('cloud');
+  const profile = native.args.includes('--profile') || option('profile');
   const localClient = (!subcommand || exec) && !externalSession && !profile;
-  if (subcommand !== 'app-server' && !localClient || appUtility || words.includes('--help') ||
-      words.includes('--version') || words.includes('-h') || words.includes('-V')) {
-    return processExit(spec, args, options, banner);
+  if (subcommand !== 'app-server' && !localClient || appUtility ||
+      flags.some(token => ['--help', '--version', '-h', '-V'].includes(token.rawName))) {
+    // Keep independent filters, but not those whose replacement will not be registered.
+    const passthrough = native.unstagedArgs ? nativeLaunchArgs(native.unstagedArgs, undefined, command) : args;
+    return processExit(spec, passthrough, options, () => {
+      verifyHooks?.();
+      banner();
+    });
   }
+  const search = exec ? disabledWebSearchOption(tokens, flags, first.index) : undefined;
+  let forwarded = command;
+  const explainConflict = (explainSearch) => {
+    const conflicts = exec ? [
+      has('ephemeral') && '--ephemeral',
+      explainSearch && option('web-search')?.value === 'disabled' && '--web-search disabled',
+    ].filter(Boolean) : [];
+    if (conflicts.length) process.stderr.write(
+      `ACM: Cannot use ${conflicts.join(' and ')} with the selected session Skills in Codex exec. These options use local exec, and ACM delivers the selected Skills through a private app server.\n`);
+  };
+  const cwdOptions = flags.filter(token => token.name === 'cd');
+  const cwdOption = cwdOptions[0];
+  const requestedCwd = cwdOption?.rawName === '-C' && cwdOption.inlineValue
+    ? cwdOption.value?.replace(/^=/, '') : cwdOption?.value;
+  const validCwd = !cwdOptions.length || cwdOptions.length === 1 && requestedCwd &&
+    (cwdOption.inlineValue || !requestedCwd.startsWith('-'));
+  const checkGit = exec && validCwd && !option('skip-git-repo-check') && !has('worktree') &&
+    !has('dangerously-bypass-approvals-and-sandbox') && !has('yolo');
+  const failsGitCheck = () => {
+    if (!checkGit) return false;
+    const checkCwd = nativeGitCwd(options.cwd, requestedCwd);
+    if (!checkCwd || nativeGitEntry(checkCwd)) return false;
+    explainConflict(!search);
+    process.stderr.write('Not inside a trusted directory and --skip-git-repo-check was not specified.\n');
+    return true;
+  };
+  if (failsGitCheck()) return 1;
   const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'acm-cdx-'));
   let server;
   let serverDone;
@@ -223,14 +321,21 @@ export async function launchCodexSessionSkills(spec, native, args, command, opti
     fs.mkdirSync(root, { mode: 0o700 });
     for (const row of native.skillAdditions) stageSkill(root, row);
     if (subcommand === 'app-server') {
-      const listen = words.findIndex((arg) => arg === '--listen' || arg.startsWith('--listen='));
-      requireThat(listen < 0 || words[listen] === '--listen=stdio://' ||
-        words[listen + 1] === 'stdio://' && words[listen] === '--listen',
+      const listen = option('listen');
+      requireThat(!listen || listen.value === 'stdio://',
       'ACM Skill delivery requires a stdio Codex app-server.', 'CODEX_SKILL_ROOT');
+      verifyHooks?.();
       return await proxyStdio(spec, args, options, root);
     }
     const socket = path.join(stage, 'control.sock');
-    server = nativeChild(spec, [...native.args, 'app-server', '--listen', 'unix://' + socket],
+    verifyHooks?.();
+    const serverArgs = [...native.args];
+    if (search && probeExecutableVersion(spec, 'codex', { ambient: options.env, temp: stage }) === '0.180.0') {
+      serverArgs.push('-c', 'web_search="disabled"');
+      const end = search.index + (search.inlineValue ? 1 : 2);
+      forwarded = [...command.slice(0, search.index), ...command.slice(end)];
+    }
+    server = nativeChild(spec, [...serverArgs, 'app-server', '--listen', 'unix://' + socket],
       options, ['ignore', 'ignore', 'inherit']);
     serverDone = completed(server);
     for (let attempt = 0; attempt < 50 && !fs.existsSync(socket); attempt++) {
@@ -240,9 +345,13 @@ export async function launchCodexSessionSkills(spec, native, args, command, opti
     requireThat(fs.statSync(socket, { throwIfNoEntry: false })?.isSocket(),
       `Codex did not start its private skill socket (exit ${server.exitCode ?? 'running'}).`, 'CODEX_SKILL_ROOT');
     await registerSocket(socket, root);
+    if (failsGitCheck()) return 1;
     const remote = ['--remote', 'unix://' + socket];
-    const split = exec ? words.indexOf(subcommand) + 1 : 0;
-    return await processExit(spec, [...command.slice(0, split), ...remote, ...command.slice(split)], options, banner);
+    const split = exec ? first.index + 1 : 0;
+    return await processExit(spec, [...forwarded.slice(0, split), ...remote, ...forwarded.slice(split)], options, () => {
+      explainConflict(forwarded === command);
+      banner();
+    });
   } finally {
     if (server) {
       server.kill();

@@ -34,7 +34,6 @@ const sourceOptions = {
     '--plugin-url': 'plugin-url', '--worktree': 'worktree', '-w': 'worktree', '--bare': 'bare',
     '--resume': 'resume', '-r': 'resume', '--continue': 'resume', '-c': 'resume',
   },
-  dsh: { '--profile': 'profile', '--patch': 'config-override' },
 };
 const shownValues = new Set(['profile', 'workspace', 'additional-directory', 'agent-directory', 'extension',
   'skill', 'session-directory', 'plugin-directory', 'setting-sources']);
@@ -69,13 +68,12 @@ export function describeNativeArgs(program, argv) {
       if (takesValue && value === undefined && argv[i + 1] && !argv[i + 1].startsWith('-')) value = argv[++i];
       if (kind) sources.push({ option, kind, ...(shownValues.has(kind) && value && { value }) });
       if (formatOptions.has(option) && protocolFormats.has(value)) mode ??= value;
-      if (name === 'dsh' && kind === 'profile' && ['acp', 'headless'].includes(value)) mode ??= value;
     } else if (silentOptions.has(option)) {
       mode ??= silentOptions.get(option);
     } else if (!foundPositional && !arg.startsWith('-')) {
       foundPositional = true;
       if (name === 'codex' && ['app-server', 'exec', 'e'].includes(arg)) mode ??= arg === 'e' ? 'exec' : arg;
-      if ((name === 'pi' && arg === 'rpc') || (name === 'dsh' && ['acp', 'headless'].includes(arg))) mode ??= arg;
+      if (name === 'pi' && arg === 'rpc') mode ??= arg;
     }
   }
   return { ...(mode && { mode }), sources };

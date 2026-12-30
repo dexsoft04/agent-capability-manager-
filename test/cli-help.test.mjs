@@ -5,8 +5,85 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { previewContext, previewTable } from '../core/cli-preview.mjs';
+import { assemblySize } from '../core/assembly-size.mjs';
+import { readSkillAuthor } from '../core/skill-summary.mjs';
+import { textWidth } from '../core/terminal-text.mjs';
 
 const cli = process.env.ACM_HELP_TEST_ENTRY ?? fileURLToPath(new URL('../bin/acm.mjs', import.meta.url));
+
+test('context preview partitions the existing estimate without changing its JSON fields', () => {
+  const active = (origin, indexBytes) => ({ status: 'native-skill-matched', mode: 'visible', origin, indexBytes });
+  const estimate = assemblySize([active('self', 42), active('official', 1_011), active('plugin', 2_222)],
+    [], [{ bytes: 2_333 }], { inventoriesNativeSkills: true });
+  const show = (size, nativeInspection, columns = 80) => previewContext(size, { nativeInspection, columns,
+    safe: value => value }).join('\n');
+  assert.equal(JSON.parse(JSON.stringify(estimate)).contextBytes, 5_608);
+  assert.deepEqual(Object.keys(estimate), ['skills', 'contextBytes', 'skillIndexBytes', 'instructionBytes']);
+  assert.match(show(estimate, true), /ACM Managed +2,375 B\nNative Skills +1,011 B\nPlugin Skills +2,222 B\nTotal +5,608 B/);
+  assert.match(show(estimate, true, 100), /Skill index counts name, newline and description\. First model requests may differ\./);
+  const empty = assemblySize([], [], [{ bytes: 1_000 }], { inventoriesNativeSkills: true });
+  assert.match(show(empty, true), /Native Skills +0 B counted\nPlugin Skills +0 B counted/);
+  assert.match(show(assemblySize([], [], [{ bytes: 1_000 }]), true), /Native Skills +Not counted\nPlugin Skills +Not counted/);
+  assert.match(show({ contextBytes: 1_000 }, false), /ACM Managed +1,000 B\nNative Skills +Not probed/);
+  assert.ok(show(estimate, true, 24).split('\n').every(line => textWidth(line) <= 24));
+});
+
+test('preview columns wrap wide text and long IDs without dropping content', () => {
+  const id = 'very-long-skill-id-for-an-installation-with-many-subsystem-workflows';
+  const mixed = '用工具检查多语言项目的配置和上下文是否一致，并保留字段值。 Review findings and verify configuration.';
+  const author = 'An independent group with a long author attribution';
+  const rows = [[author, id, 'Manual', mixed], ['-', 'plain', 'Auto', 'English description.']];
+  for (const width of [80, 120]) {
+    const [header, ...lines] = previewTable('Skill', rows, width);
+    assert.match(header, /^Author +Skill +Trigger +Description$/);
+    assert.ok(lines.every(line => textWidth(line) <= width));
+    const skillStart = header.indexOf('Skill');
+    const modeStart = header.indexOf('Trigger');
+    const start = header.indexOf('Description');
+    const first = lines.slice(0, -1);
+    assert.equal(first.map(line => line.slice(skillStart, modeStart).trim()).join(''), id);
+    assert.equal(first.map(line => line.slice(0, skillStart).replaceAll(' ', '')).join(''), author.replaceAll(' ', ''));
+    assert.equal(first.map(line => line.slice(start).replaceAll(' ', '')).join(''), mixed.replaceAll(' ', ''));
+    assert.equal(lines.at(-1).slice(start), 'English description.');
+    assert.doesNotMatch(lines.join('\n'), /\n[-─]+\n|\|/);
+  }
+  const narrow = previewTable('Skill', rows, 32);
+  assert.ok(narrow.every(line => textWidth(line) <= 32));
+  assert.match(narrow.join('\n'), /Description +English\n +description\./);
+});
+
+test('Skill authorship uses explicit local attribution and omits contacts, ambiguities and publisher names', t => {
+  const directory = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'acm-skill-author-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const file = path.join(directory, 'SKILL.md');
+  const put = value => fs.writeFileSync(file, `---\nname: example\ndescription: Example\n${value}---\n`);
+  const manifest = value => fs.writeFileSync(path.join(directory, 'package.json'), JSON.stringify(value));
+  const author = () => readSkillAuthor(file, 'example');
+  put('metadata:\n  author: 研发生态工具团队\n');
+  assert.equal(author(), '研发生态工具团队');
+  put('author: Team Example <maintainer@example.org>\n');
+  assert.equal(author(), 'Team Example');
+  put('metadata:\n  contributors:\n    author: Unrelated\n');
+  assert.equal(author(), undefined);
+  put('author: "Example \\u001b[31m"\n');
+  assert.equal(author(), undefined);
+  put('author: 作者@example.org\n');
+  assert.equal(author(), undefined);
+  put('author: Team Example\nmetadata:\n  author: Different Team\n');
+  assert.equal(author(), undefined);
+  put('author: Team Example\nauthor: Team Example\n');
+  assert.equal(author(), undefined);
+  put('');
+  manifest({ name: 'different-package', author: 'Unrelated', repository: 'https://github.com/org/repo' });
+  assert.equal(author(), undefined);
+  manifest({ name: 'example', publisher: 'Unrelated', repository: 'https://github.com/org/repo' });
+  assert.equal(author(), undefined);
+  manifest({ name: '@fixture/example', author: { name: 'Package Team', email: 'maintainer@example.org' } });
+  assert.equal(author(), 'Package Team');
+  put('author: Different Team\n');
+  assert.equal(author(), undefined);
+});
 
 test('public help and read-only JSON modes work through the CLI with a zero-config home', t => {
   const home = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'acm-help-'));
@@ -40,6 +117,7 @@ test('public help and read-only JSON modes work through the CLI with a zero-conf
   const quickStart = invoke('--help').stdout;
   assert.match(quickStart, /Agent Capability Manager/);
   assert.match(quickStart, /acm init \[--env NAME\].*\n  acm\s+See the current project selection.*\n  acm -- codex/);
+  assert.match(quickStart, /Start Codex, Pi, or Claude/);
   assert.match(quickStart, /set ACM_ENVS=NAME in \.env/);
   assert.doesNotMatch(quickStart, /\b(?:apply|export|import|check|desc|remove|doctor|registry|preview|rollback)\b/);
   const advanced = invoke('--help', '--advanced').stdout;
@@ -71,6 +149,12 @@ test('public help and read-only JSON modes work through the CLI with a zero-conf
   assert.deepEqual(root.planned, []);
   assert.deepEqual(previewHelp.planned, root.planned);
   assert.deepEqual(previewHelp.features, root.features);
+  assert.match(previewHelp.usage[0], /\[ENGINE \| --engine ENGINE \| --entry PROGRAM\]/);
+  assert.ok(previewHelp.examples.includes('acm preview --env demo codex'));
+  assert.ok(previewHelp.examples.includes('acm preview --env demo codex --verbose'));
+  assert.match(invoke('preview', '--help').stdout, /ENGINE +Select codex, pi, or claude/);
+  assert.doesNotMatch(JSON.stringify(root), /--allow-limited|\bdsh\b/);
+  assert.doesNotMatch(invoke('run', '--help').stdout, /--allow-limited|\bdsh\b/);
   const [dotenv] = root.features;
   assert.equal(dotenv.status, 'supported');
   assert.equal(dotenv.task, '251');
@@ -86,9 +170,35 @@ test('public help and read-only JSON modes work through the CLI with a zero-conf
   assert.deepEqual(root.exitCodes.map(({ code }) => code), [0, 2, 2, 2, 126, 127, null]);
   assert.deepEqual(readJson(['list', '--json']), { profiles: [], envs: [] });
   assert.equal(readJson(['preview', '--json']).executionAllowed, false);
+  assert.match(invoke('preview').stdout, /^Engine +Unspecified$/m);
   for (const engine of ['codex', 'pi', 'claude']) {
-    assert.deepEqual(readJson(['preview', '--engine', engine, '--json']), readJson(['preview', '--engine', engine, '--porcelain=v1']));
-    assert.match(invoke('preview', '--engine', engine).stdout, /^Env common/m);
+    const legacy = readJson(['preview', '--engine', engine, '--json']);
+    assert.deepEqual(readJson(['preview', engine, '--porcelain=v1']), legacy);
+    assert.deepEqual(readJson(['preview', '--json', engine]), legacy);
+    assert.match(invoke('preview', '--engine', engine).stdout, /^Env +common/m);
+    assert.equal(invoke('preview', engine).stdout, invoke('preview', '--engine', engine).stdout);
+    assert.match(invoke('preview', engine).stdout, new RegExp(`^Engine +${engine} \\(not probed\\)$`, 'm'));
+  }
+  const previewErrors = [
+    [['codex', 'pi'], /one engine/],
+    [['codex', '--engine', 'codex'], /one engine/],
+    [['--engine', 'codex', 'codex'], /one engine/],
+    [['--engine', 'codex', '--engine', 'pi'], /one engine/],
+    [['codex', '--entry', 'codex-notebook'], /mutually exclusive/],
+    [['--entry', 'codex-notebook', 'codex'], /mutually exclusive/],
+    [['--engine', 'codex', '--entry', 'codex-notebook'], /mutually exclusive/],
+    [['--entry', 'codex-notebook', '--entry', 'codex-dev'], /only one --entry/],
+    [['unsupported'], /Unknown preview engine "unsupported"/],
+    [['--engine', 'unsupported'], /Unknown preview engine "unsupported"/],
+    [['--', 'codex'], /require ENGINE or --entry PROGRAM/],
+  ];
+  for (const [args, pattern] of previewErrors) {
+    const result = invoke('preview', '--json', ...args);
+    assert.equal(result.status, 2, result.stderr);
+    assert.equal(result.stdout, '');
+    const diagnostic = JSON.parse(result.stderr).error;
+    assert.equal(diagnostic.code, 'USAGE');
+    assert.match(diagnostic.message, pattern);
   }
   assert.equal(readJson(['resolve', '--simulate', '--json']).simulation, true);
   assert.deepEqual(readJson(['registry', '--json']).envs, []);
@@ -130,7 +240,7 @@ test('public help and read-only JSON modes work through the CLI with a zero-conf
   }
 });
 
-test('init templates, the current selection, and compact preview work together', t => {
+test('init templates, the current selection, and the default Skill list work together', t => {
   const home = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'acm-start-'));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const env = {
@@ -166,7 +276,7 @@ test('init templates, the current selection, and compact preview work together',
   assert.equal(named.path, path.join(named.profiles, 'demo.toml'));
   for (const file of [create.path, named.path]) {
     const original = fs.readFileSync(file, 'utf8');
-    for (const line of ['description', '[rules]', '[instructions]', '[skills]', '[hooks]', '[mcp]', '[subagents]', '[workflows]', '[launch.env]']) {
+    for (const line of ['description', '[rules]', '[instructions]', '[skills]', '[skills.descriptions]', '[hooks]', '[mcp]', '[mcp.descriptions]', '[subagents]', '[workflows]', '[launch.env]']) {
       assert.ok(original.includes('# ' + line));
     }
     const args = file === named.path ? ['--env', 'demo'] : [];
@@ -192,19 +302,27 @@ test('init templates, the current selection, and compact preview work together',
   assert.match(current, next);
   assert.equal(fs.readFileSync(dotenv, 'utf8'), projectSelection);
   const summary = ok('preview');
-  assert.match(summary, /^Env demo · Tools for a focused work session/);
-  assert.match(summary, /Rules AGENTS.demo.md\nInstructions review-guidance.md/);
-  assert.match(summary, /Skills visible 1 · explicit 1 · disabled 1 \(self 0 · third-party 0 · plugin 0 · official 0 · unknown 3\)/);
-  assert.match(summary, /MCP 2 · docs_search, issue_tracker/);
-  assert.match(summary, /Context 不可得/);
-  assert.match(summary, /Issues\n  (?:无法读取 device TOML 文件|agent-key references require the Linux agent-key integration)/);
-  assert.doesNotMatch(summary, /repo-review|launch_review|ACM_DEMO_TOKEN/);
-  assert.ok(summary.trimEnd().split('\n').length <= 25);
+  assert.match(summary, /^Env +demo\nDescription +Tools for a focused work session/);
+  assert.doesNotMatch(summary, /^Type +Source +Scope +Path$/m);
+  assert.match(summary, /Skills +Auto 1 +Manual 1 +Disabled 1\nOwners +Self 0 +Other 0 +Plugin 0 +Official 0 +Unknown 3/);
+  assert.match(summary, /MCP +Selected 2/);
+  assert.match(summary, /Hooks +Selected 2 +Managed 0\nNative Hooks +Required\nRegistrations +Not probed/);
+  assert.match(summary, /Context \(estimate\)\nACM Managed +Not estimated\nNative Skills +Not probed\nPlugin Skills +Not probed\nTotal +Not estimated/);
+  assert.match(summary, /Issues +3\n  (?:无法读取 device TOML 文件|agent-key references require the Linux agent-key integration)/);
+  assert.match(summary, /Rules \(ACM demo\) +No device source +AGENTS.demo.md/);
+  assert.match(summary, /Instructions \(ACM demo\) +No device source +review-guidance.md/);
+  assert.doesNotMatch(summary, /ACM_DEMO_TOKEN/);
+  assert.match(summary, /- +repo-review +Auto +Review repository changes for correctness and missing checks\./);
+  assert.match(summary, /- +release-check +Manual +No description available/);
+  assert.match(summary, /- +media-index +- +No description available/);
+  assert.equal(ok('preview', '--skills'), summary);
   const expanded = ok('preview', '--skills', '--mcp', '--hooks');
-  assert.match(expanded, /Skill list\n  unknown\n/);
-  assert.match(expanded, /repo-review \(visible\)/);
-  assert.match(expanded, /MCP list\n  demo\n/);
-  assert.match(expanded, /launch_review \(enabled\)/);
+  assert.equal(expanded, summary);
+  assert.match(expanded, /^Author +Skill +Trigger +Description$/m);
+  assert.match(expanded, /^Source +MCP +Mode +Description$/m);
+  assert.match(expanded, /^demo +docs_search +enabled +Search the project documentation\.$/m);
+  assert.match(expanded, /^Source +Hook +Mode +Description$/m);
+  assert.match(expanded, /^demo +launch_review +enabled +No description available$/m);
   assert.deepEqual(JSON.parse(ok('preview', '--json')),
     JSON.parse(ok('preview', '--skills', '--mcp', '--hooks', '--porcelain=v1')));
 });

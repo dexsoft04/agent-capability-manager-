@@ -145,6 +145,7 @@ export function skillDestination(device, kind, id, ambient = process.env) {
   requireTrustedPath(true, [root]);
   fs.accessSync(root, fs.constants.W_OK | fs.constants.X_OK);
   if (opposite) requireThat(!overlaps(root, canonicalDirectory(opposite, '另一技能库')), '自研与第三方技能库不能重叠', 'ASSET_ROOT');
+  // Library writes must stay out of discovery directories, including those of external tools.
   const discovered = [ambient.CODEX_HOME, ambient.PI_CODING_AGENT_DIR, ambient.CLAUDE_CONFIG_DIR, ambient.DSH_HOME]
     .filter(value => path.isAbsolute(value ?? '')).map(value => path.join(value, 'skills'));
   if (path.isAbsolute(ambient.HOME ?? '')) {
@@ -246,10 +247,10 @@ export function assemblyAssets(device) {
     requireTrustedPath(true, [dir]);
     return dir;
   };
-  return { trust, readReference, locateSkill, sourceRoot };
+  return { trust, trustDirectory: dir => requireTrustedPath(true, [dir]), readReference, locateSkill, sourceRoot, readAsset };
 }
 
-export function prepare(policy, device, context, { ambient, home, inspectNativeSources = true, checkNativeMcp } = {}) {
+export function prepare(policy, device, context, { ambient, home, inspectNativeSources = true, checkNativeMcp, skillFiles, nativeGuidance, nativeSources } = {}) {
   // Validate the device before interpreting local path data.
   const selection = resolveSelection(policy, device, { ...context, alias: null, platform: process.platform });
   requireThat(context.engine, '装配需要明确 --engine', 'ENGINE_REQUIRED');
@@ -261,7 +262,7 @@ export function prepare(policy, device, context, { ambient, home, inspectNativeS
   const codexRoot = environment.CODEX_HOME ?? path.join(home ?? (process.platform === 'win32' ? environment.USERPROFILE : environment.HOME) ?? '/', '.codex');
   const nativeStateRoot = isCodex ? codexRoot : undefined;
   const assemblyOptions = { assembly: selection.assembly, ...assemblyAssets(device),
-    checkNativeMcp,
+    checkNativeMcp, skillFiles, nativeGuidance, nativeSources,
     approveSkillLink: (root, directory, candidate) => approvedSkillLink(device, root, directory, candidate),
     trust: file => requireTrustedPath(false, [file], nativeStateRoot),
     trustDirectory: dir => requireTrustedPath(true, [dir], nativeStateRoot),
@@ -272,7 +273,7 @@ export function prepare(policy, device, context, { ambient, home, inspectNativeS
   const { version, explicit, limitations } = adapterInfo(context.engine);
   const files = [...contents].map(([name, bytes]) => ({ name, sha256: hash(bytes), bytes: bytes.length })).sort((a, b) => a.name.localeCompare(b.name, 'en'));
   const blocks = [...selection.issues, ...(native?.issues ?? [])];
-  if (!isCodex && hasAssemblyRequests(selection.assembly)) {
+  if (!isCodex && hasAssemblyRequests(selection.assembly, context.engine)) {
     for (const [kind, rows] of [['MCP', selection.assembly.mcp], ['Hook', selection.assembly.hooks.selection ?? []]]) {
       for (const row of rows.filter(item => item.required)) blocks.push(`${process.platform}/${context.engine} 缺少必需 ${kind} ${row.id} 的原生会话适配`);
     }
@@ -283,7 +284,6 @@ export function prepare(policy, device, context, { ambient, home, inspectNativeS
     names: codexBundled, namesEvidence: 'synthetic-offline-stock-not-current-catalog' } : {
     pi: { bundled: 'not-verified', extensionSkills: 'extension-discovery-off', installed: 'not-migrated' },
     claude: { bundled: 'not-verified', officialPlugins: 'managed-policy-may-apply', installed: 'not-migrated' },
-    dsh: { bundled: 'not-verified', upstream: 'disabled-in-island-profile', installed: 'not-migrated' },
   }[context.engine];
   const snapshot = { ...selection, hooks, instructions, workspace, files, issues: blocks, pollution, official, ...(native ? { native: native.view } : {}),
     limitations, version, explicit };

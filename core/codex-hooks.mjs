@@ -2,9 +2,10 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { AcmError, own, requireThat } from './config.mjs';
 
-const events = new Set(['PreModelRequest', 'PostModelRequest', 'PreToolUse', 'PermissionRequest', 'PostToolUse',
+export const codexHookEvents = new Set(['PreModelRequest', 'PostModelRequest', 'PreToolUse', 'PermissionRequest', 'PostToolUse',
   'PreCompact', 'PostCompact', 'SessionStart', 'SessionEnd', 'UserPromptSubmit', 'SubagentStart', 'SubagentStop', 'Stop', 'Interrupt']);
-const matches = new Set(['PreToolUse', 'PermissionRequest', 'PostToolUse', 'PreCompact', 'PostCompact', 'SessionStart', 'SessionEnd', 'SubagentStart', 'SubagentStop']);
+export const codexHookMatcherEvents = new Set(['PreToolUse', 'PermissionRequest', 'PostToolUse', 'PreCompact', 'PostCompact',
+  'SessionStart', 'SessionEnd', 'SubagentStart', 'SubagentStop']);
 const checked = (condition, reason) => requireThat(condition, reason, 'NATIVE_HOOKS');
 const fields = (row, allowed) => row && typeof row === 'object' && !Array.isArray(row) &&
   Object.keys(row).every(key => allowed.includes(key));
@@ -47,16 +48,16 @@ function declarationHash(event, matcher, row) {
 
 export function verifyNativeHooks(sources, states) {
   const hooks = [], seen = new Set(), checkedKeys = new Set(), pending = [];
-  for (const { file, data, keyFile = file, optional } of sources) {
+  for (const { file, data, keyFile = file, optional, reviewNativeMatcher } of sources) {
     checked(data && typeof data === 'object' && !Array.isArray(data), '原生 Hook 来源不能可靠解析');
     for (const [event, groups] of Object.entries(data)) {
       if (event === 'state') continue;
-      checked(events.has(event) && Array.isArray(groups), '必需 Hook 事件或分组不受支持');
+      checked(codexHookEvents.has(event) && Array.isArray(groups), '必需 Hook 事件或分组不受支持');
       for (const [groupIndex, group] of groups.entries()) {
         checked(fields(group, ['matcher', 'hooks']) && Array.isArray(group.hooks) &&
           (!own(group, 'matcher') || typeof group.matcher === 'string'), '原生 Hook 分组无效');
-        const matcher = matches.has(event) ? group.matcher : undefined;
-        if (matcher !== undefined) {
+        const matcher = codexHookMatcherEvents.has(event) ? group.matcher : undefined;
+        if (matcher !== undefined && !reviewNativeMatcher) {
           // Bound the accepted intersection of Rust and JavaScript regex syntax.
           // Permit literal dots and noncapturing groups, never backreferences or lookaround.
           const syntax = matcher.replaceAll('\\.', '.').replaceAll('(?:', '(');
@@ -137,7 +138,7 @@ export function selectNativeHooks(selection, nativeSources, externalSources, tru
     for (const { file, data: sourceEvents } of externalSources) {
       for (const [event, groups] of Object.entries(sourceEvents)) {
         if (event === 'state') continue;
-        checked(events.has(event) && Array.isArray(groups), '可选原生 Hook 来源的事件表无效');
+        checked(codexHookEvents.has(event) && Array.isArray(groups), '可选原生 Hook 来源的事件表无效');
         if (!Object.hasOwn(data, event)) data[event] = [];
         for (const [index, group] of groups.entries()) {
           data[event].push(selected.has(JSON.stringify([file, event, index])) ? group : { hooks: [] });

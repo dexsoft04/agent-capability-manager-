@@ -2,7 +2,7 @@ import { alias, helpOption, jsonOption, parameter, printHelp } from './cli-help.
 import { printCurrentSelection } from './cli-start.mjs';
 import { acmVersionLabel, readAcmVersion } from './launch-output.mjs';
 import { assetPath, init, linkAsset, rollback, runDistribution, runPortable } from './cli-operations.mjs';
-import { runPlan } from './cli-plan.mjs';
+import { runEngineDoctor, runPlan } from './cli-plan.mjs';
 
 const option = (name, description, settings) => parameter('--' + name, 'string', description, settings);
 const toggle = (name, description, aliases = []) =>
@@ -15,12 +15,11 @@ const projectEnv = { ...env, repeatable: true,
 const launchQuiet = toggle('quiet', 'Suppress the ACM launch banner. ACM_QUIET=1 also suppresses it. ACM_BANNER=1 opts into it without a TTY.');
 const policy = option('policy', 'Select a local common TOML file.', { defaultValue: 'ACM_CONFIG_DIR/config.toml or ~/.agents/acm/config.toml' });
 const device = option('device', 'Select a local device TOML file.', { defaultValue: 'ACM_DEVICE_FILE or the resolved local device.toml' });
-const engine = option('engine', 'Select codex, pi, claude, or dsh.');
+const engine = option('engine', 'Select codex, pi, or claude.');
 const workspace = option('workspace', 'Select a workspace.', { defaultValue: 'current working directory' });
 const expect = option('expect', 'Require the previously reported 64-character SHA-256 digest.');
 const auth = toggle('auth', 'Opt into native authentication for a supported isolated engine mode.');
 const native = toggle('native', 'Opt into the bound native mode where supported.');
-const limited = toggle('allow-limited', 'Accept the adapter limitations reported by doctor.');
 const dryRun = toggle('dry-run', 'Report the proposed change without writing it.');
 const source = option('source', 'Browse a local asset directory.', { defaultValue: 'the installed ACM config root' });
 const requiredSource = description => option('source', description, { required: true });
@@ -88,19 +87,26 @@ export const commands = Object.freeze({
   ['acm list', 'acm list --names', 'acm list --json'], { outputFields: envListField, run: runPortable('list'), syntax: { portable: true } }),
   desc: command('desc', 'Summarize an env and its configured capabilities.', ['NAME [--skills] [--mcp] [--hooks] [--source LOCAL_DIR] [--origin ORIGIN] [--json]'],
     [name, source, option('origin', 'Filter Skills by self, third-party, plugin or official. self-developed is an alias for self.'),
-      toggle('skills', 'Expand the Skill list.'), toggle('mcp', 'Expand the MCP list.'), toggle('hooks', 'Expand the Hook list.')],
+      toggle('skills', 'Expand Skills with invocation modes and descriptions.'), toggle('mcp', 'Expand MCP services with descriptions.'), toggle('hooks', 'Expand the Hook list.')],
     ['acm desc demodev --json', 'acm desc demodev --origin third-party'],
     { requiresConfig: 'required', aliases: [alias('describe')], run: runPortable('describe'), syntax: { portable: true } }),
   check: command('check', 'Check whether an env is ready to launch on this device.', ['NAME [--engine ENGINE] [--locations FILE.toml] [--json]'],
     [name, option('engine', 'Check a specific engine: codex, pi, or claude.'), locations], ['acm check demodev'],
     { requiresConfig: 'required', requiresKeyAuthorization: 'conditional', run: runPortable('check'), syntax: { portable: true } }),
-  preview: command('preview', 'Show how ACM resolves envs and report assembly issues.', ['[--env NAME[,NAME...]]... [--skills] [--mcp] [--hooks] [--engine ENGINE | --entry PROGRAM] [--json] [-- NATIVE_ARGS...]'],
-    [...context.map(item => item === env ? projectEnv : item), option('entry', 'Preview a verified native engine wrapper from PATH.'),
-      toggle('skills', 'Expand the Skill list grouped by origin.'), toggle('mcp', 'Expand the MCP list grouped by source.'),
-      toggle('hooks', 'Expand the Hook list grouped by source.'),
+  preview: command('preview', 'Show resolved envs, capability tables, and assembly issues.', ['[--env NAME[,NAME...]]... [ENGINE | --engine ENGINE | --entry PROGRAM] [--verbose] [--json] [-- NATIVE_ARGS...]'],
+    [positional('ENGINE', 'Select codex, pi, or claude for the preview.', false),
+      ...context.map(item => item === env ? projectEnv : item === engine
+        ? { ...engine, description: 'Compatibility option for the positional ENGINE.' } : item),
+      option('entry', 'Preview a verified native engine wrapper from PATH.'),
+      toggle('verbose', 'Show absolute guidance paths, native entries and match details in the text preview.'),
+      toggle('skills', 'Compatibility option. Text preview already lists all selected Skills.'),
+      toggle('mcp', 'Compatibility option. Text preview already lists selected MCP services.'),
+      toggle('hooks', 'Compatibility option. Text preview already lists selected Hooks and verified native registrations.'),
+      toggle('hook-review-args', 'With --json, print the exact pending native Codex Hook arguments for local review.'),
       parameter('NATIVE_ARGS', 'variadic', 'Annotate native modes and loading sources from arguments passed directly to the selected engine.')],
-    ['acm preview --env demo', 'acm preview --skills --mcp --hooks', 'acm preview --json',
-      'acm preview --engine pi --env example-dev,example-game --json', 'acm preview --engine claude --json', 'acm preview --engine codex -- -p dev --add-dir /path/to/workspace'],
+    ['acm preview --env demo codex', 'acm preview --env demo codex --verbose', 'acm preview codex', 'acm preview --env demo', 'acm preview --json',
+      'acm preview --env example-dev,example-game pi --json', 'acm preview claude --json',
+      'acm preview codex -- -p dev --add-dir /path/to/workspace'],
     { requiresConfig: 'conditional', requiresKeyAuthorization: 'conditional',
       outputFields: [...envField, ...dotenvSelection.outputFields], planned: [], features: [dotenvSelection], run: runPlan('preview') }),
   registry: command('registry', 'List configured capability registries and env names.', ['[--policy FILE.toml] [--json]'],
@@ -109,9 +115,11 @@ export const commands = Object.freeze({
     [...context, toggle('simulate', 'Resolve statically without checking local execution authorization.'),
       option('alias', 'Use this legacy workspace alias for a static simulation.')],
     ['acm resolve --simulate --json'], { requiresConfig: 'conditional', requiresKeyAuthorization: 'conditional', outputFields: envField, run: runPlan('resolve') }),
-  doctor: command('doctor', 'Diagnose an engine against the effective configuration and local runtime.', ['--engine ENGINE [--env NAME] [--json]'],
-    withEngine, ['acm doctor --engine codex --json'],
-    { requiresConfig: 'conditional', requiresKeyAuthorization: 'conditional', outputFields: envField, run: runPlan('doctor') }),
+  doctor: command('doctor', 'Diagnose native sources and compare the plan across registered adapters.',
+    ['(--engine ENGINE | --all-engines) [--env NAME] [--json]'],
+    [...context, toggle('all-engines', 'Compare the same env declaration against every registered adapter.')],
+    ['acm doctor --engine codex --json', 'acm doctor --all-engines --env demo --json'],
+    { requiresConfig: 'conditional', requiresKeyAuthorization: 'conditional', outputFields: envField, run: runEngineDoctor }),
   diff: command('diff', 'Compare a candidate plan with an existing session or an empty plan.',
     ['--engine ENGINE [--against SESSION_ID] [--json]'],
     [...withEngine, option('against', 'Compare with this session ID.', { defaultValue: 'empty plan' })],
@@ -148,7 +156,11 @@ export const commands = Object.freeze({
     ['acm install --source ./07_AI-Assets --dry-run --json'], { readOnly: false, requiresConfig: 'required', outputFields: envCountField,
       run: runDistribution('install') }),
   update: command('update', 'Update the local ACM asset tree from a reviewed source.',
-    ['[--source LOCAL_DIR] [--expect DIGEST] [--npx FILE] [--dry-run] [--verify-source ID] [--third-party-only] [--json]'], distribution,
+    ['[--source LOCAL_DIR] [--expect DIGEST] [--npx FILE] [--dry-run] [--verify-source ID] [--third-party-only] [--json]',
+      '--reconcile PLAN --source LOCAL_DIR --expect PLAN_DIGEST [--dry-run] [--json]',
+      '--rollback-reconciliation --expect PLAN_DIGEST [--dry-run] [--json]'],
+    [...distribution, option('reconcile', 'Apply only the personal Skill files in a reviewed reconciliation plan.'),
+      toggle('rollback-reconciliation', 'Restore the exact backup associated with the installed reconciliation.')],
     ['acm update --dry-run --json'], { readOnly: false, requiresConfig: 'required', outputFields: envCountField,
       run: runDistribution('update') }),
   'link-skill': command('link-skill', 'Link an approved Skill into the local discovery directory.',
@@ -158,8 +170,8 @@ export const commands = Object.freeze({
     [option('session', 'Select the ACM session ID.', { required: true })],
     ['acm rollback --session 8bf70f02-63ff-4c52-809a-a39d8a260c26'], { readOnly: false, run: rollback }),
   run: command('run', 'Run an engine through the legacy managed command.',
-    ['--engine ENGINE [--env NAME] [--expect DIGEST] [--auth] [--native] [--allow-limited] [-- PROMPT]'],
-    [...withEngine, expect, auth, native, limited, positional('PROMPT', 'A single prompt after -- in headless mode.', false)],
+    ['--engine ENGINE [--env NAME] [--expect DIGEST] [--auth] [--native] [-- PROMPT]'],
+    [...withEngine, expect, auth, native, positional('PROMPT', 'A single prompt after --.', false)],
     ['acm run --engine codex --env demodev'], { readOnly: false, requiresConfig: 'conditional', requiresKeyAuthorization: 'conditional',
       json: false, run: runPlan('run'), syntax: { hidden: [launchQuiet] } }),
 });
@@ -178,7 +190,7 @@ export const root = {
   parameters: [helpOption, toggle('advanced', 'Show every command in the top-level text help.', [alias('--all')]),
     toggle('version', 'Show the ACM version.'), jsonOption, projectEnv, launchQuiet, positional('PROGRAM', 'Executable or shell after --.'),
     parameter('ARGUMENTS', 'variadic', 'Original program arguments, including the program’s own --help and --json.'),
-    ...[policy, device, workspace, expect, auth, native, limited].map(item => ({
+    ...[policy, device, workspace, expect, auth, native].map(item => ({
       ...item, description: 'For a named agent only. ' + item.description,
     }))],
   readOnly: false,
@@ -206,7 +218,7 @@ export const quickStart = [
   '',
   '  acm init [--env NAME]    Create the configuration and optionally an env.',
   '  acm                      See the current project selection and local envs.',
-  '  acm -- codex             Start Codex, or pass another program after --.',
+  '  acm -- codex             Start Codex, Pi, or Claude, or pass any other program after --.',
   '',
   'In the project directory, set ACM_ENVS=NAME in .env to select an env.',
   'See acm --help --advanced for more commands.',

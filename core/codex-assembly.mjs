@@ -20,8 +20,12 @@ export const canProjectStdio = server => table(server) && Boolean(text(server.co
     (Array.isArray(server[key]) && server[key].every(value => typeof value === 'string' && !value.includes('\0')))) &&
   ['enabled', 'required'].every(key => !own(server, key) || typeof server[key] === 'boolean') &&
   ['startup_timeout_sec', 'tool_timeout_sec'].every(key => !own(server, key) || (Number.isFinite(server[key]) && server[key] > 0));
+// Codex reads the original role file in both discovery modes. A role sandbox setting
+// stays in that file and is never converted into a parent session override.
 export const canProjectAgent = role => table(role) && ['name', 'description', 'developer_instructions'].every(key => text(role[key])) &&
-  Object.keys(role).every(key => ['name', 'description', 'developer_instructions', 'model', 'model_reasoning_effort'].includes(key) && text(role[key]));
+  Object.keys(role).every(key => key === 'sandbox_mode'
+    ? process.platform === 'linux' && ['read-only', 'workspace-write'].includes(role[key])
+    : ['name', 'description', 'developer_instructions', 'model', 'model_reasoning_effort'].includes(key) && text(role[key]));
 const merge = (a, b) => {
   if (!table(a) || !table(b)) return b;
   return Object.fromEntries([...new Set([...Object.keys(a), ...Object.keys(b)])].map(key =>
@@ -47,7 +51,24 @@ function document(file, limit = 1024 * 1024) {
   } finally { fs.closeSync(fd); }
 }
 
-export function inspectCodexSelection(assembly, { root, dirs, config, named, addStamp, trust, readReference, skills, locateSkill, nativeSkills, sourceRoot, trustDirectory, trustExecutable, bestEffort, checkNativeMcp }) {
+function projectRoleDirs(dirs, markers, addStamp) {
+  check(Array.isArray(markers) && markers.every(marker => text(marker) && path.basename(marker) === marker &&
+    !['.', '..'].includes(marker)), '原生项目根标记不可核对');
+  // Codex loads project role directories from cwd through the nearest project root.
+  // Without a root marker, cwd is itself the boundary.
+  const rootIndex = dirs.findIndex(dir => markers.some(marker => {
+    const file = path.join(dir, marker);
+    addStamp(file);
+    const metadata = fs.statSync(file, { throwIfNoEntry: false });
+    if (marker !== '.git' || !metadata?.isDirectory()) return Boolean(metadata);
+    const head = path.join(file, 'HEAD');
+    addStamp(head);
+    return Boolean(fs.statSync(head, { throwIfNoEntry: false }));
+  }));
+  return dirs.slice(0, rootIndex + 1 || 1);
+}
+
+export function inspectCodexSelection(assembly, { root, dirs, config, named, addStamp, trust, readReference, skills, locateSkill, nativeSkills, sourceRoot, trustDirectory, trustExecutable, bestEffort, checkNativeMcp, nativeGuidance, nativeSources }) {
   const results = {}, args = [], issues = [], fingerprints = [];
   function inspect(group, fn) {
     const argCount = args.length;
@@ -97,6 +118,8 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
       const user = findGuide(root, names);
       const project = dirs.slice(0, rootIndex + 1 || 1).reverse().filter(dir => dir !== root)
         .map(dir => findGuide(dir, [...names, ...fallback])).filter(Boolean);
+      if (user) nativeGuidance?.push({ kind: 'rules', scope: 'User', file: user.file });
+      for (const { file } of project) nativeGuidance?.push({ kind: 'rules', scope: 'Project', file });
       return { user, files: [user, ...project].filter(Boolean), budget };
     });
     if (assembly.rules) results.rules = inspect('rules.file', () => {
@@ -104,7 +127,12 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
       check(guide.user, bestEffort ? '原生规则文件缺失/失效' : '未找到生效的原生用户级 AGENTS.override.md 或 AGENTS.md');
       check(fs.realpathSync(guide.user.file) === ref.canonical, `引用与生效的原生用户级 ${path.basename(guide.user.file)} 指向不同原件`);
       check(Buffer.byteLength(ref.body) <= guide.budget, '原生规则原件超出当前预算');
-      check(normalize(ref.body) && guide.files.filter(entry => normalize(entry.body) === normalize(ref.body)).length === 1,
+      const matches = guide.files.filter(entry => normalize(entry.body) === normalize(ref.body));
+      if (nativeSources && matches.length > 1) {
+        nativeSources.push({ kind: 'rules', id: assembly.rules.file, sources: matches.map(entry =>
+          ({ scope: entry === guide.user ? 'user' : 'project', file: entry.file })) });
+      }
+      check(normalize(ref.body) && matches.length === 1,
         '同一整份规则在多个原生入口重复出现');
       return { file: assembly.rules.file, status: 'native-file-matched', nativeEntry: path.basename(guide.user.file), sha256: sha256(ref.body), bytes: Buffer.byteLength(ref.body) };
     });
@@ -153,18 +181,25 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
       }),
     }));
   }
-  let externalMcp;
+  let externalMcp, externalMcpFile;
   if (assembly.mcp.length) results.mcp = assembly.mcp.map(row => ({
     ...row, ...inspect(`MCP ${row.id}`, () => {
       const { id, mode } = row;
       if (!externalMcp) {
         const location = sourceRoot('mcp');
-        const file = location && path.join(location, 'config.toml');
-        check(!file || present(file), '可信 MCP 来源中缺少原生 config.toml');
-        externalMcp = file ? nativeToml(file, trust, addStamp).mcp_servers : {};
+        externalMcpFile = location && path.join(location, 'config.toml');
+        check(!externalMcpFile || present(externalMcpFile), '可信 MCP 来源中缺少原生 config.toml');
+        externalMcp = externalMcpFile ? nativeToml(externalMcpFile, trust, addStamp).mcp_servers : {};
         check(table(externalMcp), '可信 MCP 来源缺少原生 mcp_servers 表');
       }
       const native = effective.mcp_servers ?? {};
+      if (nativeSources) {
+        const sources = [[config, base.mcp_servers, 'user'], [named, overlay.mcp_servers, 'profile'],
+          [externalMcpFile, externalMcp, 'library']].filter(([file, entries]) => file &&
+            Object.keys(entries ?? {}).some(name => name.toLowerCase() === id.toLowerCase()))
+          .map(([file, , scope]) => ({ scope, file }));
+        if (sources.length > 1) nativeSources.push({ kind: 'mcp', id, sources });
+      }
       const names = [...new Set([...Object.keys(native), ...Object.keys(externalMcp)])].filter(name => name.toLowerCase() === id.toLowerCase());
       check(names.length === 1 && names[0] === id, '原生 mcp_servers 缺少该 ID 或大小写冲突');
       const fromNative = own(native, id);
@@ -199,6 +234,13 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
   if (assembly.subagents.length) results.subagents = inspect('原生子代理', () => {
     const selected = new Set(assembly.subagents.map(({ id }) => id.toLowerCase()));
     const candidates = new Map();
+    const roleLocations = new Map();
+    const recordRole = (id, file, scope) => {
+      const key = id.toLowerCase();
+      if (nativeSources && selected.has(key)) {
+        roleLocations.set(key, [...(roleLocations.get(key) ?? []), { file, scope }]);
+      }
+    };
     const add = (id, file, definition, external) => {
       const key = id.toLowerCase();
       if (!selected.has(key)) return;
@@ -209,8 +251,19 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
       candidates.set(key, rows);
     };
     const userRoles = path.join(root, 'agents');
-    const projectRoles = new Map(dirs.map(dir => [path.join(dir, '.codex/agents'), dir]));
+    const linux = process.platform === 'linux';
+    const roleDirs = linux ? projectRoleDirs(dirs, effective.project_root_markers ?? ['.git'], addStamp) : dirs;
+    const projectRoles = new Map(roleDirs.map(dir => [path.join(dir, '.codex/agents'), dir]));
     projectRoles.delete(userRoles);
+    if (linux) {
+      const nativeRoot = fs.realpathSync(root);
+      for (const folder of projectRoles.keys()) {
+        const configFolder = path.dirname(folder);
+        if (fs.statSync(configFolder, { throwIfNoEntry: false }) && fs.realpathSync(configFolder) === nativeRoot) {
+          projectRoles.delete(folder);
+        }
+      }
+    }
     const projectNames = new Map();
     const library = sourceRoot('subagents');
     // Codex discovers roles recursively. Two native entries are duplicates
@@ -222,7 +275,7 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
       addStamp(folder);
       if (!present(folder)) continue;
       check(fs.lstatSync(folder).isDirectory(), '原生 agents 入口不是实体目录');
-      const project = process.platform === 'linux' ? projectRoles.get(folder) : undefined;
+      const project = linux ? projectRoles.get(folder) : undefined;
       const external = folder === library && folder !== userRoles && !projectRoles.has(folder);
       for (const name of fs.readdirSync(folder).sort()) {
         check(--budget >= 0, '原生角色目录超出核对预算');
@@ -254,7 +307,8 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
           if (text(definition.name) && text(definition.description) && text(definition.developer_instructions) &&
             selected.has(definition.name.toLowerCase())) {
             const key = definition.name.toLowerCase();
-            projectNames.set(key, [...(projectNames.get(key) ?? []), definition]);
+            projectNames.set(key, [...(projectNames.get(key) ?? []), { definition, project }]);
+            recordRole(definition.name, file, 'project');
             addStamp(file);
           }
           continue;
@@ -269,8 +323,12 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
         }
         const definition = nativeToml(source, trust, addStamp);
         check(text(definition.name) && text(definition.description) && text(definition.developer_instructions), '存在不能核对的原生子代理定义');
+        recordRole(definition.name, file, external ? 'library' : 'user');
         if (!external) {
           const previous = discovered.get(definition.name);
+          if (previous && nativeSources && selected.has(definition.name.toLowerCase())) {
+            nativeSources.push({ kind: 'subagent', id: definition.name, sources: roleLocations.get(definition.name.toLowerCase()) });
+          }
           check(!previous, `重复角色 ${definition.name}，请保留一个原生入口：${previous}、${file}`);
           discovered.set(definition.name, file);
         }
@@ -285,18 +343,20 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
       check(present(file) && fs.lstatSync(file).isFile(), '子代理 config_file 不存在');
       const definition = nativeToml(file, trust, addStamp);
       check(text(definition.developer_instructions) && text(role.description ?? definition.description), '原生子代理定义不完整');
+      recordRole(id, file, overlayRole ? 'profile' : 'user');
       add(id, file, definition, false);
     }
     return assembly.subagents.map(({ id, mode }) => ({
       id, mode, ...inspect(`子代理 ${id}`, () => {
+        const sources = roleLocations.get(id.toLowerCase()) ?? [];
+        if (nativeSources && sources.length > 1) nativeSources.push({ kind: 'subagent', id, sources });
         check(!['default', 'worker', 'explorer'].includes(id.toLowerCase()), '该名称与原生内置角色冲突');
         const rows = candidates.get(id.toLowerCase()) ?? [];
         check(rows.length === 1 && rows[0].id === id, '子代理定义缺失或同名冲突');
         const role = rows[0];
         const projectDefinitions = projectNames.get(id.toLowerCase());
         if (projectDefinitions) {
-          check(mode !== 'disabled' && !role.external &&
-            projectDefinitions.every(definition => isDeepStrictEqual(definition, role.definition)),
+          check(mode !== 'disabled' && projectDefinitions.every(({ definition }) => isDeepStrictEqual(definition, role.definition)),
           '与 Codex 项目原生角色同名，ACM 不覆盖项目定义');
         }
         if (mode === 'disabled') {
@@ -305,7 +365,15 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
         }
         check(effective.features?.multi_agent !== false && effective.agents?.enabled !== false &&
           effective.agents?.max_depth !== 0, '原生子代理功能被关闭');
-        if (!role.external) return { status: projectDefinitions ? 'native-project-role-preserved' : 'native-definition-matched' };
+        if (projectDefinitions) {
+          // A discovered file may still be ignored by Codex's effective trust stack.
+          const projectRoot = roleDirs.at(-1);
+          const localUntrusted = projectDefinitions.some(({ project }) =>
+            (effective.projects?.[project]?.trust_level ?? effective.projects?.[projectRoot]?.trust_level) === 'untrusted');
+          if (localUntrusted) issues.push(`子代理 ${id}：同名项目入口在本机配置中明示不信任，ACM 不覆盖项目角色。`);
+          return { status: 'native-project-role-preserved', nativeTrust: localUntrusted ? 'locally-untrusted' : 'not-probed' };
+        }
+        if (!role.external) return { status: 'native-definition-matched' };
         check(canProjectAgent(role.definition), '首次装配的角色含未验证的运行或权限覆盖');
         args.push('-c', `agents.${id}.config_file=${tomlLiteral(role.file)}`,
           '-c', `agents.${id}.description=${tomlLiteral(role.definition.description)}`);
@@ -356,7 +424,7 @@ export function inspectCodexSelection(assembly, { root, dirs, config, named, add
   const selectedSkills = results.skills ?? [];
   const nativeRows = nativeSkills(effective.plugins ?? {});
   const skillRows = [...selectedSkills, ...nativeRows.filter(row => !selectedSkills.some(selected => selected.id === row.id))];
-  const size = assemblySize(skillRows, results.mcp, [results.rules, results.instructions]);
+  const size = assemblySize(skillRows, results.mcp, [results.rules, results.instructions], { inventoriesNativeSkills: true });
   if (skillRows.length) results.skills = skillRows.map(({ indexBytes, ...row }) => row);
   if (size) results.assemblySize = size;
   return { results, args, issues, fingerprints };

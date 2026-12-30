@@ -8,13 +8,21 @@
 
 整包摘要见 [SHA256SUMS](SHA256SUMS)。依赖、解包、安装、更新、回退和清理命令见 [用户级安装指南](../../docs/prebuilt-install.md)。
 
-这三个包由 `main` 的源码提交 `ff3d6eaa87c3d0454ebdb55c17344826c00c99c7` 于 2026-12-26 UTC 构建。
+这三个包由源码提交 `e4cccd1dc2ffa1464fc784c0c076a1dd95be7b59` 于 2026-12-29 UTC 构建。ACM 会话装配支持 Pi、Codex（含独立 Notebook 账号）和 Claude Code。其他程序仍可通过 `acm -- PROGRAM [参数...]` 透传。
 
 ```sh
-python3 scripts/build-prebuilt.py ff3d6eaa87c3d0454ebdb55c17344826c00c99c7 /path/to/output
+python3 scripts/build-prebuilt.py e4cccd1dc2ffa1464fc784c0c076a1dd95be7b59 /path/to/output
 ```
 
 ## 本次验证
+
+**Linux x64。** 三个安装包通过 SHA-256 校验。隔离 HOME 以正式安装器完成安装、更新、回退、再次更新及清理。本机 PATH 入口更新后，公共层和 `engineering` 的 Codex、独立 Notebook、Pi、Claude 预览与同一现场条件下运行的上一版完全一致。通用透传验证了参数、环境、工作目录、标准流和退出码。
+
+**测试。** 核心回归 104 项通过，5 项按条件跳过。独立运行的 Orca 面板与工作器测试 11 项通过。
+
+**macOS 和 Windows 10。** 已构建并校验安装包，实机待验。
+
+## 历史验收（源码 ff3d6ea）
 
 三个包通过 SHA-256 校验。用同一源码提交重复打包，三个包与摘要清单逐字节一致。
 

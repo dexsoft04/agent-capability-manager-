@@ -176,6 +176,30 @@ test('the native Linux entries preserve cwd and argv and report unmapped selecti
       assert.equal(ready.status, 0, ready.stderr);
       assert.deepEqual(JSON.parse(ready.stdout).installed, { version: '2.1.357', compatible: true });
       assert.equal(invoke('--env', 'projected', '--', engine, ...args).status, 0);
+      fs.writeFileSync(stub, oldSource.replace('2.1.356', '2.1.358'));
+      const git = path.join(root, 'primary/.git');
+      const registration = path.join(git, 'worktrees/fixture');
+      const pointer = put('linked-fixture/.git', 'gitdir: ' + registration + '\n');
+      put('primary/.git/worktrees/fixture/commondir', '../..\n');
+      const backlink = put('primary/.git/worktrees/fixture/gitdir', pointer + '\n');
+      const linked = () => {
+        const result = spawnSync(process.execPath, [cli, 'preview', '--json', '--engine', 'claude', '--env', 'projected'],
+          { cwd: path.dirname(pointer), env, encoding: 'utf8' });
+        assert.equal(result.status, 0, result.stderr);
+        return JSON.parse(result.stdout).mcp[0];
+      };
+      assert.equal(linked().status, 'session-mcp-configured');
+      const mainMcp = put('primary/.mcp.json', '{"mcpServers":{"fixture_service":{"command":"primary-fixture"}}}');
+      assert.equal(linked().status, 'session-mcp-configured');
+      assert.match(linked().nativeNote, /outside this Claude worktree scope/);
+      fs.unlinkSync(mainMcp);
+      const linkedMcp = put('linked-fixture/.mcp.json', '{"mcpServers":{"fixture_service":{"command":"linked-fixture"}}}');
+      assert.deepEqual(linked().nativeScopes, ['project']);
+      fs.unlinkSync(linkedMcp);
+      fs.writeFileSync(backlink, path.join(root, 'unrelated/.git') + '\n');
+      assert.equal(linked().status, 'native-unverified');
+      fs.unlinkSync(pointer);
+      fs.writeFileSync(stub, oldSource.replace('2.1.356', '2.1.357'));
       const unreadableState = put('home/.claude.json', 'Not a valid state file.');
       const unset = { ...env };
       delete unset.ENABLE_CLAUDEAI_MCP_SERVERS;

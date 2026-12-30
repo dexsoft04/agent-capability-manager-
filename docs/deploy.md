@@ -4,7 +4,7 @@
 
 ## 配置与搬运
 
-`~/.agents/acm/config.toml` 是公共选择，`~/.agents/acm/profiles/NAME.toml` 独立声明环境。`~/.agents` 与 `acm` 根支持可信本机目录链接；禁止用配置内链接改变文件目的地。编辑 TOML 直接修改下一次选择。`acm list` 读环境名和可选英文 `description`，`acm desc NAME` 读声明，`acm check NAME` 列实际缺项。可用 `list --names`、显式 `--json` 与 `desc NAME --origin self-developed|third-party`。标准 Skill 的公开介绍取自 `SKILL.md` 头部，分类来自明确的 `metadata.ownership` 或 `--source LOCAL_DIR` 的可信分类目录。`LAST MODIFIED` 仅在可定位源原件时显示 UTC 日期。可见值是声明状态。
+`~/.agents/acm/config.toml` 是公共选择，`~/.agents/acm/profiles/NAME.toml` 独立声明环境。`~/.agents` 与 `acm` 根支持可信本机目录链接；禁止用配置内链接改变文件目的地。编辑 TOML 直接修改下一次选择。`acm list` 读环境名和可选英文 `description`，`acm desc NAME` 读声明，`acm check NAME` 列实际缺项。可用 `list --names`、显式 `--json` 与 `desc NAME --origin self-developed|third-party`。技能清单优先显示控制面 `[skills.descriptions]` 中的用途，缺少时可用 `SKILL.md` 头部简介。分类来自明确的 `metadata.ownership` 或 `--source LOCAL_DIR` 的可信分类目录。`LAST MODIFIED` 仅在可定位源原件时显示 UTC 日期。可见值是声明状态。
 
 需要独立配置时，可用 `ACM_CONFIG_DIR` 指定包含 `config.toml` 与 `profiles/` 的绝对实体目录。浏览、设备操作和启动预览采用同一根。Skill 仍从用户的标准位置读取，设备授权仍由独立的 ACM 设备配置决定。
 
@@ -207,7 +207,7 @@ node .\bin\acm.mjs install --source "$HOME\note-gen\07_AI-Assets"
 
 - 安装仅复制 `acm/` 的公共与命名 TOML、`rules/`、`instructions/`、`skills/{personal,third-party,references}/`、`agents/`、`hooks/`、`workflows/` 和 `mcp/`。排除旧 Profile、同步器、记忆和设备授权。最多 12000 个文件、64 MiB。修改原件请回本机知识库。
 - Linux 和 macOS 使用 `~/.local/bin/acm` 软链，Windows 使用 `~/.local/bin/acm.cmd`。将该目录加入用户 PATH 后可直接运行 `acm`。更新只处理资产，不升级 CLI。
-- `~/.agents/acm` 通过 Linux 或 macOS 软链或 Windows 目录联接固定到 `~/.local/share/acm/vault/07_AI-Assets/acm`。外置 `~/.config/acm/device.toml`（可用 `XDG_CONFIG_HOME` 指定配置基目录）固定真实路径和本机授权。初次只登记平台与根目录，保留既有授权。安装不接管原生 Codex。
+- 新装资产复制到 `~/.local/share/acm/assets/`，其下直接包含 `acm/`、`skills/`、`rules/` 等受管目录。这层用于整目录更新和回退。现有 `vault/07_AI-Assets/` 布局仍可更新，更新程序本身不会迁移设备引用。`~/.agents/acm` 通过软链或 Windows 目录联接指向实际副本的 `acm/`。外置 `~/.config/acm/device.toml`（可用 `XDG_CONFIG_HOME` 指定配置基目录）固定路径和本机授权。
 - 查看 `externalSkills` 中未随本机目录提供的技能，包括禁用项。检查 `unboundRoots` 中尚未由本机配置绑定的目录。Linux 和 macOS 可以用 `--npx` 指定已批准的绝对可执行路径。Windows x64 已验证原生 Codex CLI 0.179.0（兼容已验证的 0.177.4）。指定 `--npx (Get-Command npx.cmd).Source` 后，ACM 用同目录的 node.exe 和 npm 内的 npx-cli.js 生成 MCP 参数。审计 Hook 使用本机 Python 和已安装脚本。未能绑定的模板列入 `pendingBindings`。已安装设备核对 `unboundRoots` 后再补外置设备文件，更新不代授信任。
 - 安装不批量写原生发现目录。Linux、macOS 或 Windows 获准使用新技能时执行一次 `acm link-skill --kind third-party --id ID` 或使用 `--kind personal`。同路径更新沿用链接。直接启动引擎也可能发现已链接项。需要限定 ACM 选择时，在公共层禁用并用命名层覆盖。新增或更新后重新启动目标会话，无需热加载。
 
@@ -222,11 +222,22 @@ acm preview --env demogame
 
 更新默认复用首次安装或上次显式提供的本地目录。换路径时加 `--source`。旧版来源记录为文件或网址时，首次更新须显式指定本地目录。可用 `--expect` 固定本次预览返回的 `sha256`，该摘要对应受管相对路径、文件内容和链接目标，不含设备生成的绑定。更新前检查来源和权限，避免与运行中会话或并发启动交叠。
 
-同源同版本且绑定未变返回 `unchanged`。本机副本被改写、链接冲突、发现入口失效或校验失败时停止。Linux 通过支持 `--exchange --no-copy` 的 `/usr/bin/mv` 和文件系统交换目录。macOS 使用同卷的 `renamex_np(RENAME_SWAP)` 原子交换，文件系统不支持时保留原版本并报错。Windows 在同卷先保留旧目录再切入新目录，切入失败会尝试恢复旧目录，切换期间存在短暂间隔。换版返回 `backup` 和 `previous`。回退时先预览，再执行 `acm update --source "<backup>/07_AI-Assets" --expect "<previous>"`。旧版压缩文件摘要不适用于目录校验。回退后下一次更新需重新指定知识库目录。设备授权、原生信任和凭据独立维护。
+同源同版本且绑定未变返回 `unchanged`。本机副本被改写、链接冲突、发现入口失效或校验失败时停止。Linux 通过支持 `--exchange --no-copy` 的 `/usr/bin/mv` 和文件系统交换目录。macOS 使用同卷的 `renamex_np(RENAME_SWAP)` 原子交换，文件系统不支持时保留原版本并报错。Windows 在同卷先保留旧目录再切入新目录，切入失败会尝试恢复旧目录，切换期间存在短暂间隔。记录返回的 `backup`、`backupAssetRoot` 和 `previous`。先预览，再以 `acm update --source "<backupAssetRoot>" --expect "<previous>"` 回退。没有 `backupAssetRoot` 的旧收据使用 `<backup>/07_AI-Assets`。回退后下一次更新需重新指定知识库目录。设备授权、原生信任和凭据独立维护。
+
+### 定向对账个人 Skill
+
+Linux 和 macOS 支持按已审核的文件清单更新现有资产。清单同时固定原收据的文件 SHA-256 `receiptSha256`、现机完整资产树的 `installedTreeSha256` 和允许更新的文件。`version` 为 `1`，`files` 以相对路径为键，每项包含 `before` 与 `after` 文件 SHA-256。新增文件的 `before` 为 `null`。支持已有 `skills/personal/<id>/` 下的 `SKILL.md`、`agents/openai.yaml` 和 `references/` 内的 Markdown。提供经过审核的候选目录与清单摘要，先预览，再用同一命令去掉 `--dry-run`。
+
+```sh
+acm update --reconcile "$plan" --source "$candidate" --expect "$plan_sha256" --dry-run --json
+acm update --rollback-reconciliation --expect "$plan_sha256" --dry-run --json
+```
+
+成功应用后收据记录定向更新后的树摘要和回退目录，回退恢复原树及原收据字节。现机、候选或回退材料变化会中止对应操作。没有确认的本地差异仍会阻止普通更新，定向更新后执行普通更新须明确指定 `--source`。
 
 ## 独立终端
 
-标准入口是 `acm [--env NAME] -- AGENT [原生参数...]`。例如 `acm -- codex`、`acm --env foo -- codex -p dev`。Codex 与 Pi 使用各自的原生状态根。
+标准入口是 `acm [--env NAME] -- PROGRAM [原生参数...]`。Codex、Pi、Claude Code 可使用 ACM 会话装配。其他程序经同一入口透传原生参数。例如 `acm -- codex`、`acm --env foo -- codex -p dev`。独立 Notebook 账号用 `acm -- codex-notebook`。
 
 1. 安装资产并核对默认入口。已有命令或目录冲突时安装失败，保留原入口。
 2. 按[配置查找顺序](configuration.md#查找与设备信任)准备共享 TOML 和外置设备授权。共享启动使用 `allowedWorkspaces`，v2 命名启动还需以设备 `[acmProfiles]` 为该名称明确授权真实目录。先审看 `preview --engine codex`，可用 `acm --expect <digest> -- codex` 或 `apply --engine codex --expect <digest>` 在装配时复核。
@@ -240,7 +251,7 @@ acm preview --env demogame
 
 1. 在 Orca Settings → Plugins 设置 `policyPath`、`devicePath`（本机绝对路径）。先不打开 `launchEnabled`。侧栏 **Agent 能力管理** 可查注册表、当前可验证的本机 Workspace ID、按 Profile 和引擎做预览、诊断和对比空会话。面板不写生成物；与某个实际会话对比、组装和回滚走 CLI。
 2. Orca 适配器在本机设备 TOML `[orca]` 读取 `Workspace ID → {workspace, acmProfile?, engines}`；省略名称用共享基线，旧映射可用 `project`、`role`。Bot 路由在调用端决定，并非核心授权。真实目录必须与 Orca 返回精确匹配且单独通过设备授权。设定受信任的 `nodePath` 后才考虑 `launchEnabled`；`inheritAuth` 默认关闭。
-3. 自动接入只考虑明确 `hostId: "local"` 的受支持终端新启动，并核对已登记工作区真实路径。Codex 只识别精确普通命令或带一个简单显式引擎配置名的命令；其他参数、恢复和已有事件环境留给原生入口，不声称已接入。隔离 Pi 只允许无参数、无环境事件；Pi 保留式试点只从面板生成显式命令。这是旧 Orca 插件的自动匹配范围。显式调用 `acm -- PROGRAM` 透传原生参数。Claude/dsh 不接入。
+3. 自动接入仅考虑明确 `hostId: "local"` 的终端新启动。插件匹配以 `codex`、`pi` 或 `claude` 开头且与事件引擎相同的命令，保留原生参数和事件环境。可通过 `acm -- PROGRAM` 显式启动其他程序。
 4. 对 `SSH`、`runtime:*`、WSL、未知/空/截断的工作区映射不注入。Windows 桌面整体不接入：Orca 文档说明普通 Windows 盘符可能实际在 WSL runtime，当前事件无法证明。未绑定、平台不可判定、Orca 超时/worker 故障等可原样通过，这是非全局安全门禁；一旦替换成 ACM，核心失败不会回退到原命令。恢复会话、直接键入命令、未证明触发终端 Hook 的 Bot / structured worker 不纳入保证。
 
 关闭面板中的 **关闭接管** 或将 `launchEnabled` 设为 false 即停止新接入；也可以在 Orca 禁用插件。不会停止已启动的会话，也不改 Agent 工作区。清理已结束的应用会话使用下面的回滚。
