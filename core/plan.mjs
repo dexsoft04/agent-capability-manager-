@@ -262,6 +262,7 @@ export function prepare(policy, device, context, { ambient, home, inspectNativeS
   const codexRoot = environment.CODEX_HOME ?? path.join(home ?? (process.platform === 'win32' ? environment.USERPROFILE : environment.HOME) ?? '/', '.codex');
   const nativeStateRoot = isCodex ? codexRoot : undefined;
   const assemblyOptions = { assembly: selection.assembly, ...assemblyAssets(device),
+    namedSelection: Boolean(context.acmProfile || context.acmEnvs?.length),
     checkNativeMcp, skillFiles, nativeGuidance, nativeSources,
     approveSkillLink: (root, directory, candidate) => approvedSkillLink(device, root, directory, candidate),
     trust: file => requireTrustedPath(false, [file], nativeStateRoot),

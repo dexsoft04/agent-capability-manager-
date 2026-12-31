@@ -79,7 +79,7 @@ sha256 = "<SHA-256 of the approved native user settings file>"
 - **Claude Code 2.1.356 至 2.1.358，Linux。** 通过附加的 `--mcp-config` 投递。项目、用户或本地状态中的同名普通 MCP 定义优先，插件与 claude.ai 连接器使用原生独立名称。检测同名项只取本地配置结构，不读取凭据值。调用者提供 `--mcp-config` 或 `--strict-mcp-config` 时保留其选择。连接器开关、MCP 审批与运行权限由 Claude Code 原生处理。Hook 单独使用 `~/.claude/settings.json` 中经过审阅的原始事件、组号和处理器号，索引从零开始，整个文件摘要保护 matcher、处理器选项与排列顺序。新增或改变 Hook 原生信任需要先走 Claude 的正常审阅流程。
 - **Codex 0.179.0 和 0.180.0，Linux。** 继续读取 `mcp/config.toml` 与已绑定的原生 Hook 来源。ACM 复用经核验的同名定义。Hook 信任依然按原生注册文件、事件、组号、处理器号与定义核验。普通 Git checkout 和可证明来源完整的标准 Linux linked worktree 共用这些检查。
 - **Windows Codex。** 按调用选择装配公共层和命名 env。项目、系统和用户的原生配置由 Codex 原位加载，`preview` 标注发现的配置位置。ACM 继续核对自己投递的 Skill、Hook 和 MCP 来源。
-- **Windows Pi 和 Claude。** 与 Linux 共用 env 装配逻辑、进程启动和原生参数透传。实际能投递的能力取决于可解析的 ACM 资料和引擎提供的接口。独立指令仍需对应内容摘要批准。已有原生规则、Skill、Hook、连接器和 MCP 由引擎发现，旧 `win32DailyEnv` 字段仅为读取旧配置保留。
+- **Windows Pi 和 Claude。** 与 Linux 共用 env 装配逻辑、进程启动和原生参数透传。已有原生规则、Skill、Hook、连接器和 MCP 由引擎发现，旧 `win32DailyEnv` 字段仅为读取旧配置保留。Pi 的命名 env 可通过临时原生包选择可信 Skill，优先于可唯一确认的用户同名副本；项目同名或已有自定义技能筛选/包配置时不投递这种替换。旧版 Pi 没有结构化提示分段时，ACM 用 Pi 自身的格式化器只替换生成的技能索引，不改变手动命令或其他提示文本。独立指令仍需对应内容摘要批准。
 
 Pi 和 Claude 首次投递使用设备已审阅的无参数绝对 stdio 程序。共享设备定义可附带 `env_vars`，其中只允许环境变量名，用于 Codex 原生白名单。Pi 和 Claude 继续使用原生子进程环境，由设备启动器决定转发哪些已有变量。内联凭据、认证 transport、来源不明的程序及未审阅文件留在原生层。核对时仅使用原生发现所需的结构，文字和数值配置内容不进入装配结果。临时文件只在该引擎进程生命周期内存在。回退时只从命名层撤回对应选择。原生配置、账号、Hook 信任和官方来源保持原位。
 

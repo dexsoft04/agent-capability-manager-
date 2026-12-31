@@ -53,6 +53,7 @@ function codex(root, home, dirs, addStamp, profile, assemblyOptions, entrySetsPr
   const assembly = assemblyOptions?.assembly;
   if (hasAssemblyRequests(assembly, 'codex')) {
     const { trust, nativeSources } = assemblyOptions;
+    const windowsSession = windows && assemblyOptions.namedSelection;
     const { list, scan, nameOf } = findSkills();
     const delta = [];
     const replacementDelta = [];
@@ -80,7 +81,7 @@ function codex(root, home, dirs, addStamp, profile, assemblyOptions, entrySetsPr
           candidates = personal;
       }
       if (!candidates.length && asset) {
-        if (process.platform === 'linux' && !codexBundled.includes(id)) {
+        if ((process.platform === 'linux' || windowsSession) && !codexBundled.includes(id)) {
           if (mode === 'disabled') return { status: 'excluded', asset: asset.kind, origin: libraryOrigin(asset.kind) };
           stop(codexSkillRule(rules, { name: id })?.enabled !== false, 'Skill 被原生禁用，不重新启用');
           const sidecar = path.join(path.dirname(asset.file), 'agents/openai.yaml');
@@ -99,7 +100,8 @@ function codex(root, home, dirs, addStamp, profile, assemblyOptions, entrySetsPr
       stop(candidates.length === 1 && candidates[0].name === id && candidates[0].scope === 'personal' && !codexBundled.includes(id),
         'Skill 缺失、不是唯一可选择的个人原件或有同名原生来源');
       const skill = candidates[0];
-      stop(!asset || sameSkillPackage(asset.file, skill.canonical), '同名原生 Skill 与可信技能库原件不一致');
+      const matchesAsset = !asset || sameSkillPackage(asset.file, skill.canonical);
+      stop(matchesAsset || windowsSession && mode !== 'disabled', '同名原生 Skill 与可信技能库原件不一致');
       stop(skill.file === path.join(account, '.agents/skills', id, 'SKILL.md') ||
         skill.file === path.join(root, 'skills', id, 'SKILL.md'), 'Skill 不在已验证的个人入口');
       addStamp(skill.file);
@@ -123,11 +125,16 @@ function codex(root, home, dirs, addStamp, profile, assemblyOptions, entrySetsPr
       }
       stop(!disabled, 'Skill 被原生禁用，不重新启用');
       const explicit = explicitCodex(nativeTrusted ? skill : { file: asset.file });
-      if (process.platform === 'linux' && asset && (!nativeTrusted || mode === 'explicit' && !explicit)) {
-        stop(mode === 'explicit' || !explicit, 'Skill 原件禁止隐式调用');
+      if (asset && (windowsSession && (!matchesAsset || mode === 'explicit' && !explicit) ||
+          process.platform === 'linux' && (!nativeTrusted || mode === 'explicit' && !explicit))) {
+        const assetSidecar = path.join(path.dirname(asset.file), 'agents/openai.yaml');
+        addStamp(assetSidecar);
+        if (stat(assetSidecar, false)) trust(assetSidecar);
+        const assetExplicit = explicitCodex({ file: asset.file });
+        stop(mode === 'explicit' || (!explicit && !assetExplicit), 'Skill 原件禁止隐式调用');
         stop(!nativeRule?.enabled, 'Skill 有原生启用规则，不能安全覆盖');
         replacementDelta.push(skill.file);
-        skillAdditions.push({ id, mode, file: asset.file, explicit });
+        skillAdditions.push({ id, mode, file: asset.file, explicit: assetExplicit });
         return { status: 'session-addition', asset: asset.kind, origin: libraryOrigin(asset.kind),
           ...(mode === 'visible' && { indexBytes: skillIndexBytes(asset.file, id) }) };
       }

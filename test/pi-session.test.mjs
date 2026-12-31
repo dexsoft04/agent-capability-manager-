@@ -102,6 +102,49 @@ test('Pi stages read-only roles and reports the unsupported writer contract', { 
   assert.equal(fs.existsSync(path.join(cwd, '.pi', 'agents', 'missing.md')), false);
 });
 
+test('Pi preserves the user copy and filters legacy prompt indexes for a named selection', { skip: !supported }, t => {
+  const { put, profile, device, invoke } = fixture(t);
+  const skill = (id, description) => `---\nname: ${id}\ndescription: ${description}\n---\n${description}.\n`;
+  const user = put('home/.agents/skills/example/SKILL.md', skill('example', 'User copy'));
+  const trusted = put('library/example/SKILL.md', skill('example', 'Trusted copy'));
+  const manual = put('home/.agents/skills/manual-test/SKILL.md', skill('manual-test', 'Manual'));
+  put('library/manual-test/SKILL.md', skill('manual-test', 'Manual'));
+  put('node_modules/@earendil-works/pi-coding-agent/package.json', '{"type":"module","exports":"./index.js"}');
+  put('node_modules/@earendil-works/pi-coding-agent/index.js', `export const formatSkillsForPrompt = skills =>
+    skills.length ? '<available_skills>' + skills.map(x => x.name).join(',') + '</available_skills>' : '';`);
+  const stub = put('skill-probe.mjs', `
+    import fs from 'node:fs';
+    import path from 'node:path';
+    import { pathToFileURL } from 'node:url';
+    const args = process.argv.slice(2);
+    const extensions = args.flatMap((x,i) => x === '--extension' ? [args[i+1]] : []);
+    const packagePath = extensions.find(x => fs.statSync(x).isDirectory());
+    const extension = await import(pathToFileURL(extensions.find(x => x.endsWith('guidance.mjs'))));
+    let handler;
+    extension.default({ on: (name, fn) => { if (name === 'before_agent_start') handler = fn; } });
+    const skill = { name: 'manual-test', filePath: ${quote(manual)}, sourceInfo:{scope:'user',origin:'top-level',source:'auto'} };
+    const keep = { name: 'native-example', filePath: '/native-example' };
+    const legacy = { systemPrompt: 'Unrelated <available_skills>manual-test,native-example</available_skills> retained',
+      systemPromptOptions: { skills: [skill, keep] } };
+    const modern = { systemPromptOptions: { skills: [skill, keep], sections: {} } };
+    const result = handler(legacy);
+    handler(modern);
+    console.log(JSON.stringify({ replacement:fs.realpathSync(path.join(packagePath,'skills/example/SKILL.md')),
+      nativePackage: JSON.parse(fs.readFileSync(path.join(packagePath,'package.json'))).pi.skills,
+      legacy:result.systemPrompt, modern:modern.systemPromptOptions.skills.map(x=>x.name), original:legacy.systemPromptOptions.skills.length }));
+  `);
+  profile('skill-session', '[skills]\nvisible=["example"]\nexplicit=["manual-test"]\n');
+  device({ 'skills-third-party':'library' }, `executable=${quote(process.execPath)}\nnodeEntry=${quote(stub)}`);
+  const launched = invoke('--env', 'skill-session', '--', 'pi');
+  assert.equal(launched.status, 0, launched.stderr);
+  assert.deepEqual(JSON.parse(launched.stdout), { replacement: trusted, nativePackage: ['./skills'],
+    legacy: 'Unrelated <available_skills>native-example</available_skills> retained', modern: ['native-example'], original: 2 });
+  assert.match(fs.readFileSync(user, 'utf8'), /User copy/);
+  put('home/.pi/agent/settings.json', '{"skills":["-example"]}');
+  const nativePolicy = JSON.parse(invoke('preview', '--engine', 'pi', '--env', 'skill-session', '--json').stdout);
+  assert.equal(nativePolicy.skills.find(x => x.id === 'example').status, 'unverified');
+});
+
 test('Pi no-MCP option suppresses ACM registration without claiming a literal native prompt', { skip: !supported }, t => {
   const { put, profile, device, invoke } = fixture(t);
   const stub = put('fixture-pi.mjs', `

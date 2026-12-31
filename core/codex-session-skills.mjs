@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -13,19 +13,38 @@ import { AcmError, requireThat } from './config.mjs';
 import { parentDirs } from './native-discovery.mjs';
 import { nativeLaunchArgs } from './native-launch.mjs';
 
+const windows = process.platform === 'win32';
+
 function stageSkill(root, { id, file, mode, explicit }) {
+  let bytes = 24 * 1024 * 1024, entries = 1000;
+  const link = (source, dest) => {
+    if (!windows) return fs.symlinkSync(source, dest);
+    const copy = (from, to) => {
+      const st = fs.lstatSync(from);
+      requireThat(--entries >= 0 && (st.isDirectory() || st.isFile()),
+        'Codex Skill has an unsafe or oversized Windows support tree.', 'CODEX_SKILL_ROOT');
+      if (st.isDirectory()) {
+        fs.mkdirSync(to, { mode: 0o700 });
+        for (const name of fs.readdirSync(from)) copy(path.join(from, name), path.join(to, name));
+      } else {
+        requireThat((bytes -= st.size) >= 0, 'Codex Skill exceeds the session size limit.', 'CODEX_SKILL_ROOT');
+        fs.copyFileSync(from, to, fs.constants.COPYFILE_EXCL);
+      }
+    };
+    copy(source, dest);
+  };
   const source = path.dirname(file);
   const target = path.join(root, id);
   fs.mkdirSync(target, { mode: 0o700 });
   fs.copyFileSync(file, path.join(target, 'SKILL.md'), fs.constants.COPYFILE_EXCL);
   for (const entry of fs.readdirSync(source)) {
     if (entry === 'SKILL.md' || entry === 'agents') continue;
-    fs.symlinkSync(path.join(source, entry), path.join(target, entry));
+    link(path.join(source, entry), path.join(target, entry));
   }
   const sourceAgents = path.join(source, 'agents');
   const targetAgents = path.join(target, 'agents');
   if (mode !== 'explicit' || explicit) {
-    if (fs.existsSync(sourceAgents)) fs.symlinkSync(sourceAgents, targetAgents);
+    if (fs.existsSync(sourceAgents)) link(sourceAgents, targetAgents);
     return;
   }
   fs.mkdirSync(targetAgents, { mode: 0o700 });
@@ -34,7 +53,7 @@ function stageSkill(root, { id, file, mode, explicit }) {
     for (const name of fs.readdirSync(sourceAgents)) {
       const original = path.join(sourceAgents, name);
       if (name === 'openai.yaml') content = fs.readFileSync(original, 'utf8');
-      else fs.symlinkSync(original, path.join(targetAgents, name));
+      else link(original, path.join(targetAgents, name));
     }
   }
   const field = /^  allow_implicit_invocation: (?:true|false)[ \t]*$/m;
@@ -118,13 +137,25 @@ function nativeGitEntry(cwd) {
   });
 }
 
-async function proxyStdio(spec, args, options, root) {
+function verifyRegistered(result, root, additions) {
+  const key = file => path.resolve(file).toLowerCase();
+  const rows = result?.data?.flatMap(group => group.skills ?? []) ?? [];
+  for (const { id } of additions) {
+    const enabled = rows.filter(row => row.name === id && row.enabled);
+    requireThat(enabled.length === 1 && typeof enabled[0].path === 'string' &&
+      key(enabled[0].path) === key(path.join(root, id, 'SKILL.md')),
+      `Codex did not select exactly one temporary source for ${id}.`, 'CODEX_SKILL_ROOT');
+  }
+}
+
+async function proxyStdio(spec, args, options, root, additions) {
   const child = nativeChild(spec, args, options, ['pipe', 'pipe', 'inherit']);
   const done = completed(child);
   child.stdin.on('error', () => {});
   const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
   const output = createInterface({ input: child.stdout, crlfDelay: Infinity });
   const registerId = 'acm-skills-' + randomUUID();
+  const verifyId = registerId + '-verify';
   let phase = 'initializing';
   let timer;
   let ended = false;
@@ -164,12 +195,19 @@ async function proxyStdio(spec, args, options, root) {
   output.on('line', (line) => {
     let message;
     try { message = JSON.parse(line); } catch { message = null; }
-    if (message?.id !== registerId || message.method) {
+    if (![registerId, verifyId].includes(message?.id) || message?.method) {
       process.stdout.write(line + '\n');
       return;
     }
-    clearTimeout(timer);
     if (!Object.hasOwn(message, 'result')) { fail(); return; }
+    if (windows && message.id === registerId) {
+      child.stdin.write(rpcLine({ id: verifyId, method: 'skills/list', params: { cwds: [options.cwd], forceReload: true } }));
+      return;
+    }
+    if (windows) {
+      try { verifyRegistered(message.result, root, additions); } catch { fail(); return; }
+    }
+    clearTimeout(timer);
     phase = 'ready';
     for (const [request, original] of queued) forward(request, original);
     queued.length = 0;
@@ -192,13 +230,16 @@ async function proxyStdio(spec, args, options, root) {
   }
 }
 
-async function registerSocket(socketPath, root) {
+async function registerSocket({ socketPath, endpoint, token }, root, cwd, additions) {
   let phase = 'upgrade';
   // Codex uses a WebSocket over its Unix socket. The dispatcher routes the
   // native WebSocket's HTTP upgrade without opening a TCP listener.
   const dispatcher = {
     dispatch({ path, headers }, handler) {
-      const request = http.request({ socketPath, path, headers, agent: false });
+      const address = endpoint && new URL(endpoint);
+      const request = http.request({ ...(socketPath ? { socketPath } : { hostname: address.hostname, port: address.port }),
+        path, headers, agent: false });
+      if (token) request.setHeader('Authorization', `Bearer ${token}`);
       request.setHeader('Connection', 'Upgrade');
       request.setHeader('Upgrade', 'websocket');
       handler.onConnect(error => request.destroy(error));
@@ -218,7 +259,7 @@ async function registerSocket(socketPath, root) {
       return true;
     },
   };
-  const ws = new WebSocket('ws://localhost', { dispatcher });
+  const ws = new WebSocket(endpoint ?? 'ws://localhost', { dispatcher });
   const unavailable = new AcmError('CODEX_SKILL_ROOT', instructions);
   const aborted = new AbortController();
   const rejectConnection = event => aborted.abort(event.error ?? unavailable);
@@ -242,6 +283,7 @@ async function registerSocket(socketPath, root) {
         ws.send(JSON.stringify({ id, method, params }));
       });
       requireThat(Object.hasOwn(reply, 'result'), instructions, 'CODEX_SKILL_ROOT');
+      return reply.result;
     } finally {
       pending.delete(id);
       signal.removeEventListener('abort', rejectAborted);
@@ -254,11 +296,36 @@ async function registerSocket(socketPath, root) {
     ws.send(JSON.stringify({ method: 'initialized' }));
     phase = 'extra roots';
     await request(2, rootMethod, { extraRoots: [root] });
+    if (windows) {
+      phase = 'skill catalog';
+      verifyRegistered(await request(3, 'skills/list', { cwds: [cwd], forceReload: true }), root, additions);
+    }
   } catch (error) {
     const reason = error.cause ?? error;
     throw new AcmError('CODEX_SKILL_ROOT', `${instructions} ${phase}: ${reason.message}`);
   } finally {
     ws.close();
+  }
+}
+
+async function windowsEndpoint(server, done) {
+  const log = createInterface({ input: server.stderr, crlfDelay: Infinity });
+  const signal = AbortSignal.timeout(12000);
+  try {
+    const endpoint = await Promise.race([new Promise((resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      log.on('line', line => {
+        const match = /^\s*listening on: ws:\/\/127\.0\.0\.1:(\d{1,5})\s*$/.exec(line);
+        if (match && Number(match[1]) > 0 && Number(match[1]) <= 65535) resolve(`ws://127.0.0.1:${match[1]}`);
+        else process.stderr.write(line + '\n');
+      });
+    }), done.then(() => { throw new Error('the app-server exited'); })]);
+    return endpoint;
+  } catch (error) {
+    throw new AcmError('CODEX_SKILL_ROOT', `${instructions} Windows listener: ${error.message}`);
+  } finally {
+    log.close();
+    server.stderr.pipe(process.stderr, { end: false });
   }
 }
 
@@ -286,8 +353,15 @@ export async function launchCodexSessionSkills(spec, native, args, command, opti
       banner();
     });
   }
+  const startup = flags.filter(token => ['config', 'enable', 'disable'].includes(token.name) && typeof token.value === 'string');
+  if (windows) requireThat(!startup.some(token => token.name === 'config' && /^(?:\s|["'])*skills(?:["'\s.]|=)/.test(token.value)),
+    'Cannot override Codex Skill configuration while selecting Windows session Skills.', 'CODEX_SKILL_ROOT');
   const search = exec ? disabledWebSearchOption(tokens, flags, first.index) : undefined;
-  let forwarded = command;
+  const moved = new Set();
+  const moveToServer = token => {
+    moved.add(token.index);
+    if (!token.inlineValue) moved.add(token.index + 1);
+  };
   const explainConflict = (explainSearch) => {
     const conflicts = exec ? [
       has('ephemeral') && '--ephemeral',
@@ -316,6 +390,9 @@ export async function launchCodexSessionSkills(spec, native, args, command, opti
   const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'acm-cdx-'));
   let server;
   let serverDone;
+  const consoleSignals = windows ? ['SIGINT', 'SIGBREAK'] : [];
+  const interrupt = () => server?.kill();
+  for (const signal of consoleSignals) process.on(signal, interrupt);
   try {
     const root = path.join(stage, 'skills');
     fs.mkdirSync(root, { mode: 0o700 });
@@ -325,31 +402,50 @@ export async function launchCodexSessionSkills(spec, native, args, command, opti
       requireThat(!listen || listen.value === 'stdio://',
       'ACM Skill delivery requires a stdio Codex app-server.', 'CODEX_SKILL_ROOT');
       verifyHooks?.();
-      return await proxyStdio(spec, args, options, root);
+      return await proxyStdio(spec, args, options, root, native.skillAdditions);
     }
     const socket = path.join(stage, 'control.sock');
     verifyHooks?.();
     const serverArgs = [...native.args];
     if (search && probeExecutableVersion(spec, 'codex', { ambient: options.env, temp: stage }) === '0.180.0') {
       serverArgs.push('-c', 'web_search="disabled"');
-      const end = search.index + (search.inlineValue ? 1 : 2);
-      forwarded = [...command.slice(0, search.index), ...command.slice(end)];
+      moveToServer(search);
     }
-    server = nativeChild(spec, [...serverArgs, 'app-server', '--listen', 'unix://' + socket],
-      options, ['ignore', 'ignore', 'inherit']);
-    serverDone = completed(server);
-    for (let attempt = 0; attempt < 50 && !fs.existsSync(socket); attempt++) {
-      const result = await Promise.race([serverDone, delay(100)]);
-      if (result !== undefined) break;
+    let remote, clientOptions = options;
+    if (windows) {
+      requireThat(!option('remote-auth-token-env'), 'The selected Skills need an ACM-owned local Codex connection.', 'CODEX_SKILL_ROOT');
+      const token = randomBytes(32).toString('hex');
+      const tokenName = `ACM_CODEX_WS_${randomBytes(12).toString('hex').toUpperCase()}`;
+      const digest = createHash('sha256').update(token).digest('hex');
+      const serverOwned = /^(?:\s|["'])*(?:model(?:_provider|_providers)?|features|mcp_servers|hooks|web_search|memories|analytics)(?:["'\s.]|=)/;
+      for (const token of startup) if (token.name !== 'config' || serverOwned.test(token.value)) moveToServer(token);
+      const nativeStartup = startup.flatMap(({ name, value }) => [`--${name}`, value]);
+      server = nativeChild(spec, [...serverArgs, 'app-server', ...nativeStartup, '--listen', 'ws://127.0.0.1:0',
+        '--ws-auth', 'capability-token', '--ws-token-sha256', digest], options, ['ignore', 'ignore', 'pipe']);
+      serverDone = completed(server);
+      const endpoint = await windowsEndpoint(server, serverDone);
+      await registerSocket({ endpoint, token }, root, options.cwd, native.skillAdditions);
+      clientOptions = { ...options, env: { ...options.env, [tokenName]: token } };
+      remote = ['--remote', endpoint, '--remote-auth-token-env', tokenName];
+    } else {
+      server = nativeChild(spec, [...serverArgs, 'app-server', '--listen', 'unix://' + socket],
+        options, ['ignore', 'ignore', 'inherit']);
+      serverDone = completed(server);
+      for (let attempt = 0; attempt < 50 && !fs.existsSync(socket); attempt++) {
+        const result = await Promise.race([serverDone, delay(100)]);
+        if (result !== undefined) break;
+      }
+      requireThat(fs.statSync(socket, { throwIfNoEntry: false })?.isSocket(),
+        `Codex did not start its private skill socket (exit ${server.exitCode ?? 'running'}).`, 'CODEX_SKILL_ROOT');
+      await registerSocket({ socketPath: socket }, root);
+      remote = ['--remote', 'unix://' + socket];
     }
-    requireThat(fs.statSync(socket, { throwIfNoEntry: false })?.isSocket(),
-      `Codex did not start its private skill socket (exit ${server.exitCode ?? 'running'}).`, 'CODEX_SKILL_ROOT');
-    await registerSocket(socket, root);
     if (failsGitCheck()) return 1;
-    const remote = ['--remote', 'unix://' + socket];
     const split = exec ? first.index + 1 : 0;
-    return await processExit(spec, [...forwarded.slice(0, split), ...remote, ...forwarded.slice(split)], options, () => {
-      explainConflict(forwarded === command);
+    const forward = (part, start) => part.filter((_, index) => !moved.has(start + index));
+    return await processExit(spec, [...forward(command.slice(0, split), 0), ...remote,
+      ...forward(command.slice(split), split)], clientOptions, () => {
+      explainConflict(!search || !moved.has(search.index));
       banner();
     });
   } finally {
@@ -357,6 +453,7 @@ export async function launchCodexSessionSkills(spec, native, args, command, opti
       server.kill();
       await serverDone.catch(() => {});
     }
-    fs.rmSync(stage, { recursive: true, force: true });
+    for (const signal of consoleSignals) process.off(signal, interrupt);
+    fs.rmSync(stage, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
   }
 }

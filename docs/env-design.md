@@ -63,7 +63,7 @@ Orca 1.4.321 的 Codex Chat 启动 stdio `app-server`，用 RPC 选择线程 cwd
 
 Linux 上可在 Orca Settings → Agents 的 **Command** 栏使用 `acm -- codex`、`acm -- pi` 或 `acm -- claude`。原生选项继续放在 **Arguments** 栏。ACM 保留协议流，识别结构化模式只用于静默提示。
 
-Linux Codex 可将可信库中尚未原生注册的选中 Skill 投递到本次 app-server 的技能目录。ACM 在协议初始化后调用原生 `skills/extraRoots/set`，保留宿主另行提交的额外目录。普通本机 TUI 和 `codex exec` 通过私有 Unix WebSocket 使用本次 app-server，仍由原生 Codex 客户端启动。仅显式调用的会话副本带有原生调用策略，原件不受写入。在 TUI 中可键入 `$技能名` 后按 Tab 接受原生候选。独立引擎管理、显式原生 profile、远端及云入口保持原生启动行为。
+Linux 和 Windows Codex 可将可信库中尚未原生注册的 Skill 投递到本次 app-server 的技能目录。Windows 下，唯一可核对、未设原生启停规则的个人同名来源可在当前会话中按路径停用，并由可信库原件替换；项目或插件同名来源、原生禁用规则不会被覆盖。ACM 在协议初始化后调用原生 `skills/extraRoots/set`，保留宿主另行提交的额外目录。Windows 会在放行会话前从原生目录确认每项投递只启用一份临时原件。普通本机 TUI 和 `codex exec` 仍由原生客户端启动：Linux 使用私有 Unix WebSocket，Windows 使用仅监听本机且按每次启动授权的 WebSocket。仅显式调用的会话副本带有原生调用策略，原件不受写入。在 TUI 中可键入 `$技能名` 后按 Tab 接受原生候选。独立引擎管理、显式原生 profile、远端及云入口保持原生启动行为。
 
 ACM 为本机 `codex exec` 打开私有桥前，按 Codex 的原生规则检查有效工作目录的 Git 祖先标记，并保留显式 `--skip-git-repo-check` 的语义。Codex 0.180.0 的新会话可以同时使用会话 Skill 和单个 `--web-search disabled`（也可写作 `--web-search=disabled`）。ACM 用该次私有服务的启动配置禁用搜索。重复参数、旧式 `-c web_search=...` 和外部远端继续使用原生校验。`--ephemeral`、`-C`／`--cd` 仍会被私有桥的远端执行路径拒绝。客户端主动使用 stdio app-server 时，可在其原生线程请求中设置临时会话、搜索模式并使用选中的会话 Skill。
 

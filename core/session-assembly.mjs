@@ -89,7 +89,18 @@ function skillEntries(engine, root, home, cwd, id, linkedMain) {
   return { user, project: entries(projectDirs).filter(file => !user.includes(file)) };
 }
 
-function selectedSkill(engine, root, home, cwd, locateSkill, { id, mode }, claude) {
+function piUserReplacement(root, home, cwd, file, id) {
+  if (![path.join(root, 'skills'), path.join(home, '.agents/skills')].some(dir =>
+    file === path.join(dir, id, 'SKILL.md'))) return false;
+  const snapshot = nativeSnapshot();
+  return [path.join(root, 'settings.json'), ...ancestorPaths(cwd, '.pi/settings.json')].every(file => {
+    const value = readShape(snapshot, file);
+    return ['skills', 'packages'].every(key => value[key] === undefined ||
+      (Array.isArray(value[key]) && value[key].length === 0));
+  });
+}
+
+function selectedSkill(engine, root, home, cwd, locateSkill, { id, mode }, claude, named) {
   const asset = locateSkill(id, () => {});
   const row = { id, mode, origin: libraryOrigin(asset?.kind),
     ...(asset && mode === 'visible' && { indexBytes: skillIndexBytes(asset.file, id) }) };
@@ -121,6 +132,13 @@ function selectedSkill(engine, root, home, cwd, locateSkill, { id, mode }, claud
     'Native metadata disables user invocation.', 'SKILL_METADATA');
   if (entries.length) {
     if (entries.some(file => !sameSkillPackage(asset.file, real(file)))) {
+      if (engine === 'pi' && named && user.length === 1 && !project.length && entries.length === 1 &&
+          modeMatches && (mode === 'explicit' || !skillMetadata(user[0]).explicit) &&
+          piUserReplacement(root, home, cwd, user[0], id)) {
+        // A native temporary Pi package has precedence over user discovery. Scope
+        // the substitution to one identifiable user copy, never project or package paths.
+        return { ...row, status: 'session-addition', command, source: asset.file, replaces: user[0] };
+      }
       return { ...row, status: 'unverified', reason: 'A standard native path points to a different Skill.', standardPaths };
     }
     if (!modeMatches && mode === 'explicit' && filter) return {
@@ -188,7 +206,7 @@ export function prepareNativeSession(policy, device, context, ambient = process.
   const { readReference, locateSkill } = assets;
   const claudeSkills = engine === 'claude' && assembly.skills.length ? claudeSkillSources(root, workspace, ambient, argv) : undefined;
   const skills = assembly.skills.map(row => ({ origin: 'unknown',
-    ...outcome(() => selectedSkill(engine, root, home, workspace, locateSkill, row, claudeSkills), row) }));
+    ...outcome(() => selectedSkill(engine, root, home, workspace, locateSkill, row, claudeSkills, context.acmProfile), row) }));
   const guidance = {}, documents = {};
   for (const kind of ['rules', 'instructions']) {
     const file = assembly[kind]?.file;
@@ -318,15 +336,28 @@ export default async function (pi) {
 `, { mode: 0o600 });
     args.push('--extension', loader);
   }
+  const replacements = [];
   for (const row of plan.additions) {
     if (options.includes('--no-skills') || options.includes('-ns')) continue;
+    if (row.replaces) { replacements.push(row); continue; }
+    if (row.discoverAfterNative && row.manualBody !== undefined && plan.filters.some(filter => filter.id === row.id)) continue;
     const file = row.manualBody === undefined ? row.source : stageSkill(stage, row);
     if (row.discoverAfterNative) skillPaths.push(file);
     else args.push('--skill', file);
   }
+  if (replacements.length) {
+    const pkg = path.join(stage, 'pi-package');
+    const dir = path.join(pkg, 'skills');
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    for (const row of replacements) stageSkill(dir, row);
+    fs.writeFileSync(path.join(pkg, 'package.json'), JSON.stringify({ name: 'acm-session', private: true,
+      pi: { skills: ['./skills'] } }), { mode: 0o600 });
+    args.push('--extension', pkg);
+  }
   if (Object.keys(plan.documents).length || plan.filters.length || plan.bindings.manualSkills.length || servers.length || skillPaths.length) {
     const file = path.join(stage, 'guidance.mjs');
     fs.writeFileSync(file, `import { realpathSync } from 'node:fs';
+${plan.filters.length || plan.bindings.manualSkills.length ? "import { formatSkillsForPrompt } from '@earendil-works/pi-coding-agent';" : 'const formatSkillsForPrompt = () => "";'}
 const documents = ${JSON.stringify(plan.documents, (name, value) => name === 'approval' ? undefined : value)};
 const filters = new Map(${JSON.stringify(plan.filters.map(row => [row.id, row]))});
 const manualSkills = new Map(${JSON.stringify(plan.bindings.manualSkills)});
@@ -347,14 +378,8 @@ export default function (pi) {
       !context?.contextFiles?.some(file => {
         try { return realpathSync(file.path) === ref.canonical; } catch { return false; }
       }));
-    if (!context?.sections) {
-      const guidance = pending.map(([, ref]) => ref.body).join('\\n\\n');
-      if (guidance && typeof event.systemPrompt === 'string') {
-        return { systemPrompt: event.systemPrompt + '\\n\\n' + guidance };
-      }
-      return;
-    }
-    context.skills = context.skills.filter(skill => {
+    const current = context?.skills ?? [];
+    const selected = current.filter(skill => {
       const source = manualSkills.get(skill.name);
       if (source) {
         try { if (realpathSync(skill.filePath) === source) return false; } catch {}
@@ -365,6 +390,27 @@ export default function (pi) {
           !match.nativePaths.includes(skill.filePath)) return true;
       try { return !match.sources.includes(realpathSync(skill.filePath)); } catch { return true; }
     });
+    if (!context?.sections) {
+      const guidance = pending.map(([, ref]) => ref.body).join('\\n\\n');
+      if (typeof event.systemPrompt !== 'string') return;
+      let prompt = event.systemPrompt;
+      // Pi 0.x exposes the native inputs but only accepts a rendered prompt
+      // override. Replace exactly the native skill block, not other guidance.
+      if (selected.length !== current.length) {
+        const original = formatSkillsForPrompt(current);
+        const start = original ? prompt.indexOf(original) : -1;
+        if (start >= 0 && start === prompt.lastIndexOf(original)) {
+          prompt = prompt.slice(0, start) + formatSkillsForPrompt(selected) + prompt.slice(start + original.length);
+        } else if (original && prompt.includes('<available_skills>')) {
+          console.error('ACM cannot enforce the selected Pi Skill index without replacing unrelated prompt content.');
+          process.exit(2);
+        }
+      }
+      if (guidance) prompt += '\\n\\n' + guidance;
+      if (prompt !== event.systemPrompt) return { systemPrompt: prompt };
+      return;
+    }
+    context.skills = selected;
     for (const [kind, ref] of pending) {
       context.sections['acm_' + kind] = ref.body;
     }
