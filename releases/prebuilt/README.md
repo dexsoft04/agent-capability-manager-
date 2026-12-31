@@ -8,13 +8,27 @@
 
 整包摘要见 [SHA256SUMS](SHA256SUMS)。依赖、解包、安装、更新、回退和清理命令见 [用户级安装指南](../../docs/prebuilt-install.md)。
 
-这三个包由源码提交 `e4cccd1dc2ffa1464fc784c0c076a1dd95be7b59` 于 2026-12-29 UTC 构建。ACM 会话装配支持 Pi、Codex（含独立 Notebook 账号）和 Claude Code。其他程序仍可通过 `acm -- PROGRAM [参数...]` 透传。
+这三个包由源码提交 `1d22b2639c0111178015a8e757d5ae2af3d829e8` 于 2026-12-31 UTC 构建。ACM 会话装配支持 Pi、Codex（含独立 Notebook 账号）和 Claude Code。其他程序仍可通过 `acm -- PROGRAM [参数...]` 透传。
 
 ```sh
-python3 scripts/build-prebuilt.py e4cccd1dc2ffa1464fc784c0c076a1dd95be7b59 /path/to/output
+python3 scripts/build-prebuilt.py 1d22b2639c0111178015a8e757d5ae2af3d829e8 /path/to/output
 ```
 
 ## 本次验证
+
+本版接受知识库 `rules/CLAUDE.md -> AGENTS.md` 这类指向同顶层根内已选普通文件的相对链接；绝对路径、跨根、指向目录或未选文件的链接仍拒绝。Windows 把该链接写成目标内容的普通文件，并在收据 `expanded` 中记录链接文本。
+
+**可复现构建。** Python 3.14.4、zlib 1.3.1、Go 1.26.4，同一源提交连续构建两次，三个包与 `SHA256SUMS` 逐字节一致，`sha256sum -c` 通过。
+
+**Linux x64。** 隔离 HOME 以正式安装器演练现装 `451adaf` → 候选 → 回退 → 候选，`451adaf` 对知识库 `main` 的干净归档复现 `Invalid asset link`，候选的 dry-run 返回 preview，隔离安装后 `rules/CLAUDE.md` 为指向 `AGENTS.md` 的真实软链。本机 PATH 入口随后以正式安装器更新到 `acm(0.1.0 2026-12-31)`，旧版目录保留，公共层和 12 个 env 的 `preview --json` 与切换前逐字节一致，设备文件、公共与命名 TOML、资产收据和启动入口指纹未变。
+
+**Windows 10 x64。** VirtualBox 实机只在隔离目录验证，未切换现装程序、未改资产。隔离 `LOCALAPPDATA` 以正式安装器演练现装 `175ecc7` → 候选 → 回退 → 候选；隔离 `USERPROFILE` 下安装、更新、从保留备份回退，`rules/CLAUDE.md` 落为与目标内容相同的普通文件，收据 `expanded` 记录 `AGENTS.md`，回退 `--expect` 恢复首装摘要；绝对路径、跨根、目录、目录联接和未选文件均以退出 2 拒绝。实机 `node --test test/distribution.test.mjs` 10 项通过、2 项按平台跳过、0 失败。
+
+**测试。** 核心回归 136 项，130 项通过，6 项按条件跳过。
+
+**macOS。** 已构建并校验安装包，实机待验。
+
+## 历史验收（源码 e4cccd1）
 
 **Linux x64。** 三个安装包通过 SHA-256 校验。隔离 HOME 以正式安装器完成安装、更新、回退、再次更新及清理。本机 PATH 入口更新后，公共层和 `engineering` 的 Codex、独立 Notebook、Pi、Claude 预览与同一现场条件下运行的上一版完全一致。通用透传验证了参数、环境、工作目录、标准流和退出码。
 
