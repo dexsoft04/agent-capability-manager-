@@ -295,6 +295,48 @@ test('foreign links and out-of-tree entries fail before activation', supported, 
   assert.deepEqual(fs.readdirSync(b.home), []);
 });
 
+test('rules accept a relative link to a selected file in the same root and still reject foreign targets', supported, t => {
+  const { source, put, device } = fixture(t);
+  const link = path.join(source, 'rules/CLAUDE.md');
+  fs.symlinkSync('AGENTS.md', link, 'file');
+  const d = device('rule-link');
+  const preview = d.run('install', '--source', source, '--dry-run');
+  assert.equal(preview.status, 'preview');
+  const first = d.run('install', '--source', source, '--expect', preview.sha256);
+  assert.equal(first.sha256, preview.sha256);
+  const installed = path.dirname(first.policyRoot);
+  const claude = path.join(installed, 'rules/CLAUDE.md');
+  if (windows) {
+    assert.equal(fs.lstatSync(claude).isSymbolicLink(), false);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(installed, 'receipt.json'), 'utf8')).expanded['rules/CLAUDE.md'], 'AGENTS.md');
+  } else assert.equal(fs.readlinkSync(claude), 'AGENTS.md');
+  assert.equal(fs.readFileSync(claude, 'utf8'), 'First edition.\n');
+  put('rules/AGENTS.md', 'Second edition.\n');
+  const second = d.run('update');
+  assert.equal(second.previous, first.sha256);
+  assert.equal(fs.readFileSync(claude, 'utf8'), 'Second edition.\n');
+  const restored = d.run('update', '--source', second.backupAssetRoot, '--expect', first.sha256);
+  assert.equal(restored.sha256, first.sha256);
+  assert.equal(fs.readFileSync(claude, 'utf8'), 'First edition.\n');
+  assert.equal(d.run('update', '--source', source, '--expect', second.sha256).sha256, second.sha256);
+
+  fs.unlinkSync(link);
+  put('rules/.hidden.md', 'Not selected.\n');
+  fs.mkdirSync(path.join(source, 'rules/guides'));
+  fs.symlinkSync('AGENTS.md', path.join(source, 'rules/ALIAS.md'), 'file');
+  const bad = device('foreign');
+  for (const [target, type, label] of [[path.join(source, 'rules/AGENTS.md'), 'file', 'absolute path'],
+    ['../instructions/sample.md', 'file', 'other root'], ['guides', 'file', 'directory'], [path.join(source, 'rules/guides'), windows ? 'junction' : 'dir', 'directory link'],
+    ['.hidden.md', 'file', 'unselected file'], ['ALIAS.md', 'file', 'another link']]) {
+    fs.symlinkSync(target, link, type);
+    const result = bad.invoke('install', '--source', source, '--json');
+    assert.equal(result.status, 2, label + ': ' + result.stdout);
+    assert.match(result.stderr, /Invalid asset link|Asset link must point directly to a selected file/, label);
+    fs.rmSync(link, { recursive: true, force: true });
+    assert.deepEqual(fs.readdirSync(bad.home), [], label);
+  }
+});
+
 test('an update preserves installed skill discovery and rejects disappeared or renamed skills', supported, t => {
   const { source, put, device } = fixture(t);
   const d = device('one');

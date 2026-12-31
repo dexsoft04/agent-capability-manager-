@@ -206,6 +206,7 @@ node .\bin\acm.mjs install --source "$HOME\note-gen\07_AI-Assets"
 ```
 
 - 安装仅复制 `acm/` 的公共与命名 TOML、`rules/`、`instructions/`、`skills/{personal,third-party,references}/`、`agents/`、`hooks/`、`workflows/` 和 `mcp/`。排除旧 Profile、同步器、记忆和设备授权。最多 12000 个文件、64 MiB。修改原件请回本机知识库。
+- `skills/`、`agents/` 和 `rules/` 内允许文件链接，例如知识库的 `rules/CLAUDE.md -> AGENTS.md`。链接须是同顶层根内的相对路径，并直接指向本次已选的普通文件；绝对路径、跨根、指向目录、未选文件或另一条链接均拒绝，不会跳过该文件。
 - Linux 和 macOS 使用 `~/.local/bin/acm` 软链，Windows 使用 `~/.local/bin/acm.cmd`。将该目录加入用户 PATH 后可直接运行 `acm`。更新只处理资产，不升级 CLI。
 - 新装资产复制到 `~/.local/share/acm/assets/`，其下直接包含 `acm/`、`skills/`、`rules/` 等受管目录。这层用于整目录更新和回退。现有 `vault/07_AI-Assets/` 布局仍可更新，更新程序本身不会迁移设备引用。`~/.agents/acm` 通过软链或 Windows 目录联接指向实际副本的 `acm/`。外置 `~/.config/acm/device.toml`（可用 `XDG_CONFIG_HOME` 指定配置基目录）固定路径和本机授权。
 - 查看 `externalSkills` 中未随本机目录提供的技能，包括禁用项。检查 `unboundRoots` 中尚未由本机配置绑定的目录。Linux 和 macOS 可以用 `--npx` 指定已批准的绝对可执行路径。Windows x64 已验证原生 Codex CLI 0.179.0（兼容已验证的 0.177.4）。指定 `--npx (Get-Command npx.cmd).Source` 后，ACM 用同目录的 node.exe 和 npm 内的 npx-cli.js 生成 MCP 参数。审计 Hook 使用本机 Python 和已安装脚本。未能绑定的模板列入 `pendingBindings`。已安装设备核对 `unboundRoots` 后再补外置设备文件，更新不代授信任。

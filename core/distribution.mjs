@@ -24,6 +24,11 @@ const posixProgramLauncherDigest = '7250e3d134c2a39b3e9168f049c1a9275a16bc60db70
 const rootsToCopy = ['acm', 'rules', 'instructions', 'skills/personal', 'skills/third-party',
   'skills/references', 'agents', 'hooks', 'workflows', 'mcp'];
 const excluded = /^(?:auth\.json|credentials\.json|device\.toml|id_rsa|id_ed25519|cookies|memory\.md|memories)$|\.(?:pem|key|p12|db|sqlite)$/i;
+// A link may only name a selected regular file inside its own top-level root.
+const linkRoots = /^(?:skills|agents|rules)\//;
+// Windows cannot resolve these links through its discovery junctions, so it stores validated
+// copies and keeps the link text in the receipt to restore the same identity from a backup.
+const copiedLinkRoots = /^(?:skills|rules)\//;
 
 // Only visit explicitly managed roots. Never follow a source directory link.
 function snapshot(source, target, references = {}, expanded = {}, { existingTarget = false } = {}) {
@@ -49,12 +54,12 @@ function snapshot(source, target, references = {}, expanded = {}, { existingTarg
     check(files.size < 12000 && (total += info.size) <= sizeLimit, 'Asset directory exceeds limits');
     const restored = Object.hasOwn(references, relative);
     if (info.isSymbolicLink() || restored) {
-      if (restored) check(windows && relative.startsWith('skills/') && info.isFile() && info.nlink === 1 &&
+      if (restored) check(windows && copiedLinkRoots.test(relative) && info.isFile() && info.nlink === 1 &&
         fs.realpathSync(file) === file, 'Invalid restored reference');
       const link = restored ? references[relative] : fs.readlinkSync(file).split(path.sep).join('/');
       check(typeof link === 'string', 'Invalid reference path');
       const dest = path.posix.join(path.posix.dirname(relative), link);
-      check(!/^[\\/]|[:\\]/.test(link) && /^(skills|agents)\//.test(relative) &&
+      check(!/^[\\/]|[:\\]/.test(link) && linkRoots.test(relative) &&
         relative.split('/')[0] === dest.split('/')[0] && path.posix.relative(path.posix.dirname(relative), dest) === link,
         'Invalid asset link');
       files.set(relative, { link, dest, restored });
@@ -79,9 +84,9 @@ function snapshot(source, target, references = {}, expanded = {}, { existingTarg
       hash.update(JSON.stringify([name, 'link', entry.link]));
       // Windows resolves a relative link through the discovery junction against
       // the user directory. Copy only the validated snapshot target below.
-      if (windows && name.startsWith('skills/')) {
+      if (windows && copiedLinkRoots.test(name)) {
         expanded[name] = entry.link;
-        if (!entry.restored) check((total += files.get(entry.dest).info.size) <= sizeLimit, 'Expanded skill references exceed limits');
+        if (!entry.restored) check((total += files.get(entry.dest).info.size) <= sizeLimit, 'Expanded references exceed limits');
       } else fs.symlinkSync(entry.link, out, 'file');
     } else {
       const file = path.join(source, name);
@@ -99,7 +104,7 @@ function snapshot(source, target, references = {}, expanded = {}, { existingTarg
     }
   }
   if (windows) for (const [name, entry] of files) {
-    if (!entry.link || !name.startsWith('skills/')) continue;
+    if (!entry.link || !copiedLinkRoots.test(name)) continue;
     const original = path.join(target, entry.dest);
     if (entry.restored) check(fs.readFileSync(path.join(source, name)).equals(fs.readFileSync(original)), 'Modified backup reference');
     fs.copyFileSync(original, path.join(target, name), fs.constants.COPYFILE_EXCL);
